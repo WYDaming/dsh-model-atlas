@@ -31,7 +31,7 @@
 
 1. 克隆本仓库到本地任意目录（不要放进 DSH 安装目录）：
    ```sh
-   git clone https://github.com/<your-name>/dsh-model-atlas.git
+   git clone https://github.com/WYDaming/dsh-model-atlas.git
    ```
 2. 打开 DSH NEXT 的 **插件** 页面，选择添加本地插件 / 本地目录，指向克隆下来的 `dsh-model-atlas` 文件夹。
 3. 重启 DSH NEXT（桌面版）或刷新 Web UI。

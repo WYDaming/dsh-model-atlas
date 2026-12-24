@@ -3,6 +3,14 @@
   "version": "0.4.1",
   "description": "Apple-style model picker and model atlas for DeepSeek Harness: keyboard navigation, search and filters, on-demand availability probing, company folders, leaderboard scores, per-model profiles, input/output modalities, model advisor and side-by-side comparison.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/WYDaming/dsh-model-atlas.git"
+  },
+  "homepage": "https://github.com/WYDaming/dsh-model-atlas#readme",
+  "bugs": {
+    "url": "https://github.com/WYDaming/dsh-model-atlas/issues"
+  },
   "type": "module",
   "main": "index.js",
   "exports": {

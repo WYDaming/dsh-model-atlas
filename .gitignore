@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+
+# 本地缓存 / 构建产物
+.dsh/
+*.tmp
+*.bak
+*.bak.js
+*.bak-*

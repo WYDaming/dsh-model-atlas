@@ -1,0 +1,4 @@
+# DSH Model Atlas bundle.
+- insert:
+    - id: dsh-model-atlas
+      name: 'dsh-model-atlas'

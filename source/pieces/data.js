@@ -1158,10 +1158,10 @@
       [/toolcall/, 'toolcall'],
     ]
 
-    function resolveProfile(entry) {
+    function resolveProfileKey(entry) {
       const m = entry.model || {}
       const nonChat = nonChatInfo(entry)
-      if (nonChat && nonChat.kind === 'router') return MODEL_PROFILES.router
+      if (nonChat && nonChat.kind === 'router') return 'router'
       const cleanText = s => lower(s)
         .replace(/[·•]\s*x[\d.]+(?:\s*→\s*x?[\d.]+)?/g, '')
         .replace(/[·•]\s*免费/g, '')
@@ -1174,9 +1174,14 @@
       }
       const hay = variants.join(' ')
       for (const [re, key] of PROFILE_RULES) {
-        if (re.test(hay)) return MODEL_PROFILES[key] || null
+        if (re.test(hay)) return key
       }
-      return null
+      return ''
+    }
+
+    function resolveProfile(entry) {
+      const key = resolveProfileKey(entry)
+      return key ? MODEL_PROFILES[key] || null : null
     }
 
     function familyFallbackGuide(entry) {
@@ -1241,10 +1246,13 @@
       const vendorName = textOf(entry.vendor && entry.vendor.name)
         || textOf(entry.classification && entry.classification.platformName)
         || '未知厂商'
-      const profile = resolveProfile(entry)
+      const profileKey = resolveProfileKey(entry)
+      const profile = profileKey ? MODEL_PROFILES[profileKey] || null : null
       const fallback = familyFallbackGuide(entry)
       const flags = detectTierFlags(entry)
       const free = !!entry.free
+      const guideKey = resolveGuideKey(entry)
+      const usageFeel = usageFeelFor(profileKey, guideKey, metric, flags, free, entry)
       const tierLabel = tierLabelOf(flags, free)
       const effortNames = (m.reasoning && Array.isArray(m.reasoning.efforts) ? m.reasoning.efforts : [])
         .map(level => textOf(level.name) || humanizeId(level.id))
@@ -1267,9 +1275,10 @@
         verdict: profile ? profile.verdict : fallback.verdict,
         known: !!profile,
         facts,
-        familyKey: resolveGuideKey(entry),
+        familyKey: guideKey,
         modalityInfo: modalities,
         contextK,
+        usageFeel,
         note: profile
           ? '评价综合公开榜单与型号定位整理，尽量不吹不黑；模型版本迭代快，请以实际体验为准。'
           : '该型号暂无逐型号档案，以上由同系列资料与档位推断，仅供参考。',

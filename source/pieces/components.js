@@ -343,6 +343,7 @@
       if (metric.code !== null) included.push('代码 10%')
 
       const breakdown = ratingBars(metric)
+      const feel = guide.usageFeel || null
 
       return h('div', { className: 'dsmc-detail' },
         h('div', { className: 'dsmc-detail-top' },
@@ -541,6 +542,35 @@
               )
             : null,
         ),
+
+        feel
+          ? h('section', { className: 'dsmc-detail-section' },
+              h('div', { className: 'dsmc-feel-card' },
+                h('div', { className: 'dsmc-feel-head' },
+                  h('span', { className: 'dsmc-feel-title' }, '上手体感'),
+                  h('span', { className: 'dsmc-feel-badge' }, feel.levelLabel || '有依据推断'),
+                ),
+                h('p', { className: 'dsmc-feel-text' }, feel.feel),
+                feel.bestFor || feel.avoid
+                  ? h('div', { className: 'dsmc-feel-rows' },
+                      feel.bestFor
+                        ? h('div', { className: 'dsmc-feel-row' },
+                            h('span', { className: 'dsmc-feel-key is-good' }, '更适合'),
+                            h('span', { className: 'dsmc-feel-val' }, feel.bestFor),
+                          )
+                        : null,
+                      feel.avoid
+                        ? h('div', { className: 'dsmc-feel-row' },
+                            h('span', { className: 'dsmc-feel-key is-warn' }, '注意'),
+                            h('span', { className: 'dsmc-feel-val' }, feel.avoid),
+                          )
+                        : null,
+                    )
+                  : null,
+                h('div', { className: 'dsmc-feel-source' }, `依据：${feel.evidence || '官方 / 榜单 / 社区'} · 更新 ${feel.updated || '2026-12'}`),
+              ),
+            )
+          : null,
 
         h('div', { className: 'dsmc-detail-cols' },
           h('div', { className: 'dsmc-detail-card is-good' },

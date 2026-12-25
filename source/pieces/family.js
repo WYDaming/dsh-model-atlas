@@ -171,6 +171,557 @@
       },
     }
 
+    /* ---------- Concise real-world usage feel: curated first, evidence-based inference for the rest ---------- */
+
+    const FEEL_UPDATED = '2026-12'
+    const FEEL_LEVELS = {
+      high: { label: '多源印证', evidence: '官方 / 榜单 / 社区口碑' },
+      mid: { label: '有依据推断', evidence: '官方资料 / 榜单 / 同系列口碑' },
+      infer: { label: '推断', evidence: '官方规格 / 同系列资料' },
+      limited: { label: '资料有限', evidence: '公开规格' },
+      rules: { label: '榜单 + 官方资料' },
+      product: { label: '产品机制' },
+    }
+
+    const USAGE_FEELS = {
+      'deepseek-v41-flash': {
+        feel: '便宜、快、上下文大，读长文、整理资料、改小脚本很顺手，是典型的高频主力替补；难题容易答得浅，长链路任务别硬撑。',
+        bestFor: '日常问答、长文档总结、脚本与代码小改',
+        avoid: '高难度推理、复杂重构和多步 Agent 任务',
+        level: 'high',
+      },
+      'deepseek-v4-pro': {
+        feel: '同代旗舰，复杂任务和 Agent 编程更有底气，输出比 Flash 慢一些；实测分项不全，实际强度建议自己拿难题验一下。',
+        bestFor: '复杂代码、Agent 编程、质量优先任务',
+        avoid: '高频简单问答（成本与速度不划算）',
+        level: 'mid',
+        evidence: '官方定位 / Arena / 同系列资料',
+      },
+      'deepseek-v4-flash': {
+        feel: '上一代轻量档，低价渠道下当零成本替补很合适；简单问答和格式整理够用，复杂任务容易漏条件。',
+        bestFor: '简单问答、批量文本整理、低风险试错',
+        avoid: '正式工作、复杂推理与长代码',
+        level: 'mid',
+        evidence: '官方定位 / 同系列推断',
+      },
+      'deepseek-v31-terminus': {
+        feel: '老一代通用模型，代码阅读和评审场景还稳，接口成熟；作为日常主力已经明显偏旧。',
+        bestFor: '代码评审裁判、固定批量检查',
+        avoid: '日常主力、复杂推理与多模态',
+        level: 'mid',
+        evidence: '官方定位 / 渠道用途',
+      },
+      'kimi-k32-flash': {
+        feel: '轻量档里少见的强代码与推理，价格低、支持图片和 1M 上下文，写代码和改文档都很能打；免费通道容易排队，极限难题仍差一档。',
+        bestFor: '日常写代码、改文档、长上下文问答',
+        avoid: '超难推理、对可用性要求极高的关键任务',
+        level: 'high',
+      },
+      'kimi-k31-pro': {
+        feel: '国产里硬实力和数据都靠前，复杂代码、长文分析稳；速度慢、价格比 Flash 贵不少，适合高价值任务而不是高频聊天。',
+        bestFor: '复杂代码、长文分析、质量优先任务',
+        avoid: '高频日常问答、预算敏感场景',
+        level: 'high',
+      },
+      'kimi-k3': {
+        feel: '对话和中文写作体验讨喜，长文能力继承 Kimi 优势；实测分项缺失、价格偏贵且速度一般，选型时不如 K3.1 Pro / K3.2 Flash 确定。',
+        bestFor: '中文长文写作、对话体验',
+        avoid: '需要可核对硬指标的选型、重度高频调用',
+        level: 'mid',
+        evidence: '官方定位 / Arena',
+      },
+      'kimi-k26': {
+        feel: '上一代 Kimi，中文长文底子还在，也能读图；推理和代码已落后于 K3 系，新任务没必要优先。',
+        bestFor: '已有配置下的中文长文、轻度看图',
+        avoid: '新项目选型、复杂代码与推理',
+        level: 'infer',
+        evidence: '官方资料 / 历史口碑',
+      },
+      'kimi-k25': {
+        feel: '偏老的多模态 Kimi，截图和文档照片能看，中文写作仍可用；推理、代码和速度都不占优，只适合当备选。',
+        bestFor: '需要图片输入且不想换渠道的中文任务',
+        avoid: '复杂推理、代码和追求效率的场景',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'glm-54': {
+        feel: '中文、工具调用和日常开发都稳，支持图片/视频和百万级上下文，响应也顺；综合实力离头部还有距离，价格不算便宜。',
+        bestFor: '中文办公、工具调用、日常开发',
+        avoid: '追求极限推理或极致性价比',
+        level: 'high',
+      },
+      'glm-53': {
+        feel: '文本对话很讨喜，Arena 偏好分高，中文交流顺；只支持纯文本、价格偏高，综合排名有数据缺失水分。',
+        bestFor: '高质量中文对话、文本写作',
+        avoid: '看图、多模态、追求硬核推理',
+        level: 'mid',
+        evidence: '榜单（Arena）/ 官方资料',
+      },
+      'glm-53-flash': {
+        feel: '便宜、能看图/视频、上下文长，日常聊天和资料整理顺滑；复杂推理和代码偏弱，速度也一般，适合预算敏感用户。',
+        bestFor: '中文对话、资料整理、轻量多模态',
+        avoid: '复杂推理、难题、重度代码',
+        level: 'high',
+      },
+      'glm-53-flashx': {
+        feel: '轻量便宜、支持看图，想低成本用多模态可以试；缺少实测数据，稳定性和复杂任务能力未知，别当主力。',
+        bestFor: '低成本轻量看图、日常问答',
+        avoid: '主力使用、复杂任务与关键决策',
+        level: 'infer',
+        evidence: '官方定位 / 同系列推断',
+      },
+      'glm-51': {
+        feel: '老一代 GLM，对话底子还在，速度不慢；缺硬分项、价格接近新旗舰，新任务直接看 5.4 / 5.3 更合适。',
+        bestFor: '已有配置下的中文问答、工具调用',
+        avoid: '新项目选型、性价比敏感场景',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'glm-5': {
+        feel: '更老的 GLM，中文理解和基础对话还能用，速度尚可；推理和代码偏弱，同价位有更新选择。',
+        bestFor: '低成本中文文本备用',
+        avoid: '复杂推理、代码、新任务首选',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'glm-47': {
+        feel: '低价文本备用，中文问答写作还能应付；不支持图片，推理和代码明显落后，对能力有要求就别用。',
+        bestFor: '低成本纯文本问答、简单写作',
+        avoid: '图片、复杂推理、代码',
+        level: 'infer',
+        evidence: '官方资料 / 历史定位',
+      },
+      'glm-5v-turbo': {
+        feel: '专攻图片和视频理解的视觉模型，看截图、图表、视频内容合适，响应较快；纯文本推理和代码不是它的事。',
+        bestFor: '图片/视频理解、截图与图表分析',
+        avoid: '纯文本推理、代码、通用主力',
+        level: 'mid',
+        evidence: '官方定位 / 同系列口碑',
+      },
+      'qwen4-max': {
+        feel: '国产旗舰里硬实力靠前，中英文均衡，代码和图片/视频都支持，约 1M 上下文；价格不低，综合分数据不完整。',
+        bestFor: '多模态通用任务、复杂代码、长文',
+        avoid: '预算极敏感、只需要简单问答',
+        level: 'high',
+        evidence: '榜单 / 官方资料',
+      },
+      'qwen38-max': {
+        feel: '上一代 Qwen 旗舰，对话偏好和中文知识面不错，长上下文与多模态有基础；价格更高、速度更慢，新任务优先 Qwen4-Max。',
+        bestFor: '已有渠道下的中文长文、多模态任务',
+        avoid: '新任务首选、追求性价比与速度',
+        level: 'mid',
+        evidence: '榜单（Arena）/ 官方资料',
+      },
+      'qwen38-flash': {
+        feel: '便宜、支持图片/视频和长上下文，中文基础稳；缺实测分、复杂任务会吃力，适合低风险轻任务。',
+        bestFor: '低成本中文问答、轻量多模态',
+        avoid: '复杂推理、代码、关键任务',
+        level: 'infer',
+        evidence: '官方定位 / 同系列推断',
+      },
+      'qwen36-plus': {
+        feel: '中杯均衡型，中文问答稳、看图看视频、价格便宜；代际较旧且无实测，复杂任务上限有限。',
+        bestFor: '低成本中文通用问答、轻量多模态',
+        avoid: '高强度主力、复杂推理与代码',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'qwen35': {
+        feel: '老一代 Qwen，便宜且支持多模态输入，中文基础可用；推理和代码落后，只适合当替补。',
+        bestFor: '低成本中文基础问答',
+        avoid: '复杂任务、新任务主力',
+        level: 'infer',
+        evidence: '官方资料 / 历史定位',
+      },
+      'mimo-v26-pro': {
+        feel: '价格低、多模态齐全（图/音/视频）、约 1M 上下文，日常聊天和写作很顺手；硬推理和复杂代码偏弱，速度也偏慢。',
+        bestFor: '低价多模态问答、日常聊天与写作',
+        avoid: '硬核代码、数学推理、长链路 Agent',
+        level: 'high',
+        evidence: '榜单 / 官方资料',
+      },
+      'mimo-v26-flash': {
+        feel: '价格极低甚至免费，能看音频/视频/图片，基础对话可用；速度偏慢，复杂任务能力弱，只适合轻量问答。',
+        bestFor: '零成本轻量多模态问答',
+        avoid: '复杂代码、推理、重要决策',
+        level: 'mid',
+        evidence: '榜单（Arena）/ 官方资料',
+      },
+      'minimax-m4': {
+        feel: '国产旗舰里性价比很突出，硬分接近 Kimi K3.1 Pro，支持图/视频、速度约 91 tok/s，价格更低；对话偏好稍弱，Agent 实测有限。',
+        bestFor: '写代码、通用分析、性价比旗舰',
+        avoid: '极度看重对话偏好或 Agent 实测',
+        level: 'high',
+      },
+      'minimax-m31-flash': {
+        feel: '便宜、快、支持图/视频和约 1M 上下文；核心实测缺失，同价位 Kimi K3.2 Flash 更确定，适合已有稳定渠道时备用。',
+        bestFor: '低成本轻量多模态、快速问答',
+        avoid: '关键任务、需要硬指标支撑的选型',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'minimax-m3': {
+        feel: '上一代 MiniMax，响应快、便宜、支持多模态；对话偏好与复杂任务偏弱，新选择优先 M4。',
+        bestFor: '快速轻任务、低成本多模态问答',
+        avoid: '复杂推理、代码、新任务主力',
+        level: 'infer',
+        evidence: '榜单 / 官方资料',
+      },
+      'minimax-m27': {
+        feel: '老一代 MiniMax，低价文本备用，响应较快；不支持图片，推理和代码弱。',
+        bestFor: '低成本文本问答备用',
+        avoid: '图片、复杂任务、主力使用',
+        level: 'infer',
+        evidence: '官方资料 / 历史定位',
+      },
+      'doubao-2-0-mini': {
+        feel: '豆包中文口语化好、响应快，适合零成本日常问答；没有实测分，复杂推理和代码吃力。',
+        bestFor: '日常中文问答、简单高频任务',
+        avoid: '代码、严肃分析、复杂推理',
+        level: 'infer',
+        evidence: '官方定位 / 豆包系口碑',
+      },
+      'doubao-seed-20-code': {
+        feel: '面向代码生成和修复的专精模型，写小项目、补全改错成本低；无公开实测，复杂架构和多模态能力未知。',
+        bestFor: '低成本代码补全、小项目、改错',
+        avoid: '复杂跨文件重构、通用写作、多模态',
+        level: 'infer',
+        evidence: '官方定位 / 渠道资料',
+      },
+      'doubao-seed-21-pro': {
+        feel: '豆包 Seed 系旗舰，中文表达和日常任务体验好，工具生态完整；缺公开硬分，硬核代码和数学能力要自己实测。',
+        bestFor: '豆包生态、中文任务、综合日常使用',
+        avoid: '需要硬指标保证的代码/数学难题',
+        level: 'infer',
+        evidence: '官方定位 / 生态资料',
+      },
+      'doubao-seed-21-turbo': {
+        feel: '响应快、支持图/视频，中文交互自然；无实测分且轻量档硬推理与代码有限，适合日常快速问答。',
+        bestFor: '快速中文问答、轻量多模态',
+        avoid: '复杂推理、长代码、关键任务',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'doubao-seed-22-turbo': {
+        feel: '较新的豆包轻量档，中文问答和改写顺手，渠道倍率低；缺实测分，复杂推理和长代码弱。',
+        bestFor: '低成本中文问答、改写、轻任务',
+        avoid: '复杂推理、长代码、质量优先任务',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'spark-x26': {
+        feel: '讯飞星火轻量档，速度和成本友好，中文日常对话可用；资料少、能力上限低，只当随手备用。',
+        bestFor: '轻量中文问答、低风险简单任务',
+        avoid: '正式任务、复杂推理与代码',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'hy4': {
+        feel: '混元上一代通用模型，AA 32 / 代码 38 在中档里可核对，价格不高、能看图；同价位 Kimi K3.2 Flash 更强更便宜，除非偏好混元渠道。',
+        bestFor: '混元渠道下的中文通用问答、轻量看图',
+        avoid: '高性价比选型、难题与复杂代码',
+        level: 'high',
+        evidence: '榜单 / 官方资料',
+      },
+      'hy4-flash': {
+        feel: '混元轻量档，成本低、中文对话基础可用；AA 22 偏低且数据少，适合当低成本备用而非主力。',
+        bestFor: '低成本中文轻任务',
+        avoid: '主力使用、代码与复杂推理',
+        level: 'mid',
+        evidence: '榜单（AA）/ 官方资料',
+      },
+      'nemotron-35-super-vl': {
+        feel: '速度极快、价格极低/免费、能看图看视频，还开源可私有化；智能水平偏低，适合批量简单视觉任务。',
+        bestFor: '批量简单视觉识别、私有化部署、高速轻任务',
+        avoid: '复杂推理、数学、严肃代码',
+        level: 'high',
+        evidence: '榜单 / 开源资料',
+      },
+      'nemotron-35-lightning': {
+        feel: '几乎免费、速度取向的极轻模型，只适合简单文本处理；能力未知且不支持图片。',
+        bestFor: '极低成本简单文本处理',
+        avoid: '难题、代码、多模态',
+        level: 'infer',
+        evidence: '官方资料 / 同系列推断',
+      },
+      'nemotron-3-ultra': {
+        feel: '参数大、开源可私有化、上下文长且可免费使用；但 Arena 偏低、缺硬分，属于“大杯但表现待验证”。',
+        bestFor: '开源私有化、长上下文试水',
+        avoid: '需要硬指标保证的主力任务',
+        level: 'mid',
+        evidence: '榜单（Arena）/ 官方资料',
+      },
+      'nemotron-3-nano-omni': {
+        feel: '免费开源的小型全模态模型，能看音频/图片/视频，简单多模态问答够用；知识与复杂推理有限。',
+        bestFor: '免费/私有化的简单多模态问答',
+        avoid: '复杂任务、严肃代码、知识密集任务',
+        level: 'infer',
+        evidence: '官方资料 / 开源资料',
+      },
+      'muse-ember-11': {
+        feel: '轻量档里 AA 37 / 代码 42 很能打，价格低、速度约 283 tok/s，模态齐全；免费渠道有地区限制，Arena 数据缺失。',
+        bestFor: '高性价比轻量主力、多模态日常任务',
+        avoid: '对可用性和地区稳定性要求高的关键任务',
+        level: 'high',
+        evidence: '榜单 / 官方资料',
+      },
+      'sensenova-69-flash': {
+        feel: '商汤 Flash 轻量模型，免费渠道零成本，中文对话和日常问答顺；没有实测分，推理和代码有限。',
+        bestFor: '免费中文日常问答、轻任务',
+        avoid: '复杂推理、代码、关键任务',
+        level: 'infer',
+        evidence: '官方资料 / 免费渠道信息',
+      },
+      'sensenova-68-flash-lite': {
+        feel: '超轻量免费模型，响应快，只适合简单中文对话；能力上限低，复杂任务不要用。',
+        bestFor: '零成本简单中文问答',
+        avoid: '任何复杂或正式任务',
+        level: 'infer',
+        evidence: '官方资料 / 渠道信息',
+      },
+      'step-5': {
+        feel: '阶跃星辰均衡型，AA 36 / 代码 43、速度约 165 tok/s、支持图片/视频和长上下文；对话偏好和稳定性一般，离国产头部还有差距。',
+        bestFor: '快速通用问答、轻中度代码、多模态',
+        avoid: '高难推理、对对话体验要求高的场景',
+        level: 'high',
+        evidence: '榜单 / 官方资料',
+      },
+      'flint': {
+        feel: '免费的随手编码助手，256K 上下文、可调思考档位；体量小，复杂架构和长链路推理有限，中文知识一般。',
+        bestFor: '免费写小脚本、代码问答、读中等文件',
+        avoid: '复杂项目架构、长链路推理、中文长文',
+        level: 'mid',
+        evidence: '官方资料 / 免费渠道信息',
+      },
+      'muse-wonder': {
+        feel: '对话和写作体验顶尖（Arena 1513.8），AA 40 / 代码 46，多模态齐全；价格偏贵，综合实力仍低于顶级旗舰。',
+        bestFor: '高质量对话、写作、多模态创作',
+        avoid: '预算敏感、追求最高综合硬分',
+        level: 'high',
+      },
+      'muse-glimmer': {
+        feel: '低价轻量多模态模型，分项完整、能看图/视频；AA 31 / 代码 36 偏低，速度一般，属于普通备用档。',
+        bestFor: '低成本轻量看图、普通问答',
+        avoid: '复杂推理、代码、主力使用',
+        level: 'mid',
+        evidence: '榜单 / 官方资料',
+      },
+      'router': {
+        feel: '自动路由省心，不用自己选型号；但每次实际模型可能不同，结果不可复现，重要任务很难判断和追责。',
+        bestFor: '完全不想选型、结果不重要的随手提问',
+        avoid: '代码、长文、关键任务、需要可复现结果',
+        level: 'product',
+      },
+      'seedance-2-0': {
+        feel: '文生/图生视频能力不错，适合短片与素材生成；不是聊天模型，成本高、耗时久，合规和版权要自己把关。',
+        bestFor: '短视频、图生视频、素材生成',
+        avoid: '文本问答、代码、分析',
+        level: 'mid',
+        evidence: '官方资料 / 渠道信息',
+      },
+      'seedance-2-0-fast': {
+        feel: '视频生成快速预览档，出片快、成本低，适合先试提示词；画质细节弱于标准版，仍比文本模型慢很多。',
+        bestFor: '提示词快速试错、草稿预览',
+        avoid: '正式成片、高质量细节要求',
+        level: 'mid',
+        evidence: '官方资料 / 渠道信息',
+      },
+      'seedance-2-5': {
+        feel: '新一代视频生成，画质和运动一致性更好，适合正式成片；成本和耗时长，非对话模型。',
+        bestFor: '正式成片、广告素材',
+        avoid: '日常文本问答、代码、低成本草稿',
+        level: 'mid',
+        evidence: '官方资料 / 渠道信息',
+      },
+      'big-pickle': {
+        feel: '完全免费、能看图、256K 上下文，还能调思考预算；身份与能力不透明、无实测，免费通道稳定性未知，只适合尝鲜。',
+        bestFor: '零成本尝鲜、简单看图问答',
+        avoid: '正式任务、需要可信来源与稳定性的场景',
+        level: 'infer',
+        evidence: '官方资料 / 免费渠道信息',
+      },
+      'iceman-free': {
+        feel: '免费、256K 上下文、可调思考预算，但只支持文本且身份不明、无实测；适合零成本简单任务。',
+        bestFor: '零成本简单文本处理',
+        avoid: '正式任务、图片、需要可靠结果',
+        level: 'infer',
+        evidence: '免费渠道信息',
+      },
+      'jev-1-13-free': {
+        feel: '免费、能看图、响应轻快；上下文仅约 63K，身份与能力不透明，只适合短问答尝鲜。',
+        bestFor: '免费短问答、轻量看图',
+        avoid: '长文、正式任务、可靠结果',
+        level: 'infer',
+        evidence: '免费渠道信息',
+      },
+      'beam-contributor': {
+        feel: '约 1M 上下文、免费、可调思考强度，适合长文本摘要试水；无实测、仅文本、背景资料少，稳定性未知。',
+        bestFor: '免费长文本摘要、轻量尝试',
+        avoid: '重要任务、图片、需要可验证能力',
+        level: 'infer',
+        evidence: '免费渠道信息 / 官方规格',
+      },
+      'glyph-cluster': {
+        feel: '免费试用、250K 上下文、多档思考强度；匿名模型能力无法验证，且可能随时下线，只适合尝鲜。',
+        bestFor: '尝鲜体验、简单文本问答',
+        avoid: '正式任务、长期依赖',
+        level: 'infer',
+        evidence: '免费渠道信息',
+      },
+      'intellect-4': {
+        feel: '免费开源、约 1M 上下文、可调思考档位，长文处理可以试；缺实测、仅文本，推理和代码水平未知。',
+        bestFor: '长文试水、开源/免费探索',
+        avoid: '需要可靠能力保证的代码与推理',
+        level: 'infer',
+        evidence: '官方资料 / 开源信息',
+      },
+      'lfm-3-1-7b': {
+        feel: '1.7B 极轻模型，可端侧运行、免费、256K 上下文；知识、推理和代码都很有限，只适合演示或极简单任务。',
+        bestFor: '端侧演示、极简单文本任务',
+        avoid: '正式工作、知识问答、代码',
+        level: 'infer',
+        evidence: '官方资料 / 开源规格',
+      },
+      'solar-mini-45': {
+        feel: '免费轻量模型，AA 23 有单项实测、512K 上下文；只有文本、能力偏低，适合免费备用。',
+        bestFor: '免费轻量文本问答',
+        avoid: '难题、代码、多模态',
+        level: 'mid',
+        evidence: '榜单（AA）/ 官方资料',
+      },
+      'particle-1': {
+        feel: '免费、能看图、约 1M 上下文，适合免费看图与长文本尝鲜；无实测、轻量定位，推理和代码未知。',
+        bestFor: '免费看图、长文轻量试水',
+        avoid: '正式任务、复杂推理与代码',
+        level: 'infer',
+        evidence: '官方资料 / 免费渠道信息',
+      },
+      'toolcall': {
+        feel: '专门面向工具/函数调用的免费模型，约 977K 上下文；思考常开、输出上限 16K，通用问答和写作能力未知，只适合工具调用原型。',
+        bestFor: '工具调用原型、函数调用实验',
+        avoid: '日常聊天、写作、长输出任务',
+        level: 'mid',
+        evidence: '官方定位 / 渠道资料',
+      },
+      'kilo-flint': {
+        feel: '完全免费的随手编程助手，256K 上下文、可调思考档位；体量小，复杂架构和长链路推理有限。',
+        bestFor: '免费写脚本、代码问答、读中等文件',
+        avoid: '复杂项目架构、长链路推理',
+        level: 'mid',
+        evidence: '官方资料 / 免费渠道信息',
+      },
+    }
+
+    const FEEL_RULES = [
+      {
+        re: /(^|[^a-z0-9])hy[._-]?4[._-]?1[._-]?flash([^a-z0-9]|$)|hunyuan[^a-z0-9]*4[._-]?1[^a-z0-9]*flash/,
+        data: {
+          feel: '倾向执行型选手：办公文件、网页操作、多步电脑任务很积极，能自己往下推进；但语言组织和长对话一致性较弱，容易答得急、前后对不上。',
+          bestFor: '电脑操作、PPT/Word/表格编辑、多步自动化任务',
+          avoid: '长对话讨论、严谨写作、需要反复推敲的方案',
+          level: 'mid',
+          evidence: '官方发布 / 实测报道 / 社区反馈',
+        },
+      },
+    ]
+
+    const FAMILY_FEELS = {
+      deepseek: { feel: '长文、代码和中文表达稳，价格低，是很多人的日常主力；高峰期偶尔限流，难题上限不如海外顶级旗舰', bestFor: '写代码、改文档、长文分析', avoid: '强依赖图片或实时资讯的任务' },
+      zhipu: { feel: '中文理解、写作和工具调用顺手，价格友好；极限推理通常略逊于头部，版本间差距较大', bestFor: '中文办公、报告撰写、Agent 工具链', avoid: '高难数学或算法题、需要强视觉的任务' },
+      kimi: { feel: '长文阅读、中文写作和 Agent 工具调用是主场；多模态一般，热门时段可能排队', bestFor: '长文资料整理、中文写作、调工具', avoid: '极限代码竞赛、重度看图任务' },
+      qwen: { feel: '中英文均衡、尺寸档位全，代码和工具调用都有底子；不同尺寸差距大，看具体型号再选', bestFor: '中文通用问答、代码、轻量多模态', avoid: '拿小参数版硬扛复杂任务' },
+      doubao: { feel: '中文口语化和日常问答自然，响应快、多模态配套全；复杂推理和长链条任务不算顶尖', bestFor: '中文日常助手、内容创作、多模态体验', avoid: '硬核代码、复杂推理与长链路 Agent' },
+      minimax: { feel: '长上下文、创意写作和 Agent 能力不错，多模态产品线全；代码和严谨推理中上，不算最顶尖', bestFor: '长文本、创意写作、多模态配套', avoid: '纯工程编码、极限推理' },
+      stepfun: { feel: '多模态和实时交互顺手，中文理解流畅、响应较快；纯文本复杂推理和代码中规中矩', bestFor: '语音/视觉交互、中文实时问答', avoid: '深度推理、大型代码工程' },
+      hunyuan: { feel: '中文办公和内容生成稳，轻量开源型号成本低；复杂推理和代码不是第一梯队，不同型号取向差异大', bestFor: '中文办公、内容生成、低成本部署', avoid: '高难推理、复杂编码任务' },
+      mimo: { feel: '同尺寸里推理和代码比较能打，响应快、资源占用低；上下文和知识广度不如大杯，多模态有限', bestFor: '端侧、高并发轻任务、日常问答', avoid: '超大项目、复杂多步推理' },
+      longcat: { feel: '超长上下文是最大卖点，中文和通用对话均衡；视觉较弱，生态和评测少，稳定性要实测', bestFor: '整本书/大仓库级长文处理', avoid: '多模态、需要成熟生态保障的任务' },
+      openai: { feel: '综合能力全面，推理、代码、写作和多模态都成熟，指令跟随稳；价格相对高，偶尔会波动', bestFor: '质量优先的通用任务、复杂工程与多模态', avoid: '预算极紧、只需要中文轻量问答' },
+      anthropic: { feel: '代码、长文写作和指令遵循口碑突出，风格细腻稳健；价格偏高，部分场景速度一般', bestFor: '复杂代码、长文写作、严谨分析', avoid: '追求极低价或极速响应' },
+      google: { feel: '原生多模态和超长上下文强，看图文、视频和整仓资料顺手；不同档位能力差距大，旗舰偏贵', bestFor: '多模态理解、超长输入、通用复杂任务', avoid: '预算敏感、只看纯文本轻任务' },
+      meta: { feel: '开源可自托管、社区微调多，英文和代码基础扎实；中文和部分专业任务不如闭源头部', bestFor: '开源私有化、英文任务、社区生态', avoid: '强中文办公、需要开箱即用的顶尖中文体验' },
+      mistral: { feel: '轻量高效、推理成本低，英文和欧洲语言好，接口兼容性好；中文与超难任务不是强项', bestFor: '低成本英文任务、批量处理、轻量部署', avoid: '中文长文、极限推理' },
+      xai: { feel: '推理与知识面广，能结合 X 平台实时信息，响应较快；多模态还在完善，中文表现不如国产头部稳', bestFor: '实时资讯、通用推理、英文问答', avoid: '强中文写作、复杂多模态任务' },
+      nvidia: { feel: '开源可控、方便本地部署，英文和代码基础不错，与 NVIDIA 推理栈适配好；智能上限和中文一般', bestFor: '本地/私有化部署、批量轻任务、英文问答', avoid: '高难推理、中文写作' },
+      groq: { feel: '响应极快、价格低，适合实时交互和高吞吐批量调用；模型能力取决于具体型号，复杂任务上限有限', bestFor: '实时交互、低延迟批量任务', avoid: '需要深度思考的高难任务' },
+      yi: { feel: '中英双语均衡、开源可自部署，长文写作尚可；生态和更新节奏弱于一线大厂', bestFor: '双语问答、开源部署、长文写作', avoid: '追求最新旗舰能力与完善工具生态' },
+      flint: { feel: '免费的随手编码助手，响应快、成本为零；体量小，复杂架构和长链路推理有限', bestFor: '小脚本、代码解释、轻量改错', avoid: '复杂项目架构、长链路推理' },
+      muse: { feel: '偏实验向的轻量模型，响应轻快、免费尝鲜；公开资料少，复杂任务能力不确定', bestFor: '简单对话、尝鲜试用', avoid: '重要任务、复杂推理与代码' },
+    }
+
+    function feelLevelInfo(level) {
+      return FEEL_LEVELS[level] || FEEL_LEVELS.infer
+    }
+
+    function inferredUsageFeel(guideKey, metric, flags, free) {
+      const fam = FAMILY_FEELS[guideKey] || null
+      const signals = []
+      if (flags.light) signals.push('实际用起来响应快、成本低，适合高频轻任务，复杂推理和长代码容易力不从心')
+      else if (flags.flagship) signals.push('能力上限偏高，适合难题和质量优先任务，代价是更慢、更贵')
+      else if (flags.reasoning) signals.push('更愿意分步推理，难题更稳，但输出偏长、简单问题会显得啰嗦')
+      else if (flags.coder) signals.push('针对代码补全、改错和生成做过优化，通用写作和多模态可能弱一些')
+      else if (metric && metric.measured && metric.composite !== null && metric.composite >= 48) signals.push('综合实测处在第一梯队，复杂任务更有底气')
+      else if (metric && metric.measured && metric.composite !== null && metric.composite >= 34) signals.push('综合实测属于日常够用的一档')
+      else if (metric && metric.aa !== null && metric.aa < 25) signals.push('实测智能指数偏低，适合简单任务而非硬推理')
+      else if (metric && metric.speed !== null && metric.speed >= 150) signals.push('响应速度是明显优点，适合高频调用')
+      if (metric && metric.code !== null && metric.code >= 45) signals.push('代码分项突出，写代码和改错是强项')
+      if (metric && metric.ctxK && metric.ctxK >= 500) signals.push('长上下文适合整本书或大仓库级别的输入')
+      if (free && !signals.some(s => s.includes('免费'))) signals.push('免费通道零成本，但可能限流或排队')
+      if (!fam && (metric == null || !metric.orModel)) {
+        return {
+          feel: '公开资料较少，暂时只能确认它是一款常规对话模型；具体强弱和稳定性建议先用低风险任务实测。',
+          bestFor: '低风险日常问答与简单文本处理',
+          avoid: '关键任务、复杂推理、代码与多模态',
+          level: 'limited',
+          levelLabel: feelLevelInfo('limited').label,
+          evidence: '公开规格',
+          updated: FEEL_UPDATED,
+        }
+      }
+      const base = fam ? fam.feel : '公开资料较少，只能按通用模型看待'
+      const extra = signals.filter(s => !base.includes(s)).slice(0, 1).join('；')
+      let bestFor = fam ? fam.bestFor : '日常问答与简单文本任务'
+      let avoid = fam ? fam.avoid : '关键任务、复杂推理与代码'
+      if (flags.light && !bestFor.includes('轻')) bestFor += '、轻量高频调用'
+      if (flags.flagship && !bestFor.includes('难')) bestFor += '、复杂与质量优先任务'
+      if (flags.reasoning && !bestFor.includes('推理')) bestFor += '、分步推理难题'
+      if (flags.coder && !bestFor.includes('代码')) bestFor += '、代码补全与改错'
+      if (flags.light) avoid += '；复杂推理与长代码'
+      if (flags.flagship) avoid += '；高频简单问答（慢且贵）'
+      if (flags.reasoning) avoid += '；简单问题（输出偏长）'
+      return {
+        feel: `${base}${extra ? '；' + extra : ''}。`,
+        bestFor,
+        avoid,
+        level: fam ? 'infer' : 'limited',
+        levelLabel: feelLevelInfo(fam ? 'infer' : 'limited').label,
+        evidence: fam ? '官方规格 / 同系列资料' : '公开规格',
+        updated: FEEL_UPDATED,
+      }
+    }
+
+    function usageFeelFor(profileKey, guideKey, metric, flags, free, entry) {
+      let item = profileKey && USAGE_FEELS[profileKey] ? USAGE_FEELS[profileKey] : null
+      if (!item) {
+        const m = (entry && entry.model) || {}
+        const hay = lower([m.id, m.name, profileKey || '', guideKey || ''].filter(Boolean).join(' '))
+        for (const rule of FEEL_RULES) {
+          if (rule.re.test(hay)) { item = rule.data; break }
+        }
+      }
+      if (!item) return inferredUsageFeel(guideKey, metric, flags, free)
+      const info = feelLevelInfo(item.level || 'mid')
+      return {
+        feel: item.feel,
+        bestFor: item.bestFor || '',
+        avoid: item.avoid || '',
+        level: item.level || 'mid',
+        levelLabel: info.label || '有依据推断',
+        evidence: item.evidence || info.evidence || '官方资料 / 榜单',
+        updated: FEEL_UPDATED,
+      }
+    }
+
     const GUIDE_ALIASES = {
       kilo: 'flint',
       kilocode: 'flint',

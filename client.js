@@ -1973,6 +1973,8 @@ window.__ModuleLoader__.load({
     /** Source directories that switch to folders once their raw model count reaches the threshold. */
     const ADAPTIVE_FOLDER_SECTIONS = ['deepseek', 'eac', 'account', 'api', 'vendor']
     const ADAPTIVE_FOLDER_THRESHOLD = 15
+    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds this. */
+    const API_BRAND_FOLDER_THRESHOLD = 12
 
     function readStorage(key, fallback) {
       try {
@@ -2467,6 +2469,55 @@ window.__ModuleLoader__.load({
         if (re.test(hay)) return companyBrand(ruleKey, label)
       }
       return companyBrand(key, label)
+    }
+
+    const BRAND_RULE_META = new Map(VENDOR_RULES.map(([key, name, color]) => [key, { key, label: name, color }]))
+
+    function brandFolderBrand(vendor) {
+      const key = lower(vendor && vendor.key)
+      const meta = BRAND_RULE_META.get(key)
+      const normalized = normalizeBrandKey(key)
+      const explicit = COMPANY_BRANDS[key] || COMPANY_BRANDS[normalized]
+      if (explicit && explicit.icon) {
+        return { icon: explicit.icon, color: (meta && meta.color) || explicit.color || (vendor && vendor.color) || '#8E8E93' }
+      }
+      if (normalized && BRAND_ICONS[normalized]) {
+        return { icon: normalized, color: (meta && meta.color) || (vendor && vendor.color) || '#8E8E93' }
+      }
+      const label = (meta && meta.label) || (vendor && vendor.name) || key || '其他'
+      return { short: label.slice(0, 1), color: (meta && meta.color) || (vendor && vendor.color) || '#8E8E93' }
+    }
+
+    function buildBrandFolders(entries, section) {
+      const list = entries || []
+      if (section !== 'api' || list.length <= API_BRAND_FOLDER_THRESHOLD) return []
+      const map = new Map()
+      for (const entry of list) {
+        const vendor = entry.vendor || {}
+        const rawKey = lower(vendor.key)
+        const known = BRAND_RULE_META.has(rawKey)
+        const groupKey = known ? rawKey : 'other'
+        let folder = map.get(groupKey)
+        if (!folder) {
+          const meta = known ? BRAND_RULE_META.get(groupKey) : null
+          const label = known ? meta.label : '其他'
+          folder = {
+            key: `b:${groupKey}`,
+            label,
+            brand: known ? brandFolderBrand(vendor) : { short: '其', color: '#8E8E93' },
+            entries: [],
+            sub: '',
+          }
+          map.set(groupKey, folder)
+        }
+        folder.entries.push(entry)
+      }
+      if (map.size < 2) return []
+      return [...map.values()].sort((a, b) => {
+        if (a.key === 'b:other') return 1
+        if (b.key === 'b:other') return -1
+        return b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN')
+      })
     }
 
     function buildPlatformFolders(entries, section) {
@@ -3541,6 +3592,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [nav, setNav] = useState('all')
       const [folder, setFolder] = useState(null)
+      const [brandFolder, setBrandFolder] = useState(null)
       const [favorites, setFavorites] = useState(() => readStorage(FAV_KEY, []))
       const [recent, setRecent] = useState(() => readStorage(RECENT_KEY, []))
       const [effortMap, setEffortMap] = useState(() => readObjectStorage(EFFORT_MAP_KEY))
@@ -3658,6 +3710,25 @@ window.__ModuleLoader__.load({
       const probeRunning = probeJob?.state === 'running'
       const activeFolder = adaptiveFolders && folder ? folders.find(f => f.key === folder) || null : null
       const folderGrid = adaptiveFolders && !activeFolder && !query && !anyFilter
+      const brandFolders = useMemo(
+        () => (nav === 'api' && activeFolder ? buildBrandFolders(activeFolder.entries, nav) : []),
+        [nav, activeFolder],
+      )
+      const activeBrandFolder = activeFolder && brandFolder ? brandFolders.find(f => f.key === brandFolder) || null : null
+      const brandFolderGrid = !!activeFolder && !activeBrandFolder && brandFolders.length > 0 && !query && !anyFilter
+      const showingFolderGrid = folderGrid || brandFolderGrid
+      const visibleFolders = folderGrid ? folders : (brandFolderGrid ? brandFolders : [])
+      const folderTip = folderGrid
+        ? (nav === 'account'
+          ? '按所属公司整理账号渠道，点开查看该账号支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+          : nav === 'vendor'
+            ? '按厂商公司整理，点开查看该厂商的模型 · 点「探测」可一次探测当前分类下全部模型'
+            : nav === 'api'
+              ? '按接入的 API 整理，点开查看该 API 支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+              : nav === 'deepseek'
+                ? '按渠道整理 DeepSeek 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+                : '按渠道整理 EAC 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型')
+        : `按品牌整理，点开查看该品牌的模型 · 点「探测」可一次探测「${activeFolder ? activeFolder.label : ''}」下全部模型`
       const filterEntries = (list) => {
         if (!anyFilter) return list
         return list.filter(entry => {
@@ -3667,22 +3738,28 @@ window.__ModuleLoader__.load({
         })
       }
       const displayedSections = useMemo(() => {
-        if (folderGrid) return []
+        if (folderGrid || brandFolderGrid) return []
+        if (activeBrandFolder) {
+          if (!query && !anyFilter) return buildFolderSections(activeBrandFolder)
+          if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
+          return buildSections(nav, query, filterEntries(activeBrandFolder.entries), favorites, recent)
+        }
         if (activeFolder) {
           if (!query && !anyFilter) return buildFolderSections(activeFolder)
           if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
           return buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
         }
         return buildSections(nav, query, filterEntries(entries), favorites, recent)
-      }, [folderGrid, activeFolder, searchAll, nav, query, filters, entries, favorites, recent, entryMetrics, probeViews])
+      }, [folderGrid, brandFolderGrid, activeBrandFolder, activeFolder, searchAll, nav, query, filters, entries, favorites, recent, entryMetrics, probeViews])
       const flatEntries = useMemo(() => displayedSections.reduce((all, section) => all.concat(section.entries), []), [displayedSections])
       const probeTargetEntries = useMemo(() => {
         if (folderGrid) return folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
+        if (brandFolderGrid) return activeFolder ? activeFolder.entries : []
         return flatEntries
-      }, [folderGrid, folders, flatEntries])
-      const kbCount = folderGrid ? folders.length : flatEntries.length
-      const kbActiveKey = !folderGrid && flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
-      const listSignature = `${open ? 1 : 0}|${folderGrid ? 'grid' : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${folderGrid ? folders.length : flatEntries.length}`
+      }, [folderGrid, brandFolderGrid, activeFolder, folders, flatEntries])
+      const kbCount = showingFolderGrid ? visibleFolders.length : flatEntries.length
+      const kbActiveKey = !showingFolderGrid && flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
+      const listSignature = `${open ? 1 : 0}|${showingFolderGrid ? (folderGrid ? 'grid' : 'brand-grid') : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${showingFolderGrid ? visibleFolders.length : flatEntries.length}`
 
       const applyProbePayload = (payload, fromOpen) => {
         if (!payload || payload.ok === false) return
@@ -3765,6 +3842,7 @@ window.__ModuleLoader__.load({
         setCompareOpen(false)
         setCompareKeys([])
         setFolder(null)
+        setBrandFolder(null)
         setFilters({})
         setSearchAll(false)
         setKbIndex(0)
@@ -3876,8 +3954,14 @@ window.__ModuleLoader__.load({
               setFilters({})
               return
             }
+            if (activeBrandFolder) {
+              setBrandFolder(null)
+              setSearchAll(false)
+              return
+            }
             if (activeFolder) {
               setFolder(null)
+              setBrandFolder(null)
               setSearchAll(false)
               return
             }
@@ -3891,7 +3975,7 @@ window.__ModuleLoader__.load({
           document.removeEventListener('mousedown', onDown)
           document.removeEventListener('keydown', onKey)
         }
-      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query, anyFilter, activeFolder])
+      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query, anyFilter, activeFolder, activeBrandFolder])
 
       useEffect(() => {
         setKbIndex(0)
@@ -3899,10 +3983,10 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!open || detailKey || advisorOpen || compareOpen || dock) return
-        const selector = folderGrid ? '.dsmc-folder-card.is-kb' : '.dsmc-row.is-kb'
+        const selector = showingFolderGrid ? '.dsmc-folder-card.is-kb' : '.dsmc-row.is-kb'
         const el = menuRef.current && menuRef.current.querySelector(selector)
         if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
-      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, dock, folderGrid])
+      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, dock, showingFolderGrid])
 
       if (available === false) return null
 
@@ -3975,6 +4059,7 @@ window.__ModuleLoader__.load({
         setAdvisorOpen(false)
         setCompareOpen(false)
         setFolder(null)
+        setBrandFolder(null)
         setFilters({})
         setSearchAll(false)
         setKbIndex(0)
@@ -4194,7 +4279,23 @@ window.__ModuleLoader__.load({
 
       const openFolder = (key) => {
         setFolder(key)
+        setBrandFolder(null)
         setQuery('')
+        setSearchAll(false)
+        setKbIndex(0)
+        setTip(null)
+      }
+
+      const openBrandFolder = (key) => {
+        setBrandFolder(key)
+        setQuery('')
+        setSearchAll(false)
+        setKbIndex(0)
+        setTip(null)
+      }
+
+      const returnToParentFolder = () => {
+        setBrandFolder(null)
         setSearchAll(false)
         setKbIndex(0)
         setTip(null)
@@ -4202,6 +4303,7 @@ window.__ModuleLoader__.load({
 
       const returnToFolders = () => {
         setFolder(null)
+        setBrandFolder(null)
         setSearchAll(false)
         setKbIndex(0)
         setTip(null)
@@ -4232,23 +4334,25 @@ window.__ModuleLoader__.load({
         if (dock || detailEntry || advisorOpen || compareOpen) return
         if (activeFolder && inInput && !query && key === 'ArrowLeft') {
           event.preventDefault()
-          returnToFolders()
+          if (activeBrandFolder) returnToParentFolder()
+          else returnToFolders()
           return
         }
         if (key === 'Backspace' && inInput && !query && activeFolder) {
           event.preventDefault()
-          returnToFolders()
+          if (activeBrandFolder) returnToParentFolder()
+          else returnToFolders()
           return
         }
         if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft') {
-          const count = folderGrid ? folders.length : flatEntries.length
+          const count = showingFolderGrid ? visibleFolders.length : flatEntries.length
           if (count === 0) return
           if (key === 'ArrowLeft' && inInput) return
-          if (key === 'ArrowRight' && inInput && !folderGrid) return
+          if (key === 'ArrowRight' && inInput && !showingFolderGrid) return
           event.preventDefault()
           setKbIndex(prev => {
             const i = Math.max(0, Math.min(prev, count - 1))
-            if (folderGrid) {
+            if (showingFolderGrid) {
               if (key === 'ArrowDown') return Math.min(count - 1, i + 2)
               if (key === 'ArrowUp') return Math.max(0, i - 2)
               if (key === 'ArrowRight') return Math.min(count - 1, i + 1)
@@ -4263,11 +4367,12 @@ window.__ModuleLoader__.load({
         if (key === 'Enter') {
           if (target && target.closest && target.closest('button, [role="button"]')) return
           if (!inInput && typing) return
-          if (folderGrid) {
-            const folderItem = folders[kbIndex]
+          if (showingFolderGrid) {
+            const folderItem = visibleFolders[kbIndex]
             if (folderItem) {
               event.preventDefault()
-              openFolder(folderItem.key)
+              if (folderGrid) openFolder(folderItem.key)
+              else openBrandFolder(folderItem.key)
             }
             return
           }
@@ -4333,16 +4438,9 @@ window.__ModuleLoader__.load({
           ? '当前列表没有可探测的模型'
           : folderGrid
             ? `对当前分类下全部 ${probeTargetEntries.length} 款模型（跨所有文件夹）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-            : `对当前列表全部 ${probeTargetEntries.length} 款模型发送最小请求探测可用性（优先未检测/已过期）；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-      const folderTip = nav === 'account'
-        ? '按所属公司整理账号渠道，点开查看该账号支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-        : nav === 'vendor'
-          ? '按厂商公司整理，点开查看该厂商的模型 · 点「探测」可一次探测当前分类下全部模型'
-          : nav === 'api'
-            ? '按接入的 API 整理，点开查看该 API 支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-            : nav === 'deepseek'
-              ? '按渠道整理 DeepSeek 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-              : '按渠道整理 EAC 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+            : brandFolderGrid
+              ? `对「${activeFolder ? activeFolder.label : ''}」下全部 ${probeTargetEntries.length} 款模型（包含各品牌）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
+              : `对当前列表全部 ${probeTargetEntries.length} 款模型发送最小请求探测可用性（优先未检测/已过期）；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
       const navLabel = sectionLabel(nav)
 
       return h('div', { ref: rootRef, className: 'dsmc-root' },
@@ -4453,9 +4551,11 @@ window.__ModuleLoader__.load({
                     onChange: e => setQuery(e.target.value),
                     onCompositionStart: () => { composingRef.current = true },
                     onCompositionEnd: () => { composingRef.current = false },
-                    placeholder: activeFolder
-                      ? `在「${activeFolder.label}」中搜索模型`
-                      : '搜索模型、厂商或平台（可按名称找）',
+                    placeholder: activeBrandFolder
+                      ? `在「${activeBrandFolder.label}」中搜索模型`
+                      : activeFolder
+                        ? `在「${activeFolder.label}」中搜索模型`
+                        : '搜索模型、厂商或平台（可按名称找）',
                     'aria-label': '搜索模型',
                     className: 'dsmc-search-input',
                   }),
@@ -4542,6 +4642,7 @@ window.__ModuleLoader__.load({
                           setNav(item.key)
                           setQuery('')
                           setFolder(null)
+                          setBrandFolder(null)
                           setSearchAll(false)
                           setKbIndex(0)
                           setTip(null)
@@ -4555,19 +4656,22 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'dsmc-content' },
                     state.status === 'loading' && entries.length === 0
                       ? h('div', { className: 'dsmc-empty' }, '正在读取模型目录…')
-                      : folderGrid
-                        ? (folders.length === 0
+                      : showingFolderGrid
+                        ? (visibleFolders.length === 0
                           ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
-                          : h('div', { key: 'folder-grid', className: 'dsmc-folder-pane' },
+                          : h('div', { key: folderGrid ? 'folder-grid' : `brand-folder-grid-${activeFolder ? activeFolder.key : ''}`, className: 'dsmc-folder-pane' },
                             h('div', { className: 'dsmc-folder-tip' }, folderTip),
                             h('div', { className: 'dsmc-folders' },
-                              folders.map((folderItem, folderIndex) => {
+                              visibleFolders.map((folderItem, folderIndex) => {
                                 const stats = probeStatsFor(folderItem.entries)
                                 return h('button', {
                                   key: folderItem.key,
                                   type: 'button',
                                   className: `dsmc-folder-card${kbIndex === folderIndex ? ' is-kb' : ''}`,
-                                  onClick: () => openFolder(folderItem.key),
+                                  onClick: () => {
+                                    if (folderGrid) openFolder(folderItem.key)
+                                    else openBrandFolder(folderItem.key)
+                                  },
                                 },
                                   h('span', { className: 'dsmc-folder-icon' }, h(CompanyMark, { brand: folderItem.brand, size: 32 })),
                                   h('span', { className: 'dsmc-folder-copy' },
@@ -4585,7 +4689,7 @@ window.__ModuleLoader__.load({
                             ),
                           ))
                         : h('div', {
-                          key: activeFolder ? `folder-${activeFolder.key}-${searchAll ? 'all' : 'scope'}` : `list-${nav}`,
+                          key: activeFolder ? `folder-${activeFolder.key}-${activeBrandFolder ? activeBrandFolder.key : 'brands'}-${searchAll ? 'all' : 'scope'}` : `list-${nav}`,
                           className: 'dsmc-folder-pane',
                         },
                           activeFolder
@@ -4595,13 +4699,25 @@ window.__ModuleLoader__.load({
                                 className: 'dsmc-folder-back',
                                 onClick: () => {
                                   if (query) setQuery('')
-                                  returnToFolders()
+                                  if (activeBrandFolder) returnToParentFolder()
+                                  else returnToFolders()
                                 },
                               },
                                 h(Icon, { name: 'back', size: 13 }),
-                                h('span', null, navLabel),
+                                h('span', null, activeBrandFolder ? activeFolder.label : navLabel),
                               ),
-                              h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
+                              activeBrandFolder
+                                ? h('span', { className: 'dsmc-folder-crumb-path' },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'dsmc-folder-crumb-parent',
+                                    title: `返回「${activeFolder.label}」`,
+                                    onClick: returnToParentFolder,
+                                  }, activeFolder.label),
+                                  h('span', { className: 'dsmc-folder-crumb-sep', 'aria-hidden': 'true' }, '›'),
+                                  h('span', { className: 'dsmc-folder-crumb-name' }, activeBrandFolder.label),
+                                )
+                                : h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
                               (query || anyFilter)
                                 ? h('div', { className: 'dsmc-scope-toggle', role: 'group', 'aria-label': '搜索范围' },
                                   h('button', {
@@ -4621,17 +4737,18 @@ window.__ModuleLoader__.load({
                               h('span', { className: 'dsmc-folder-crumb-count' }, (query || anyFilter)
                                 ? `${flatEntries.length} 条结果`
                                 : (() => {
-                                  const stats = probeStatsFor(activeFolder.entries)
+                                  const scopeEntries = activeBrandFolder ? activeBrandFolder.entries : activeFolder.entries
+                                  const stats = probeStatsFor(scopeEntries)
                                   return stats.known > 0
-                                    ? `${stats.available}/${activeFolder.entries.length} 可用`
-                                    : `${activeFolder.entries.length} 款`
+                                    ? `${stats.available}/${scopeEntries.length} 可用`
+                                    : `${scopeEntries.length} 款`
                                 })()),
                             )
                             : null,
                           displayedSections.length === 0
                             ? h('div', { className: 'dsmc-empty' },
                               query
-                                ? (activeFolder && !searchAll ? `「${activeFolder.label}」里没有匹配的模型` : '没有匹配的模型')
+                                ? ((activeBrandFolder || activeFolder) && !searchAll ? `「${(activeBrandFolder || activeFolder).label}」里没有匹配的模型` : '没有匹配的模型')
                                 : anyFilter
                                   ? (filters.available && Object.keys(probeHealth).length === 0
                                     ? '先点上方「探测」检测当前列表，再筛选可用模型'
@@ -5032,6 +5149,11 @@ body[data-ds-dark-theme] .dsmc-advisor-entry-arrow,body[data-ds-dark-theme] .dsm
 .dsmc-folder-back:hover{background:rgba(10,132,255,.12);color:#0a7cf5;}
 .dsmc-folder-back:active{transform:scale(.96);}
 .dsmc-folder-crumb-name{flex:1;min-width:0;font-size:13px;font-weight:700;color:var(--dsw-alias-label-primary,#1d1d1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dsmc-folder-crumb-path{display:flex;flex:1;align-items:center;gap:5px;min-width:0;}
+.dsmc-folder-crumb-path .dsmc-folder-crumb-name{flex:0 1 auto;}
+.dsmc-folder-crumb-parent{flex:0 1 auto;min-width:0;max-width:46%;padding:2px 5px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.62));font-family:inherit;font-size:12px;font-weight:600;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background .16s ease,color .16s ease;}
+.dsmc-folder-crumb-parent:hover{background:rgba(10,132,255,.1);color:#0a7cf5;}
+.dsmc-folder-crumb-sep{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.38));}
 .dsmc-folder-crumb-count{flex:0 0 auto;font-size:10.5px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-variant-numeric:tabular-nums;}
 .dsmc-group-title.is-est{color:rgba(120,120,128,.7);font-style:italic;letter-spacing:.03em;}
 .dsmc-score-pill{flex:0 0 auto;display:inline-flex;align-items:baseline;gap:3px;height:24px;padding:0 8px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap;transition:transform .2s ease;}
@@ -5160,6 +5282,9 @@ body[data-ds-dark-theme] .dsmc-folder-head{border-bottom-color:rgba(255,255,255,
 body[data-ds-dark-theme] .dsmc-folder-back{background:rgba(255,255,255,.09);color:rgba(235,235,245,.78);}
 body[data-ds-dark-theme] .dsmc-folder-back:hover{background:rgba(64,156,255,.22);color:#8cc3ff;}
 body[data-ds-dark-theme] .dsmc-folder-crumb-name{color:var(--dsw-alias-label-primary,#f5f5f7);}
+body[data-ds-dark-theme] .dsmc-folder-crumb-parent{color:rgba(235,235,245,.64);}
+body[data-ds-dark-theme] .dsmc-folder-crumb-parent:hover{background:rgba(64,156,255,.2);color:#8cc3ff;}
+body[data-ds-dark-theme] .dsmc-folder-crumb-sep{color:rgba(235,235,245,.36);}
 body[data-ds-dark-theme] .dsmc-folder-crumb-count{color:rgba(235,235,245,.5);}
 body[data-ds-dark-theme] .dsmc-score-pill.is-measured{background:linear-gradient(180deg,rgba(10,132,255,.32),rgba(10,132,255,.18));color:#8cc3ff;box-shadow:inset 0 0 0 .5px rgba(64,156,255,.35),inset 0 1px 0 rgba(255,255,255,.1);}
 body[data-ds-dark-theme] .dsmc-score-pill.is-est{background:rgba(255,255,255,.08);color:rgba(235,235,245,.55);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);}
@@ -5319,6 +5444,7 @@ body[data-ds-dark-theme] .dsmc-folder-count.is-bad{background:rgba(255,69,58,.2)
         companyOf,
         buildCompanyFolders,
         buildPlatformFolders,
+        buildBrandFolders,
         buildFolderSections,
         buildSections,
         ScoreBadge,

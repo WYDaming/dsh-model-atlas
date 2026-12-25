@@ -41,6 +41,7 @@ const debugHook = `
         companyOf,
         buildCompanyFolders,
         buildPlatformFolders,
+        buildBrandFolders,
         buildFolderSections,
         buildSections,
         ScoreBadge,
@@ -55,12 +56,12 @@ const debugHook = `
     }
 
 `
-if (!tail.includes("    return {\n      inject: ['slots'],")) {
+if (!tail.includes('    return {\n      inject: [\'slots\'],')) {
   throw new Error('tail.js anchor not found')
 }
-tail = tail.replace("    return {\n      inject: ['slots'],", debugHook + "    return {\n      inject: ['slots'],")
+tail = tail.replace('    return {\n      inject: [\'slots\'],', debugHook + '    return {\n      inject: [\'slots\'],')
 
 const out = [prefix, data, family, middle, components, css, '', tail].join('\n')
-const target = new URL('../client.js', dir)
+const target = new URL('dsh-model-atlas/client.js', dir)
 writeFileSync(target, out)
 console.log('assembled client.js bytes', Buffer.byteLength(out), 'lines', out.split('\n').length)

@@ -13,6 +13,8 @@
     /** Source directories that switch to folders once their raw model count reaches the threshold. */
     const ADAPTIVE_FOLDER_SECTIONS = ['deepseek', 'eac', 'account', 'api', 'vendor']
     const ADAPTIVE_FOLDER_THRESHOLD = 15
+    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds this. */
+    const API_BRAND_FOLDER_THRESHOLD = 12
 
     function readStorage(key, fallback) {
       try {
@@ -507,6 +509,55 @@
         if (re.test(hay)) return companyBrand(ruleKey, label)
       }
       return companyBrand(key, label)
+    }
+
+    const BRAND_RULE_META = new Map(VENDOR_RULES.map(([key, name, color]) => [key, { key, label: name, color }]))
+
+    function brandFolderBrand(vendor) {
+      const key = lower(vendor && vendor.key)
+      const meta = BRAND_RULE_META.get(key)
+      const normalized = normalizeBrandKey(key)
+      const explicit = COMPANY_BRANDS[key] || COMPANY_BRANDS[normalized]
+      if (explicit && explicit.icon) {
+        return { icon: explicit.icon, color: (meta && meta.color) || explicit.color || (vendor && vendor.color) || '#8E8E93' }
+      }
+      if (normalized && BRAND_ICONS[normalized]) {
+        return { icon: normalized, color: (meta && meta.color) || (vendor && vendor.color) || '#8E8E93' }
+      }
+      const label = (meta && meta.label) || (vendor && vendor.name) || key || '其他'
+      return { short: label.slice(0, 1), color: (meta && meta.color) || (vendor && vendor.color) || '#8E8E93' }
+    }
+
+    function buildBrandFolders(entries, section) {
+      const list = entries || []
+      if (section !== 'api' || list.length <= API_BRAND_FOLDER_THRESHOLD) return []
+      const map = new Map()
+      for (const entry of list) {
+        const vendor = entry.vendor || {}
+        const rawKey = lower(vendor.key)
+        const known = BRAND_RULE_META.has(rawKey)
+        const groupKey = known ? rawKey : 'other'
+        let folder = map.get(groupKey)
+        if (!folder) {
+          const meta = known ? BRAND_RULE_META.get(groupKey) : null
+          const label = known ? meta.label : '其他'
+          folder = {
+            key: `b:${groupKey}`,
+            label,
+            brand: known ? brandFolderBrand(vendor) : { short: '其', color: '#8E8E93' },
+            entries: [],
+            sub: '',
+          }
+          map.set(groupKey, folder)
+        }
+        folder.entries.push(entry)
+      }
+      if (map.size < 2) return []
+      return [...map.values()].sort((a, b) => {
+        if (a.key === 'b:other') return 1
+        if (b.key === 'b:other') return -1
+        return b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN')
+      })
     }
 
     function buildPlatformFolders(entries, section) {

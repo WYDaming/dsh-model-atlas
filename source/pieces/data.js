@@ -164,8 +164,12 @@
 
     /* ---------- Key normalization: catalog entry <-> leaderboard model ---------- */
 
+    const NORM_MODEL_KEY_CACHE = new Map()
     function normModelKey(value) {
-      let s = lower(value)
+      const raw = String(value ?? '')
+      const cached = NORM_MODEL_KEY_CACHE.get(raw)
+      if (cached !== undefined) return cached
+      let s = lower(raw)
       s = s.replace(/\(modlens vision\)/g, '')
       s = s.replace(/[·•]\s*x[\d.]+(?:\s*→\s*x?[\d.]+)?/g, '')
       s = s.replace(/[·•]\s*免费/g, '')
@@ -174,7 +178,9 @@
       s = s.replace(/^multimodal_image_/, '')
       s = s.replace(/:(free|batch|tee)$/, '')
       s = s.replace(/[-_](free|latest)$/, '')
-      return s.replace(/[^a-z0-9]+/g, '')
+      const key = s.replace(/[^a-z0-9]+/g, '')
+      NORM_MODEL_KEY_CACHE.set(raw, key)
+      return key
     }
 
     function modelLookupKeys(id, name) {
@@ -210,7 +216,12 @@
       deepseekv31: 'deepseekv31terminus',
     }
 
+    const ENTRY_LOOKUP_CACHE = new WeakMap()
     function entryLookupKeys(entry) {
+      if (entry && typeof entry === 'object') {
+        const cached = ENTRY_LOOKUP_CACHE.get(entry)
+        if (cached) return cached
+      }
       const m = entry.model || {}
       const keys = new Set()
       for (const k of modelLookupKeys(m.id, m.name)) {
@@ -220,7 +231,9 @@
       // Provider-internal snapshot ids carry odd prefixes; the display name is authoritative.
       const nameKey = normModelKey(m.name)
       if (nameKey) keys.add(nameKey)
-      return [...keys]
+      const result = [...keys]
+      if (entry && typeof entry === 'object') ENTRY_LOOKUP_CACHE.set(entry, result)
+      return result
     }
 
     function isRouterEntry(entry) {
@@ -261,11 +274,17 @@
       return false
     }
 
+    const BENCH_VIEW_CACHE = new WeakMap()
     function buildBenchView(data) {
       const source = data || BENCH_BASELINE_DATA
+      if (source && typeof source === 'object') {
+        const cached = BENCH_VIEW_CACHE.get(source)
+        if (cached) return cached
+      }
       const rows = new Map()
       const boardIndex = new Map()
       const orIndex = new Map()
+      const boardRowAlias = new Map()
 
       const ensureRow = (key, seed) => {
         let row = rows.get(key)
@@ -306,6 +325,8 @@
         row.ctxK = b.ctxK ?? row.ctxK
         row.released = b.released || row.released
         row.boardKey = primary
+        for (const k of keys) if (!boardRowAlias.has(k)) boardRowAlias.set(k, row)
+        if (!boardRowAlias.has(primary)) boardRowAlias.set(primary, row)
       }
 
       for (const m of source.models) {
@@ -317,10 +338,8 @@
         if (!row) {
           // An OpenRouter entry may correspond to an existing board row under an alias.
           for (const k of keys) {
-            for (const [rk, candidate] of rows) {
-              if (candidate.boardKey && modelLookupKeys(candidate.boardKey, candidate.name).has(k)) { row = candidate; break }
-            }
-            if (row) break
+            const candidate = boardRowAlias.get(k)
+            if (candidate && candidate.boardKey) { row = candidate; break }
           }
         }
         if (!row) row = ensureRow(primary, { name: m.name, vendor: '' })
@@ -404,15 +423,30 @@
       }
       const valueTotal = assignRank(r => r.valueScore !== null, r => r.valueScore, 'valueRank', false)
 
-      return {
+      const rowAliasIndex = new Map()
+      const setAlias = (alias, row) => {
+        if (!alias) return
+        const existing = rowAliasIndex.get(alias)
+        if (!existing || (!existing.measured && row.measured)) rowAliasIndex.set(alias, row)
+      }
+      for (const row of list) {
+        if (!row.key) continue
+        setAlias(row.key, row)
+        for (const k of modelLookupKeys(row.key, row.name)) setAlias(k, row)
+      }
+
+      const result = {
         source,
         rows,
         boardIndex,
         orIndex,
+        rowAliasIndex,
         measuredTotal: measuredRows.length,
         totals: { aa: aaTotal, code: codeTotal, arena: arenaTotal, speed: speedTotal, value: valueTotal },
         generatedAt: Date.now(),
       }
+      if (source && typeof source === 'object') BENCH_VIEW_CACHE.set(source, result)
+      return result
     }
 
     /* ---------- Entry metric: match a catalog route to the benchmark universe ---------- */
@@ -424,8 +458,8 @@
       return null
     }
 
-    function findEntryRow(entry, view) {
-      const keys = entryLookupKeys(entry)
+    function findEntryRow(entry, view, precomputedKeys) {
+      const keys = precomputedKeys || entryLookupKeys(entry)
       let fallback = null
       for (const key of keys) {
         const row = view.rows.get(key)
@@ -433,11 +467,11 @@
         if (row.measured) return row
         if (!fallback) fallback = row
       }
-      for (const key of keys) {
-        for (const row of view.rows.values()) {
-          if (!row.key) continue
-          const hit = row.key === key || modelLookupKeys(row.key, row.name).has(key)
-          if (!hit) continue
+      const aliasIndex = view.rowAliasIndex
+      if (aliasIndex) {
+        for (const key of keys) {
+          const row = aliasIndex.get(key)
+          if (!row) continue
           if (row.measured) return row
           if (!fallback) fallback = row
         }
@@ -507,18 +541,26 @@
       return { adjust, parts }
     }
 
-    function buildEstimate(entry, view, flags) {
-      const family = familyKeyOf(entry, resolveGuideKey(entry))
-      const rawAnchors = []
+    function familyAnchorsFor(view) {
+      if (view.familyAnchors) return view.familyAnchors
+      const map = new Map()
       for (const row of view.rows.values()) {
         if (!row.measured || row.composite === null) continue
         if (row.coverage < 0.6) continue
         const rowEntry = { model: { id: row.key, name: row.name } }
         const rowFamily = familyKeyOf(rowEntry, resolveGuideKey(rowEntry))
-        if (rowFamily !== family) continue
         const rowFlags = detectTierFlags(rowEntry)
-        rawAnchors.push({ row, flags: rowFlags })
+        const list = map.get(rowFamily)
+        if (list) list.push({ row, flags: rowFlags })
+        else map.set(rowFamily, [{ row, flags: rowFlags }])
       }
+      view.familyAnchors = map
+      return map
+    }
+
+    function buildEstimate(entry, view, flags) {
+      const family = familyKeyOf(entry, resolveGuideKey(entry))
+      const rawAnchors = (familyAnchorsFor(view).get(family) || []).slice()
       const solid = rawAnchors.filter(item => !item.flags.small)
       const anchors = solid.length ? solid : rawAnchors
       anchors.sort((a, b) => b.row.composite - a.row.composite)
@@ -573,7 +615,7 @@
       const keys = entryLookupKeys(entry)
       const board = findFirstIndexed(view.boardIndex, keys)
       const orModel = findFirstIndexed(view.orIndex, keys)
-      const row = findEntryRow(entry, view)
+      const row = findEntryRow(entry, view, keys)
       const nonChat = nonChatInfo(entry)
       const flags = detectTierFlags(entry)
       const desc = typeof m.description === 'string' ? m.description : ''
@@ -1239,7 +1281,19 @@
       }
     }
 
+    const GUIDE_CACHE = new WeakMap()
+
     function buildModelGuide(entry, metric) {
+      if (entry && typeof entry === 'object') {
+        const hit = GUIDE_CACHE.get(entry)
+        if (hit && hit.metric === metric) return hit.guide
+      }
+      const guide = computeModelGuide(entry, metric)
+      if (entry && typeof entry === 'object') GUIDE_CACHE.set(entry, { metric, guide })
+      return guide
+    }
+
+    function computeModelGuide(entry, metric) {
       const m = entry.model || {}
       const desc = typeof m.description === 'string' ? m.description : ''
       const name = textOf(m.name) || m.id || '未知模型'

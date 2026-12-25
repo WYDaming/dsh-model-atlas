@@ -177,8 +177,12 @@
       return next
     }
 
-    const ModelRow = React.memo(function ModelRow({ entry, index, metric, selected, pending, favorite, compared, compareDisabled, kbActive, probeStatus = 'unknown', probeTip = '', probeLabel = '', probeTone = 'idle', onToggleFavorite, onToggleCompare, onChoose, onInfo }) {
+    const ModelRow = React.memo(function ModelRow({ entry, index, metric, selected, pending, favorite, compared, compareDisabled, kbActive, probeRecord, probing = false, probeStatus = 'unknown', probeTip = '', probeLabel = '', probeTone = 'idle', onToggleFavorite, onToggleCompare, onChoose, onInfo }) {
       const m = entry.model
+      const probeInfo = useMemo(() => {
+        if (probeRecord !== undefined || probing) return describeProbe(probeRecord || null, !!probing, Date.now())
+        return { status: probeStatus, tip: probeTip, label: probeLabel, tone: probeTone }
+      }, [probeRecord, probing, probeStatus, probeTip, probeLabel, probeTone])
       const subtitleParts = [entry.classification.platformName]
       if (m.description && typeof m.description === 'string') {
         const desc = m.description.split('·').map(x => x.trim()).filter(Boolean).slice(0, 2).join(' · ')
@@ -188,7 +192,6 @@
         className: `dsmc-row${selected ? ' is-selected' : ''}${compared ? ' is-compared' : ''}${kbActive ? ' is-kb' : ''}`,
         role: 'option',
         'aria-selected': selected,
-        style: index === undefined ? undefined : { '--dsmc-i': Math.min(index, 10) },
       },
         h('div', {
           className: `dsmc-row-main${pending ? ' is-busy' : ''}`,
@@ -205,8 +208,8 @@
           },
         },
           h('span', {
-            className: `dsmc-row-mark is-${probeStatus}`,
-            'data-tip': probeTip || undefined,
+            className: `dsmc-row-mark is-${probeInfo.status}`,
+            'data-tip': probeInfo.tip || undefined,
           },
             h(BrandMark, { entry }),
             h('span', { className: 'dsmc-probe-dot', 'aria-hidden': true }),
@@ -231,8 +234,8 @@
               m.badge && !entry.free && textOf(m.badge.text)
                 ? h('span', { className: 'dsmc-badge' }, textOf(m.badge.text))
                 : null,
-              probeLabel && (probeTone === 'warn' || probeTone === 'bad')
-                ? h('span', { className: `dsmc-probe-tag is-${probeTone}` }, probeLabel)
+              probeInfo.label && (probeInfo.tone === 'warn' || probeInfo.tone === 'bad')
+                ? h('span', { className: `dsmc-probe-tag is-${probeInfo.tone}` }, probeInfo.label)
                 : null,
             ),
             h('span', { className: 'dsmc-row-sub-line' },
@@ -641,21 +644,16 @@
       )
     }
 
-    function ModelAdvisor({ pick, results, pendingKey, onPick, onBack, onUse, onOpenDetail }) {
+    function ModelAdvisor({ pick, results, pendingKey, onPick, onClose, onBack, onUse, onOpenDetail }) {
       const scenario = ADVISOR_SCENARIOS.find(s => s.key === pick) || ADVISOR_SCENARIOS[0]
-      const measuredList = results.measured || []
-      const estimatedList = results.estimated || []
-      return h('div', { className: 'dsmc-advisor' },
-        h('div', { className: 'dsmc-detail-top' },
-          h('button', { type: 'button', className: 'dsmc-detail-back', onClick: onBack },
-            h(Icon, { name: 'back', size: 14 }),
-            h('span', null, '返回列表'),
-          ),
-          h('span', { className: 'dsmc-advisor-badge' }, '选型助手 · 实测优先'),
-        ),
-        h('div', { className: 'dsmc-advisor-head' },
-          h('div', { className: 'dsmc-advisor-title' }, '不知道选哪个？按你要做的事来挑'),
-          h('div', { className: 'dsmc-advisor-sub' }, '前 4 名只从有完整实测的模型里选，并给出对应分项与排名；没有完整实测的模型单独列在下方，明确标“估算”。'),
+      const close = onClose || onBack || (() => {})
+      const measuredList = (results.measured || []).slice(0, 3)
+      return h('div', { className: 'dsmc-advisor-pop', role: 'dialog', 'aria-label': '按场景推荐模型' },
+        h('div', { className: 'dsmc-apop-head' },
+          h('span', { className: 'dsmc-apop-title' }, '按场景推荐'),
+          h('span', { className: 'dsmc-apop-badge' }, '实测优先 · 前 3 名'),
+          h('button', { type: 'button', className: 'dsmc-apop-close', 'aria-label': '关闭推荐', onClick: close },
+            h(Icon, { name: 'close', size: 13 })),
         ),
         h('div', { className: 'dsmc-scenarios', role: 'tablist', 'aria-label': '使用场景' },
           ADVISOR_SCENARIOS.map(s => h('button', {
@@ -667,39 +665,38 @@
             onClick: () => onPick(s.key),
           }, s.label)),
         ),
-        h('div', { className: 'dsmc-advisor-note' }, scenario.note),
+        h('div', { className: 'dsmc-apop-note' }, scenario.note),
         measuredList.length > 0
-          ? h('div', { className: 'dsmc-picks' },
-            measuredList.map((item, index) => h(AdvisorPick, {
-              key: item.entry.key,
-              item,
-              index,
-              pendingKey,
-              onUse,
-              onOpenDetail,
-            })),
+          ? h('div', { className: 'dsmc-apop-list' },
+            measuredList.map((item, index) => {
+              const entry = item.entry
+              const metric = item.metric
+              return h('div', { key: entry.key, className: `dsmc-apick${index === 0 ? ' is-best' : ''}` },
+                h('span', { className: 'dsmc-apick-rank' }, String(index + 1)),
+                h(BrandMark, { entry, size: 26 }),
+                h('div', { className: 'dsmc-apick-copy' },
+                  h('button', { type: 'button', className: 'dsmc-apick-name', title: '查看详情', onClick: () => onOpenDetail(entry) },
+                    h('span', { className: 'dsmc-apick-name-text' }, entry.model.name),
+                    entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
+                    index === 0 ? h('span', { className: 'dsmc-pick-best' }, '最推荐') : null,
+                  ),
+                  h('div', { className: 'dsmc-apick-reason' }, item.reason),
+                ),
+                h('span', { className: 'dsmc-apick-score' }, metric.composite.toFixed(1)),
+                h('button', {
+                  type: 'button',
+                  className: 'dsmc-apick-use',
+                  disabled: !!pendingKey,
+                  onClick: () => onUse(entry),
+                }, pendingKey === entry.key ? '…' : '选用'),
+              )
+            }),
           )
-          : h('div', { className: 'dsmc-empty' },
+          : h('div', { className: 'dsmc-apop-empty' },
             scenario.requireImage
-              ? '当前可用模型里，没有“实测完整且明确支持图片输入”的型号。可以点开带“图片 支持”的模型详情看单项实测，或换一个场景。'
-              : '这个场景下暂时没有完整实测的模型，先看看下面的估算参考或换个场景。'),
-        estimatedList.length > 0
-          ? h('div', { className: 'dsmc-advisor-est' },
-            h('div', { className: 'dsmc-advisor-est-title' }, '暂无完整实测 · 估算参考（不参与前 4 名）'),
-            estimatedList.map((item, index) => h('div', { key: item.entry.key, className: 'dsmc-est-row' },
-              h('button', {
-                type: 'button',
-                className: 'dsmc-est-name',
-                onClick: () => onOpenDetail(item.entry),
-              }, item.entry.model.name),
-              item.entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
-              h('span', { className: 'dsmc-est-score' }, `~${item.metric.estimate.value.toFixed(1)} · ${item.metric.estimate.confidence === 'low' ? '低置信' : '估算'}`),
-              h('span', { className: 'dsmc-est-reason' }, item.reason),
-            )),
-          )
-          : null,
-        h('div', { className: 'dsmc-advisor-foot' },
-          '排序只使用当前榜单可核对的分项：AA 智能指数 50%、Arena 20%、代码 10%，Agent 暂无公开源，其余按已有权重重归一；估算分按同族实测 ± 档位差推算，不代表模型真实跑分。'),
+              ? '当前没有实测完整且明确支持图片输入的型号，可换一个场景。'
+              : '这个场景暂时没有完整实测的模型，换个场景试试。'),
+        h('div', { className: 'dsmc-apop-foot' }, '仅使用当前榜单可核对的实测分项排序；点模型名看详情。'),
       )
     }
 
@@ -916,6 +913,288 @@
       return true
     }
 
+    function EffortTube({ levels, value, disabled, busy = false, onPick, ariaLabel = '推理强度', dockMode = false }) {
+      const list = Array.isArray(levels) ? levels : []
+      const [pendingId, setPendingId] = useState(null)
+      const timerRef = useRef(0)
+      const aliveRef = useRef(true)
+      const lastValueRef = useRef(value)
+      useEffect(() => {
+        if (pendingId === null) {
+          lastValueRef.current = value
+          return
+        }
+        if (String(value) !== String(lastValueRef.current)) {
+          if (timerRef.current) {
+            clearTimeout(timerRef.current)
+            timerRef.current = 0
+          }
+          setPendingId(null)
+        }
+        lastValueRef.current = value
+      }, [value, pendingId])
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          if (timerRef.current) {
+            clearTimeout(timerRef.current)
+            timerRef.current = 0
+          }
+        }
+      }, [])
+      if (list.length === 0) return null
+      const shown = pendingId !== null ? pendingId : value
+      const pick = (level) => {
+        const id = String(level.id)
+        if (disabled || busy || pendingId !== null || id === String(shown)) return
+        if (timerRef.current) clearTimeout(timerRef.current)
+        setPendingId(id)
+        timerRef.current = setTimeout(() => {
+          timerRef.current = 0
+          if (aliveRef.current) setPendingId(prev => (prev === id ? null : prev))
+        }, 1500)
+        const revert = () => {
+          if (timerRef.current) {
+            clearTimeout(timerRef.current)
+            timerRef.current = 0
+          }
+          if (aliveRef.current) setPendingId(prev => (prev === id ? null : prev))
+        }
+        try {
+          const result = onPick(level.id)
+          if (result && typeof result.then === 'function') {
+            result.then(ok => { if (ok === false) revert() }, revert)
+          } else if (result === false) {
+            revert()
+          }
+        } catch {
+          revert()
+        }
+      }
+      return h('div', {
+        className: 'dsmc-efforts',
+        role: 'group',
+        'aria-label': ariaLabel,
+      },
+        list.map(level => {
+          const active = String(level.id) === String(shown)
+          const isPending = pendingId !== null && String(pendingId) === String(level.id)
+          return h('button', {
+            key: level.id,
+            type: 'button',
+            className: `dsmc-effort${active ? ' is-active' : ''}`,
+            disabled: !!disabled,
+            'aria-disabled': disabled || busy || pendingId !== null ? 'true' : undefined,
+            'aria-busy': isPending ? 'true' : undefined,
+            'aria-pressed': active,
+            ...(dockMode
+              ? { title: active ? '点击收起' : '切换并收起' }
+              : { 'data-tip': '切换后会记住这个模型使用的推理强度' }),
+            onClick: () => pick(level),
+          }, level.name)
+        }),
+      )
+    }
+
+    const tipStore = { value: null, listeners: new Set() }
+    function setTipValue(next) {
+      if (tipStore.value === next) return
+      tipStore.value = next
+      for (const listener of tipStore.listeners) listener()
+    }
+    function subscribeTip(listener) {
+      tipStore.listeners.add(listener)
+      return () => { tipStore.listeners.delete(listener) }
+    }
+    function getTipSnapshot() { return tipStore.value }
+
+    function TipLayer({ open }) {
+      const tip = useSyncExternalStore(subscribeTip, getTipSnapshot)
+      if (!open || !tip) return null
+      return ReactDOM.createPortal(
+        h('div', {
+          className: `dsmc-tip${tip.below ? ' is-below' : ''}`,
+          style: { left: tip.left, top: tip.top, bottom: tip.bottom },
+          role: 'tooltip',
+        }, tip.text),
+        document.body,
+      )
+    }
+
+    function TeamOrb({ teamProps, locked, popRef, onError }) {
+      const teamMode = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('agentTeam') : undefined
+      const modelSelection = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('modelSelection') : undefined
+      const addressedChild = typeof teamProps.useSession === 'function'
+        ? teamProps.useSession(snapshot => !!(snapshot && snapshot.subagent !== null))
+        : false
+      const listedChild = typeof teamProps.useSessions === 'function'
+        ? teamProps.useSessions(list => !!(list && list.byId && list.byId[teamProps.sessionId] && list.byId[teamProps.sessionId].origin === 'subagent'))
+        : false
+      const [pending, setPending] = useState(false)
+      const [confirm, setConfirm] = useState(false)
+      const [confirmPos, setConfirmPos] = useState(null)
+      const btnRef = useRef(null)
+      const teamAvailable = !addressedChild && !listedChild && teamMode !== undefined
+      const teamOn = !!(teamMode && teamMode.enabled)
+
+      const closeConfirm = useCallback(() => {
+        setConfirm(false)
+        setConfirmPos(null)
+      }, [])
+
+      useEffect(() => {
+        if (!confirm) return undefined
+        const onKey = (event) => {
+          if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+          closeConfirm()
+          if (btnRef.current && typeof btnRef.current.focus === 'function') btnRef.current.focus()
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [confirm, closeConfirm])
+
+      useEffect(() => {
+        if (confirm && !teamOn) closeConfirm()
+      }, [confirm, teamOn, closeConfirm])
+
+      const applyTeamMode = async (enabled) => {
+        if (pending || locked) return
+        if (typeof teamProps.setTeamMode !== 'function') {
+          onError('团队协作服务未就绪，请稍后重试')
+          return
+        }
+        setPending(true)
+        closeConfirm()
+        onError('')
+        try {
+          const result = await teamProps.setTeamMode(enabled)
+          if (result && result.ok === false) {
+            const reason = result.error && (result.error.message || result.error.code)
+            onError(`团队协作切换失败：${reason || '未知错误'}`)
+          }
+        } catch (error) {
+          onError(`团队协作切换失败：${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+          setPending(false)
+        }
+      }
+
+      if (!teamAvailable) return null
+
+      const handleClick = () => {
+        if (pending || locked || modelSelection === undefined) return
+        onError('')
+        if (teamOn) {
+          if (modelSelection.lastUsed !== null) {
+            if (confirm) {
+              closeConfirm()
+              return
+            }
+            const rect = btnRef.current && typeof btnRef.current.getBoundingClientRect === 'function'
+              ? btnRef.current.getBoundingClientRect()
+              : null
+            setConfirm(true)
+            setConfirmPos(rect ? {
+              left: Math.max(12, Math.min(window.innerWidth - 282, rect.right - 270)),
+              bottom: Math.max(12, window.innerHeight - rect.top + 8),
+            } : { left: 12, bottom: 80 })
+            return
+          }
+          void applyTeamMode(false)
+          return
+        }
+        closeConfirm()
+        void applyTeamMode(true)
+      }
+
+      return h(React.Fragment, null,
+        h('button', {
+          ref: btnRef,
+          type: 'button',
+          className: `dsmc-team-orb${teamOn ? ' is-on' : ''}${pending ? ' is-pending' : ''}`,
+          disabled: locked || pending || modelSelection === undefined,
+          'aria-pressed': teamOn,
+          'aria-label': `智能体团队协作：${teamOn ? '已开启' : '已关闭'}`,
+          'data-tip': modelSelection === undefined
+            ? '正在读取会话状态…'
+            : teamOn
+              ? '智能体团队协作 · 已开启（点击关闭）'
+              : '智能体团队协作 · 已关闭（点击开启）',
+          onClick: handleClick,
+        },
+          pending
+            ? h('span', { className: 'dsmc-spinner dsmc-team-orb-spinner', 'aria-hidden': true })
+            : h(Icon, { name: 'team', size: 16 }),
+        ),
+        confirm && confirmPos
+          ? ReactDOM.createPortal(
+            h('div', {
+              ref: popRef,
+              className: 'dsmc-team-pop',
+              style: { left: confirmPos.left, bottom: confirmPos.bottom },
+              role: 'alertdialog',
+              'aria-label': '确认关闭智能体团队协作',
+            },
+              h('div', { className: 'dsmc-team-pop-title' }, '关闭智能体团队协作？'),
+              h('p', { className: 'dsmc-team-pop-text' },
+                '当前会话已经发起过模型请求。关闭后不会删除已有任务、子代理和聊天记录，只是后续不再使用团队模式。'),
+              h('div', { className: 'dsmc-team-pop-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsmc-detail-ghost',
+                  onClick: closeConfirm,
+                }, '取消'),
+                h('button', {
+                  type: 'button',
+                  className: 'dsmc-team-danger',
+                  disabled: pending,
+                  onClick: () => { void applyTeamMode(false) },
+                }, '确认关闭'),
+              ),
+            ),
+            document.body,
+          )
+          : null,
+      )
+    }
+
+    function sameKeyList(a, b) {
+      if (a === b) return true
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+      return true
+    }
+
+    /* Single global hotkey (Alt+M) shared by all mounted selector instances so multiple
+       conversation slots never open duplicate menus. */
+    const SELECTOR_INSTANCES = new Set()
+    let globalHotkeyBound = false
+    function ensureGlobalHotkey() {
+      if (globalHotkeyBound || typeof window === 'undefined') return
+      globalHotkeyBound = true
+      window.addEventListener('keydown', (event) => {
+        if (event.code !== 'KeyM' || !event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return
+        let fallback = null
+        for (const inst of SELECTOR_INSTANCES) {
+          if (!inst || !inst.el || !inst.el.isConnected) continue
+          if (inst.isOpen()) {
+            event.preventDefault()
+            inst.close()
+            return
+          }
+          if (!fallback && inst.el.getClientRects().length > 0) fallback = inst
+        }
+        if (fallback) {
+          event.preventDefault()
+          fallback.open()
+        }
+      })
+    }
+
     function AtlasModelSelect(props) {
       const { locked, available, directory, load, select } = props
       const state = useSyncExternalStore(
@@ -925,6 +1204,7 @@
       const bench = useSyncExternalStore(subscribeBench, getBenchSnapshot)
 
       const [open, setOpen] = useState(false)
+      const [catalogReady, setCatalogReady] = useState(false)
       const [query, setQuery] = useState('')
       const [nav, setNav] = useState('all')
       const [folder, setFolder] = useState(null)
@@ -934,29 +1214,40 @@
       const [effortMap, setEffortMap] = useState(() => readObjectStorage(EFFORT_MAP_KEY))
       const [effortPref, setEffortPref] = useState(() => readObjectStorage(EFFORT_PREF_KEY))
       const [busyKey, setBusyKey] = useState(null)
+      const effortBusyRef = useRef(false)
       const [actionError, setActionError] = useState('')
+      const [notice, setNotice] = useState(null)
       const [pos, setPos] = useState(null)
-      const [dock, setDock] = useState(null)
       const [detailKey, setDetailKey] = useState(null)
       const [advisorOpen, setAdvisorOpen] = useState(false)
       const [advisorPick, setAdvisorPick] = useState('balanced')
       const [compareKeys, setCompareKeys] = useState([])
       const [compareOpen, setCompareOpen] = useState(false)
       const [filters, setFilters] = useState({})
+      const [filtersOpen, setFiltersOpen] = useState(false)
+      const [viewModes, setViewModes] = useState(() => readObjectStorage(VIEW_MODE_KEY))
+      const [showNonChat, setShowNonChat] = useState(false)
       const [searchAll, setSearchAll] = useState(false)
       const [kbIndex, setKbIndex] = useState(0)
-      const [tip, setTip] = useState(null)
       const [probeHealth, setProbeHealth] = useState({})
-      const [probeNow, setProbeNow] = useState(() => Date.now())
       const [probeJob, setProbeJob] = useState(null)
       const [probeScopeKeys, setProbeScopeKeys] = useState([])
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
       const menuRef = useRef(null)
+      const contentRef = useRef(null)
       const searchRef = useRef(null)
+      const teamPopRef = useRef(null)
       const composingRef = useRef(false)
       const actionsRef = useRef({})
+      const openRef = useRef(open)
+      openRef.current = open
+      const scopeKeyRef = useRef('')
+      const lastViewKeyRef = useRef('')
+      const scrollMemRef = useRef(new Map())
+      const skipKbScrollRef = useRef(false)
+      const noticeTimerRef = useRef(0)
       const tipTargetRef = useRef(null)
       const tipTimerRef = useRef(0)
       const probeJobRef = useRef(null)
@@ -965,22 +1256,52 @@
       const handleFavoriteAction = useCallback((key) => { if (actionsRef.current.favorite) actionsRef.current.favorite(key) }, [])
       const handleCompareAction = useCallback((key) => { if (actionsRef.current.compare) actionsRef.current.compare(key) }, [])
       const handleInfoAction = useCallback((key) => { if (actionsRef.current.info) actionsRef.current.info(key) }, [])
+      const reportTeamError = useCallback((message) => {
+        setActionError(prev => (prev === message ? prev : message))
+      }, [])
 
-      const entries = useMemo(() => flattenGroups(state), [state])
-      const entryMap = useMemo(() => new Map(entries.map(e => [e.key, e])), [entries])
+      const computeCatalog = open || catalogReady
+      const EMPTY_MAP = useMemo(() => new Map(), [])
+      // Keep the closed trigger exact without classifying all models: look up just the active one.
+      const lightCurrentEntry = useMemo(() => {
+        const cur = state.current
+        if (!cur) return null
+        for (const group of state.groups || []) {
+          if (group.id !== cur.provider) continue
+          for (const model of group.models || []) {
+            if (String(model.id) !== String(cur.model)) continue
+            const classification = classifyEntry(group, model)
+            const vendor = classification.vendor || detectVendor({ group, model })
+            return {
+              key: `${group.id}::${model.id}`,
+              providerId: group.id,
+              groupName: group.name,
+              model,
+              classification,
+              vendor,
+            }
+          }
+        }
+        return null
+      }, [state])
+      const entries = useMemo(() => (computeCatalog ? flattenGroups(state) : []), [computeCatalog, state])
+      const entryMap = useMemo(() => (computeCatalog ? new Map(entries.map(e => [e.key, e])) : EMPTY_MAP), [computeCatalog, entries, EMPTY_MAP])
       const currentKey = state.current
         ? `${state.current.provider}::${state.current.model}`
         : ''
-      const currentEntry = entryMap.get(currentKey)
+      const currentEntry = (computeCatalog && entryMap.get(currentKey)) || lightCurrentEntry
       const detailEntry = detailKey ? entryMap.get(detailKey) || null : null
       const currentModel = currentEntry?.model
       const reasoning = currentModel?.reasoning
       const effectiveEffort = state.current?.reasoningEffort
         ?? reasoning?.defaultEffort
 
-      const view = useMemo(() => buildBenchView(bench.data), [bench.data])
-      const entryMetrics = useMemo(() => buildEntryMetrics(entries, view), [entries, view])
-      const fullView = useMemo(() => ({ ...view, entryMetrics }), [view, entryMetrics])
+      const view = useMemo(() => (computeCatalog ? buildBenchView(bench.data) : null), [computeCatalog, bench.data])
+      const entryMetrics = useMemo(
+        () => (computeCatalog ? buildEntryMetrics(entries, view) : EMPTY_MAP),
+        [computeCatalog, entries, view, EMPTY_MAP],
+      )
+      const fullView = useMemo(() => (computeCatalog ? { ...view, entryMetrics } : null), [computeCatalog, view, entryMetrics])
 
       const currentMetric = currentKey ? entryMetrics.get(currentKey) || null : null
       const detailMetric = detailKey ? entryMetrics.get(detailKey) || null : null
@@ -1011,7 +1332,8 @@
         () => (adaptiveSection ? entries.filter(entry => entry.classification.section === nav) : []),
         [adaptiveSection, entries, nav],
       )
-      const adaptiveFolders = adaptiveSection && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD
+      const folderViewPref = viewModes[nav] !== 'flat'
+      const adaptiveFolders = adaptiveSection && folderViewPref && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD
       const folders = useMemo(() => {
         if (!adaptiveFolders) return []
         if (nav === 'account' || nav === 'vendor') return buildCompanyFolders(entries, nav)
@@ -1019,25 +1341,30 @@
       }, [adaptiveFolders, entries, nav])
       const probingSet = useMemo(() => {
         const set = new Set()
-        if (probeJob?.state === 'running') {
+        if (probeJob && probeJob.state === 'running') {
+          const started = probeJob.startedAt || 0
           for (const key of probeScopeKeys) {
-            if (!probeJob.results || !probeJob.results[key]) set.add(key)
+            const rec = probeHealth[key]
+            if (!rec || !rec.at || rec.at < started) set.add(key)
           }
         }
         return set
-      }, [probeJob, probeScopeKeys])
-      const probeViews = useMemo(() => {
-        const map = new Map()
+      }, [probeJob, probeScopeKeys, probeHealth])
+      const availableKeySet = useMemo(() => {
+        if (!filters.available) return null
+        const set = new Set()
+        const now = Date.now()
         for (const entry of entries) {
-          map.set(entry.key, describeProbe(probeHealth[entry.key], probingSet.has(entry.key), probeNow))
+          if (effectiveProbeState(probeHealth[entry.key], now) === 'available') set.add(entry.key)
         }
-        return map
-      }, [entries, probeHealth, probingSet, probeNow])
+        return set
+      }, [filters.available, probeHealth, entries])
       const probeStatsFor = (list) => {
         let known = 0
         let available = 0
+        const now = Date.now()
         for (const entry of list || []) {
-          const status = probeViews.get(entry.key)?.status || 'unknown'
+          const status = probingSet.has(entry.key) ? 'probing' : effectiveProbeState(probeHealth[entry.key], now)
           if (status !== 'unknown' && status !== 'probing') known += 1
           if (status === 'available') available += 1
         }
@@ -1056,46 +1383,73 @@
       const visibleFolders = folderGrid ? folders : (brandFolderGrid ? brandFolders : [])
       const folderTip = folderGrid
         ? (nav === 'account'
-          ? '按所属公司整理账号渠道，点开查看该账号支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+          ? '按所属公司整理账号渠道，点开查看该账号支持的模型'
           : nav === 'vendor'
-            ? '按厂商公司整理，点开查看该厂商的模型 · 点「探测」可一次探测当前分类下全部模型'
+            ? '按厂商公司整理，点开查看该厂商的模型'
             : nav === 'api'
-              ? '按接入的 API 整理，点开查看该 API 支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-              : nav === 'deepseek'
-                ? '按渠道整理 DeepSeek 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-                : '按渠道整理 EAC 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型')
-        : `按品牌整理，点开查看该品牌的模型 · 点「探测」可一次探测「${activeFolder ? activeFolder.label : ''}」下全部模型`
+              ? '按接入的 API 整理，点开查看该 API 支持的模型'
+              : `按渠道整理，点开查看支持的模型`)
+        : `按品牌整理，点开查看该品牌的模型`
       const filterEntries = (list) => {
         if (!anyFilter) return list
         return list.filter(entry => {
           const metric = entryMetrics.get(entry.key)
-          const status = probeViews.get(entry.key)?.status || 'unknown'
+          const status = availableKeySet && availableKeySet.has(entry.key) ? 'available' : 'unknown'
           return activeFilterKeys.every(filterKey => matchesFilter(entry, metric, filterKey, status))
         })
       }
       const displayedSections = useMemo(() => {
-        if (folderGrid || brandFolderGrid) return []
+        if (!open || folderGrid || brandFolderGrid) return []
+        let base
         if (activeBrandFolder) {
-          if (!query && !anyFilter) return buildFolderSections(activeBrandFolder)
-          if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
-          return buildSections(nav, query, filterEntries(activeBrandFolder.entries), favorites, recent)
+          if (!query && !anyFilter) base = buildFolderSections(activeBrandFolder)
+          else if (searchAll) base = buildSections('all', query, filterEntries(entries), favorites, recent)
+          else base = buildSections(nav, query, filterEntries(activeBrandFolder.entries), favorites, recent)
+        } else if (activeFolder) {
+          if (!query && !anyFilter) base = buildFolderSections(activeFolder)
+          else if (searchAll) base = buildSections('all', query, filterEntries(entries), favorites, recent)
+          else base = buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
+        } else {
+          base = buildSections(nav, query, filterEntries(entries), favorites, recent)
         }
-        if (activeFolder) {
-          if (!query && !anyFilter) return buildFolderSections(activeFolder)
-          if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
-          return buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
+        let nonChatList = []
+        const normal = []
+        for (const sec of base) {
+          const keep = []
+          for (const entry of sec.entries) {
+            const nc = nonChatInfo(entry)
+            if (nc && nc.kind === 'video') nonChatList.push(entry)
+            else keep.push(entry)
+          }
+          if (keep.length > 0) normal.push({ ...sec, entries: keep })
         }
-        return buildSections(nav, query, filterEntries(entries), favorites, recent)
-      }, [folderGrid, brandFolderGrid, activeBrandFolder, activeFolder, searchAll, nav, query, filters, entries, favorites, recent, entryMetrics, probeViews])
+        if (nonChatList.length > 0) {
+          normal.push({
+            key: '__nonchat',
+            title: `非对话模型（视频生成等） · ${nonChatList.length} 款`,
+            isNonChat: true,
+            collapsed: !showNonChat,
+            entries: showNonChat ? nonChatList : [],
+          })
+        }
+        return normal
+      }, [open, folderGrid, brandFolderGrid, activeBrandFolder, activeFolder, searchAll, nav, query, filters, anyFilter, availableKeySet, entries, favorites, recent, entryMetrics, showNonChat])
       const flatEntries = useMemo(() => displayedSections.reduce((all, section) => all.concat(section.entries), []), [displayedSections])
       const probeTargetEntries = useMemo(() => {
-        if (folderGrid) return folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
-        if (brandFolderGrid) return activeFolder ? activeFolder.entries : []
-        return flatEntries
+        let source
+        if (folderGrid) source = folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
+        else if (brandFolderGrid) source = activeFolder ? activeFolder.entries : []
+        else source = flatEntries
+        return source.filter(entry => {
+          const nc = nonChatInfo(entry)
+          return !nc || nc.kind !== 'video'
+        })
       }, [folderGrid, brandFolderGrid, activeFolder, folders, flatEntries])
       const kbCount = showingFolderGrid ? visibleFolders.length : flatEntries.length
       const kbActiveKey = !showingFolderGrid && flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
-      const listSignature = `${open ? 1 : 0}|${showingFolderGrid ? (folderGrid ? 'grid' : 'brand-grid') : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${showingFolderGrid ? visibleFolders.length : flatEntries.length}`
+      const listSignature = `${open ? 1 : 0}|${showingFolderGrid ? (folderGrid ? 'grid' : 'brand-grid') : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${showNonChat ? 1 : 0}|${showingFolderGrid ? visibleFolders.length : flatEntries.length}`
+      const scopeKey = `${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}`
+      scopeKeyRef.current = scopeKey
 
       const applyProbePayload = (payload, fromOpen) => {
         if (!payload || payload.ok === false) return
@@ -1104,7 +1458,7 @@
         }
         if (payload.job) {
           const job = payload.job
-          if (Array.isArray(job.keys)) setProbeScopeKeys(job.keys)
+          if (Array.isArray(job.keys)) setProbeScopeKeys(prev => (sameKeyList(prev, job.keys) ? prev : job.keys))
           if (job.results && typeof job.results === 'object') {
             setProbeHealth(prev => mergeProbeHealth(prev, job.results))
           }
@@ -1115,13 +1469,19 @@
               && prev.done === job.done
               && prev.total === job.total
               && prev.finishedAt === job.finishedAt) return prev
-            return job
+            return {
+              id: job.id,
+              state: job.state,
+              done: job.done,
+              total: job.total,
+              startedAt: job.startedAt,
+              finishedAt: job.finishedAt,
+            }
           })
         } else if (fromOpen) {
-          setProbeJob(null)
-          setProbeScopeKeys([])
+          setProbeJob(prev => (prev && prev.state === 'running' ? prev : null))
+          setProbeScopeKeys(prev => (prev.length === 0 ? prev : []))
         }
-        setProbeNow(Date.now())
       }
 
       const compareItems = useMemo(() => compareKeys
@@ -1172,7 +1532,6 @@
         setProbeJob(null)
         setProbeScopeKeys([])
         setOpen(false)
-        setDock(null)
         setDetailKey(null)
         setAdvisorOpen(false)
         setCompareOpen(false)
@@ -1180,15 +1539,50 @@
         setFolder(null)
         setBrandFolder(null)
         setFilters({})
+        setFiltersOpen(false)
+        setShowNonChat(false)
         setSearchAll(false)
-        setKbIndex(0)
+        setNotice(null)
+        scrollMemRef.current.clear()
+        lastViewKeyRef.current = ''
         window.clearTimeout(tipTimerRef.current)
+        window.clearTimeout(noticeTimerRef.current)
         tipTargetRef.current = null
-        setTip(null)
+        setTipValue(null)
+      }, [])
+
+      useEffect(() => {
+        const inst = {
+          el: rootRef.current,
+          isOpen: () => openRef.current,
+          open: () => { if (actionsRef.current.openMenu) actionsRef.current.openMenu() },
+          close: () => { if (actionsRef.current.closePanel) actionsRef.current.closePanel() },
+        }
+        SELECTOR_INSTANCES.add(inst)
+        ensureGlobalHotkey()
+        return () => { SELECTOR_INSTANCES.delete(inst) }
+      }, [])
+
+      // One-time lazy read of the local health cache (localhost only, 0 model requests)
+      // so the closed trigger can warn when the current model recently failed probing.
+      useEffect(() => {
+        let cancelled = false
+        const timer = window.setTimeout(() => {
+          if (cancelled) return
+          fetchProbeState()
+            .then(payload => {
+              if (cancelled || !payload || payload.ok === false || !payload.health) return
+              setProbeHealth(prev => mergeProbeHealth(prev, payload.health))
+            })
+            .catch(() => {})
+        }, 2000)
+        return () => { cancelled = true; window.clearTimeout(timer) }
       }, [])
 
       useEffect(() => () => {
         window.clearTimeout(tipTimerRef.current)
+        window.clearTimeout(noticeTimerRef.current)
+        setTipValue(null)
         const job = probeJobRef.current
         if (job && job.state === 'running') {
           postProbe({ action: 'cancel', jobId: job.id }).catch(() => {})
@@ -1198,6 +1592,7 @@
       useEffect(() => {
         if (!open || probeJob?.state !== 'running') return undefined
         const jobId = probeJob.id
+        const startedAt = probeJob.startedAt || Date.now()
         let stopped = false
         let timer = 0
         let failures = 0
@@ -1209,24 +1604,26 @@
             applyProbePayload(payload, false)
             const nextJob = payload?.job
             if (nextJob && nextJob.state === 'running') {
-              timer = window.setTimeout(tick, 420)
+              // Local progress polling (0 tokens): ~0.9s cadence, easing to 1.5s on long jobs.
+              timer = window.setTimeout(tick, Date.now() - startedAt > 20000 ? 1500 : 900)
             } else if (!nextJob) {
               setProbeJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
-              setProbeNow(Date.now())
+            } else if (nextJob.state === 'done' || nextJob.state === 'cancelled') {
+              // Final sync of persisted health once the job finishes.
+              fetchProbeState().then(full => applyProbePayload(full, false)).catch(() => {})
             }
           } catch {
             if (stopped) return
             failures += 1
             if (failures <= 8) {
-              timer = window.setTimeout(tick, 1200)
+              timer = window.setTimeout(tick, 1500)
             } else {
               setProbeJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
               setActionError('探测进度查询失败，可稍后重新点「探测」')
-              setProbeNow(Date.now())
             }
           }
         }
-        timer = window.setTimeout(tick, 260)
+        timer = window.setTimeout(tick, 350)
         return () => {
           stopped = true
           window.clearTimeout(timer)
@@ -1235,13 +1632,7 @@
 
       useEffect(() => {
         if (!open) return undefined
-        const timer = window.setInterval(() => setProbeNow(Date.now()), 30000)
-        return () => window.clearInterval(timer)
-      }, [open])
-
-      useEffect(() => {
-        if (!open) return undefined
-        updatePosition()
+        if (!pos) updatePosition()
         const onResize = () => updatePosition()
         const onScroll = (event) => {
           if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return
@@ -1264,18 +1655,19 @@
         const onDown = (event) => {
           if (rootRef.current?.contains(event.target)) return
           if (menuRef.current?.contains(event.target)) return
+          if (teamPopRef.current?.contains(event.target)) return
           closePanel()
         }
         const onKey = (event) => {
           if (event.isComposing || event.keyCode === 229 || composingRef.current) return
           if (event.key === 'Escape') {
             event.preventDefault()
-            if (detailKey) {
-              setDetailKey(null)
-              return
-            }
             if (advisorOpen) {
               setAdvisorOpen(false)
+              return
+            }
+            if (detailKey) {
+              setDetailKey(null)
               return
             }
             if (compareOpen) {
@@ -1284,21 +1676,6 @@
             }
             if (query) {
               setQuery('')
-              return
-            }
-            if (anyFilter) {
-              setFilters({})
-              return
-            }
-            if (activeBrandFolder) {
-              setBrandFolder(null)
-              setSearchAll(false)
-              return
-            }
-            if (activeFolder) {
-              setFolder(null)
-              setBrandFolder(null)
-              setSearchAll(false)
               return
             }
             closePanel()
@@ -1311,40 +1688,123 @@
           document.removeEventListener('mousedown', onDown)
           document.removeEventListener('keydown', onKey)
         }
-      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query, anyFilter, activeFolder, activeBrandFolder])
+      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query])
 
       useEffect(() => {
         setKbIndex(0)
       }, [listSignature])
 
+      // Restore remembered scroll position synchronously before paint on nav/folder change.
+      const viewNavKey = `${open ? 1 : 0}|${scopeKey}|${searchAll ? 1 : 0}`
+      React.useLayoutEffect(() => {
+        if (lastViewKeyRef.current === viewNavKey) return
+        lastViewKeyRef.current = viewNavKey
+        if (!open) return
+        const el = contentRef.current
+        if (!el) return
+        const saved = scrollMemRef.current.get(scopeKey)
+        el.scrollTop = typeof saved === 'number' && saved > 0 ? saved : 0
+        skipKbScrollRef.current = true
+      }, [open, viewNavKey, scopeKey])
+
+      // Warm detail guides in small idle slices so opening details/compare is instant,
+      // and cancel immediately when the menu closes.
       useEffect(() => {
-        if (!open || detailKey || advisorOpen || compareOpen || dock) return
+        if (!open || !computeCatalog) return undefined
+        let cancelled = false
+        let idleId = 0
+        let timerId = 0
+        let cursor = 0
+        const queue = entries.slice(0, 96)
+        const schedule = (fn) => {
+          if (typeof window.requestIdleCallback === 'function') idleId = window.requestIdleCallback(fn, { timeout: 500 })
+          else timerId = window.setTimeout(fn, 48)
+        }
+        const step = () => {
+          if (cancelled) return
+          const end = Math.min(queue.length, cursor + 8)
+          for (; cursor < end; cursor++) {
+            const item = queue[cursor]
+            buildModelGuide(item, entryMetrics.get(item.key))
+          }
+          if (cursor < queue.length) schedule(step)
+        }
+        schedule(step)
+        return () => {
+          cancelled = true
+          if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId)
+          if (timerId) window.clearTimeout(timerId)
+        }
+      }, [open, computeCatalog, entries, entryMetrics])
+
+      const wasOpenRef = useRef(false)
+      useEffect(() => {
+        const wasOpen = wasOpenRef.current
+        wasOpenRef.current = open
+        if (skipKbScrollRef.current) {
+          skipKbScrollRef.current = false
+          return
+        }
+        if (!open || detailKey || advisorOpen || compareOpen) return
+        if (!wasOpen && kbIndex === 0) return
         const selector = showingFolderGrid ? '.dsmc-folder-card.is-kb' : '.dsmc-row.is-kb'
         const el = menuRef.current && menuRef.current.querySelector(selector)
         if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
-      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, dock, showingFolderGrid])
+      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, showingFolderGrid])
 
       if (available === false) return null
 
-      const runProbeEntries = async (list) => {
-        const targets = []
+      const saveScroll = () => {
+        const el = contentRef.current
+        if (el) scrollMemRef.current.set(scopeKeyRef.current, el.scrollTop)
+      }
+
+      const showNotice = (text, canForce = false) => {
+        window.clearTimeout(noticeTimerRef.current)
+        if (!text) {
+          setNotice(null)
+          return
+        }
+        setNotice({ text, canForce })
+        noticeTimerRef.current = window.setTimeout(() => setNotice(null), 7500)
+      }
+
+      const runProbeEntries = async (list, forceAll = false) => {
+        const now = Date.now()
+        const unique = []
         const seen = new Set()
-        const ordered = (list || [])
+        for (const entry of list || []) {
+          if (!entry || seen.has(entry.key)) continue
+          const nc = nonChatInfo(entry)
+          if (nc && nc.kind === 'video') continue
+          seen.add(entry.key)
+          unique.push(entry)
+        }
+        // Default: only probe never-tested or expired models; fresh cached results cost 0 tokens.
+        const candidates = forceAll
+          ? unique
+          : unique.filter(entry => effectiveProbeState(probeHealth[entry.key], now) === 'unknown')
+        const skippedCount = unique.length - candidates.length
+        if (candidates.length === 0) {
+          if (unique.length > 0) {
+            showNotice('当前范围内模型均在检测有效期内，本次无需消耗 Token 重测', true)
+          }
+          return
+        }
+        if (!forceAll && skippedCount > 0) {
+          showNotice(`已跳过 ${skippedCount} 款有效期内的模型，本次只测 ${candidates.length} 款（按住 Shift 点探测可全部重测）`, false)
+        } else {
+          showNotice('', false)
+        }
+        const ordered = candidates
           .map((entry, index) => {
-            const status = probeViews.get(entry.key)?.status || 'unknown'
+            const status = effectiveProbeState(probeHealth[entry.key], now)
             const priority = status === 'unknown' ? 0 : (status === 'rate_limited' || status === 'busy' || status === 'timeout') ? 1 : 2
             return { entry, priority, index }
           })
           .sort((a, b) => a.priority - b.priority || a.index - b.index)
-        for (const item of ordered) {
-          const entry = item.entry
-          if (!entry || seen.has(entry.key)) continue
-          seen.add(entry.key)
-          targets.push(entry)
-        }
-        if (targets.length === 0) return
+        const targets = ordered.map(item => item.entry)
         setActionError('')
-        setProbeNow(Date.now())
         const keys = targets.map(entry => entry.key)
         setProbeScopeKeys(keys)
         try {
@@ -1356,11 +1816,7 @@
               model: entry.model.id,
             })),
           })
-          if (payload?.job) {
-            if (Array.isArray(payload.job.keys)) setProbeScopeKeys(payload.job.keys)
-            setProbeJob(payload.job)
-            applyProbePayload(payload, false)
-          }
+          if (payload?.job) applyProbePayload(payload, false)
         } catch (error) {
           setProbeJob(null)
           setProbeScopeKeys([])
@@ -1374,37 +1830,45 @@
         const cancelled = { ...job, state: 'cancelled', finishedAt: Date.now() }
         probeJobRef.current = cancelled
         setProbeJob(cancelled)
-        setProbeNow(Date.now())
         postProbe({ action: 'cancel', jobId: job.id })
           .then(payload => applyProbePayload(payload, false))
           .catch(() => {})
       }
 
       const loadProbeState = () => {
-        setProbeNow(Date.now())
         fetchProbeState()
           .then(payload => applyProbePayload(payload, true))
           .catch(() => {})
       }
 
       const openMenu = () => {
+        for (const inst of SELECTOR_INSTANCES) {
+          if (inst && inst.el !== rootRef.current && inst.isOpen()) inst.close()
+        }
         setQuery('')
         setActionError('')
-        setDock(null)
+        setNotice(null)
         setDetailKey(null)
         setAdvisorOpen(false)
         setCompareOpen(false)
         setFolder(null)
         setBrandFolder(null)
         setFilters({})
+        setFiltersOpen(false)
+        setShowNonChat(false)
         setSearchAll(false)
         setKbIndex(0)
         setProbeJob(null)
         setProbeScopeKeys([])
         probeJobRef.current = null
+        scrollMemRef.current.clear()
+        lastViewKeyRef.current = ''
         window.clearTimeout(tipTimerRef.current)
+        window.clearTimeout(noticeTimerRef.current)
         tipTargetRef.current = null
-        setTip(null)
+        setTipValue(null)
+        setCatalogReady(true)
+        updatePosition()
         setOpen(true)
         loadProbeState()
         try { load() } catch { /* store exposes load errors */ }
@@ -1460,7 +1924,7 @@
       }
 
       const choose = async (entry) => {
-        if (!entry || busyKey) return
+        if (!entry || busyKey || effortBusyRef.current) return
         const sameRoute = state.current?.provider === entry.providerId
           && state.current?.model === entry.model.id
         const targetReasoning = entry.model.reasoning
@@ -1492,27 +1956,7 @@
             rememberEffort(entry.key, reasoningEffort, level?.name, false)
           }
           pushRecent(entry.key)
-          setDetailKey(null)
-          setAdvisorOpen(false)
-          setCompareOpen(false)
-          setCompareKeys([])
-          const dockEfforts = Array.isArray(targetReasoning?.efforts)
-            ? targetReasoning.efforts.map(level => ({
-              id: String(level.id),
-              name: textOf(level.name) || humanizeId(level.id),
-            }))
-            : []
-          if (dockEfforts.length > 0) {
-            setDock({
-              key: entry.key,
-              providerId: entry.providerId,
-              modelId: entry.model.id,
-              efforts: dockEfforts,
-              effort: reasoningEffort !== undefined ? String(reasoningEffort) : null,
-            })
-          } else {
-            closePanel()
-          }
+          closePanel()
         } catch (error) {
           setActionError(error instanceof Error ? error.message : String(error))
         } finally {
@@ -1524,13 +1968,13 @@
         const provider = route?.providerId ?? state.current?.provider
         const modelId = route?.modelId ?? state.current?.model
         const routeKey = route?.key ?? currentKey
-        if (!provider || !modelId || busyKey) return false
+        if (!provider || !modelId || busyKey || effortBusyRef.current) return false
         const selection = {
           provider,
           model: modelId,
           ...effortId ? { reasoningEffort: effortId } : {},
         }
-        setBusyKey(routeKey)
+        effortBusyRef.current = true
         setActionError('')
         try {
           const result = await select(selection)
@@ -1547,21 +1991,11 @@
           setActionError(error instanceof Error ? error.message : String(error))
           return false
         } finally {
-          setBusyKey(null)
+          effortBusyRef.current = false
         }
       }
 
       const chooseEffort = (effortId) => applyEffort(effortId)
-
-      const chooseDockEffort = async (effortId) => {
-        if (!dock) return
-        if (effortId === dock.effort) {
-          closePanel()
-          return
-        }
-        const ok = await applyEffort(effortId, dock)
-        if (ok) closePanel()
-      }
 
       const triggerName = currentEntry
         ? currentModel.name
@@ -1569,6 +2003,29 @@
       const triggerEffort = effectiveEffort && reasoning
         ? (reasoning.efforts?.find(x => x.id === effectiveEffort)?.name || effectiveEffort)
         : state.retainedEffort
+      const triggerHealthRec = currentKey ? probeHealth[currentKey] || null : null
+      const triggerHealthState = triggerHealthRec ? effectiveProbeState(triggerHealthRec, Date.now()) : 'unknown'
+      const triggerEfforts = currentEntry && currentEntry.model && currentEntry.model.reasoning && Array.isArray(currentEntry.model.reasoning.efforts)
+        ? currentEntry.model.reasoning.efforts
+        : null
+      const triggerEffortUnknown = !!(triggerEfforts && triggerEfforts.length > 0 && effectiveEffort && !triggerEfforts.some(l => String(l.id) === String(effectiveEffort)))
+      const triggerHealthDot = (triggerHealthState === 'rate_limited' || triggerHealthState === 'busy')
+        ? { cls: 'is-warn', text: `最近探测提示：${triggerHealthState === 'busy' ? '服务繁忙' : '接口限流'}${triggerHealthRec && triggerHealthRec.detail ? `（${triggerHealthRec.detail}）` : ''} · 点开可切换其他模型` }
+        : (triggerHealthState === 'timeout' || triggerHealthState === 'unavailable' || triggerHealthState === 'auth')
+          ? { cls: 'is-bad', text: `最近探测提示：${triggerHealthState === 'timeout' ? '响应超时' : triggerHealthState === 'auth' ? '凭据不可用' : '当前不可用'}${triggerHealthRec && triggerHealthRec.detail ? `（${triggerHealthRec.detail}）` : ''} · 点开可切换其他模型` }
+          : triggerEffortUnknown
+            ? { cls: 'is-warn', text: `推理档位待确认：当前档位（${effectiveEffort}）不在该模型已知档位内，点开列表底部可重新选择` }
+            : null
+
+      // Team mode subscriptions live inside TeamOrb, which only mounts while
+      // the menu is open. Closed, the selector is just a trigger button and
+      // never re-renders when session projections change.
+      const teamOrbNode = h(TeamOrb, {
+        teamProps: props,
+        locked,
+        popRef: teamPopRef,
+        onError: reportTeamError,
+      })
 
       const visibleNav = NAV_ITEMS.filter(item => {
         if (item.type === 'separator') return true
@@ -1594,7 +2051,7 @@
         ? `刷新失败：${bench.error} · 使用${bench.liveAt ? '上次数据' : '内置基线'}（${formatDate(bench.data.fetchedAt, true)}）`
         : bench.refreshing
           ? '正在刷新公开榜单…'
-          : `${bench.liveAt ? '榜单' : '内置基线'} ${formatDate(bench.data.fetchedAt, true)} · 实测 ${view.measuredTotal} 款 · 17nas ${bench.data.board.length} 条 / OpenRouter ${bench.data.models.length} 条`
+          : `${bench.liveAt ? '榜单' : '内置基线'} ${formatDate(bench.data.fetchedAt, true)} · 实测 ${view?.measuredTotal ?? 0} 款 · 17nas ${bench.data.board.length} 条 / OpenRouter ${bench.data.models.length} 条`
       const benchFetched = bench.data.fetchedAt
 
       const openDetail = (key) => {
@@ -1614,35 +2071,70 @@
       }
 
       const openFolder = (key) => {
+        saveScroll()
         setFolder(key)
         setBrandFolder(null)
         setQuery('')
         setSearchAll(false)
+        setShowNonChat(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
       }
 
       const openBrandFolder = (key) => {
+        saveScroll()
         setBrandFolder(key)
         setQuery('')
         setSearchAll(false)
+        setShowNonChat(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
       }
 
       const returnToParentFolder = () => {
+        saveScroll()
         setBrandFolder(null)
         setSearchAll(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
       }
 
       const returnToFolders = () => {
+        saveScroll()
         setFolder(null)
         setBrandFolder(null)
         setSearchAll(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
+      }
+
+      const selectNav = (key) => {
+        if (key === nav && !folder && !brandFolder) return
+        saveScroll()
+        setNav(key)
+        setQuery('')
+        setFolder(null)
+        setBrandFolder(null)
+        setSearchAll(false)
+        setShowNonChat(false)
+        setAdvisorOpen(false)
+        setKbIndex(0)
+        setTipValue(null)
+      }
+
+      const setViewModeForNav = (targetNav, mode) => {
+        saveScroll()
+        setViewModes(prev => {
+          const next = { ...prev, [targetNav]: mode }
+          writeStorage(VIEW_MODE_KEY, next)
+          return next
+        })
+        setFolder(null)
+        setBrandFolder(null)
+        setQuery('')
+        setSearchAll(false)
+        setShowNonChat(false)
+        setKbIndex(0)
       }
 
       const toggleFilter = (key) => {
@@ -1662,13 +2154,23 @@
           focusSearch()
           return
         }
+        if (mod && !event.altKey && !event.shiftKey && /^[1-9]$/.test(key)) {
+          const navButtons = visibleNav.filter(item => item.type !== 'separator')
+          const item = navButtons[Number(key) - 1]
+          if (item) {
+            event.preventDefault()
+            selectNav(item.key)
+          }
+          return
+        }
         if (key === '/' && !typing) {
           event.preventDefault()
           focusSearch()
           return
         }
-        if (dock || detailEntry || advisorOpen || compareOpen) return
-        if (activeFolder && inInput && !query && key === 'ArrowLeft') {
+        if (detailEntry || advisorOpen || compareOpen) return
+        if (target && target.closest && target.closest('.dsmc-efforts')) return
+        if (activeFolder && !query && key === 'ArrowLeft' && (inInput || !(target && target.closest && target.closest('button')))) {
           event.preventDefault()
           if (activeBrandFolder) returnToParentFolder()
           else returnToFolders()
@@ -1680,11 +2182,32 @@
           else returnToFolders()
           return
         }
-        if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft') {
+        if (mod && key === 'Enter') {
+          event.preventDefault()
+          if (showingFolderGrid) {
+            const folderItem = visibleFolders[kbIndex]
+            if (folderItem) {
+              if (folderGrid) openFolder(folderItem.key)
+              else openBrandFolder(folderItem.key)
+            }
+          } else {
+            const entry = flatEntries[kbIndex]
+            if (entry) openDetail(entry.key)
+          }
+          return
+        }
+        if (key === 'ArrowRight' && !showingFolderGrid && (!inInput || !query) && !(target && target.closest && target.closest('button'))) {
+          const entry = flatEntries[kbIndex]
+          if (entry) {
+            event.preventDefault()
+            openDetail(entry.key)
+            return
+          }
+        }
+        if (key === 'ArrowDown' || key === 'ArrowUp' || ((key === 'ArrowRight' || key === 'ArrowLeft') && showingFolderGrid)) {
           const count = showingFolderGrid ? visibleFolders.length : flatEntries.length
           if (count === 0) return
-          if (key === 'ArrowLeft' && inInput) return
-          if (key === 'ArrowRight' && inInput && !showingFolderGrid) return
+          if (key === 'ArrowLeft' && inInput && query) return
           event.preventDefault()
           setKbIndex(prev => {
             const i = Math.max(0, Math.min(prev, count - 1))
@@ -1725,13 +2248,15 @@
         favorite: toggleFavorite,
         compare: toggleCompareAndStay,
         info: openDetail,
+        openMenu,
+        closePanel,
       }
 
       const hideTip = () => {
         window.clearTimeout(tipTimerRef.current)
         tipTimerRef.current = 0
         tipTargetRef.current = null
-        setTip(null)
+        setTipValue(null)
       }
 
       const handleMenuMouseOver = (event) => {
@@ -1748,13 +2273,13 @@
         if (tipTargetRef.current === target) return
         tipTargetRef.current = target
         window.clearTimeout(tipTimerRef.current)
-        setTip(null)
+        setTipValue(null)
         const delay = event.type === 'focus' ? 0 : 220
         tipTimerRef.current = window.setTimeout(() => {
           if (tipTargetRef.current !== target) return
           const r = target.getBoundingClientRect()
           const below = r.top < 48
-          setTip({
+          setTipValue({
             text,
             below,
             left: Math.max(14, Math.min(window.innerWidth - 14, r.left + r.width / 2)),
@@ -1769,29 +2294,45 @@
 
       const probeDisabled = !probeRunning && probeTargetEntries.length === 0
       const probeTipText = probeRunning
-        ? `正在探测 ${probeJob.done}/${probeJob.total} · 点击取消`
+        ? `正在探测 ${probeJob.done}/${probeJob.total} · 点击取消（查询进度走本机通信，不消耗 Token）`
         : probeTargetEntries.length === 0
-          ? '当前列表没有可探测的模型'
-          : folderGrid
-            ? `对当前分类下全部 ${probeTargetEntries.length} 款模型（跨所有文件夹）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-            : brandFolderGrid
-              ? `对「${activeFolder ? activeFolder.label : ''}」下全部 ${probeTargetEntries.length} 款模型（包含各品牌）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-              : `对当前列表全部 ${probeTargetEntries.length} 款模型发送最小请求探测可用性（优先未检测/已过期）；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
+          ? '当前范围没有可探测的对话模型'
+          : `只探测当前范围内「未检测 / 已过期」的模型（当前范围共 ${probeTargetEntries.length} 款对话模型）：结果在 3–10 分钟有效期内不重测、不重复耗 Token；按住 Shift 点击可强制全部重测。查询进度走本机接口，0 Token。视频生成等非对话模型自动跳过 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
       const navLabel = sectionLabel(nav)
+      const baseTriggerTitle = triggerEffort ? `${triggerName} · ${textOf(triggerEffort)}` : triggerName
+      const noticeNode = notice && notice.text
+        ? h('div', { className: 'dsmc-notice', role: 'status' },
+          h('span', { className: 'dsmc-notice-text' }, notice.text),
+          notice.canForce
+            ? h('button', {
+              type: 'button',
+              className: 'dsmc-notice-btn',
+              onClick: () => { showNotice('', false); runProbeEntries(probeTargetEntries, true) },
+            }, '全部重测')
+            : null,
+        )
+        : null
+      const recentChips = nav === 'all' && !query && !anyFilter
+        ? recent.map(k => entryMap.get(k)).filter(Boolean).slice(0, 5)
+        : []
+      const showRecentBar = nav === 'all' && !query && !anyFilter && !activeFolder && recentChips.length > 0
+      const showViewBar = adaptiveSection && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD && !query && (!folderViewPref || !activeFolder)
 
       return h('div', { ref: rootRef, className: 'dsmc-root' },
         h('button', {
           ref: triggerRef,
           type: 'button',
-          className: 'dsmc-trigger',
+          className: `dsmc-trigger${triggerHealthDot ? ' has-health-warn' : ''}`,
           disabled: locked,
-          title: triggerEffort ? `${triggerName} · ${textOf(triggerEffort)}` : triggerName,
+          title: triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle,
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           onClick: () => open ? closePanel() : openMenu(),
         },
           h('span', { className: 'dsmc-trigger-mark' },
-            currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 })),
+            currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
+            triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
+          ),
           h('span', { className: 'dsmc-trigger-name' }, triggerName),
           triggerEffort ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
           h(Icon, { name: 'chevron', size: 13, className: `dsmc-chevron${open ? ' is-open' : ''}` }),
@@ -1799,71 +2340,39 @@
         open && ReactDOM.createPortal(
           h('div', {
             ref: menuRef,
-            className: `dsmc-menu${dock ? ' is-dock' : detailEntry ? ' is-detail' : advisorOpen ? ' is-advisor' : compareOpen ? ' is-compare' : ''}`,
+            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}`,
             style: menuStyle,
             role: 'dialog',
             onKeyDown: handleMenuKeyDown,
             onMouseOver: handleMenuMouseOver,
             onMouseLeave: handleMenuMouseLeave,
             onFocus: handleMenuMouseOver,
-            onBlur: () => setTip(null),
-            'aria-label': dock ? '选择推理强度' : detailEntry ? '模型详情与评价' : advisorOpen ? '选型助手' : compareOpen ? '模型并排对比' : '分类模型选择器',
+            onBlur: () => setTipValue(null),
+            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : '分类模型选择器',
           },
-            dock
+            detailEntry
               ? h(React.Fragment, null,
                 errorNode,
-                h('div', { className: 'dsmc-dock' },
-                  h('span', { className: 'dsmc-footer-label' }, '推理强度'),
-                  h('div', { className: 'dsmc-efforts' },
-                    dock.efforts.map(level => h('button', {
-                      key: level.id,
-                      type: 'button',
-                      className: `dsmc-effort${dock.effort === level.id ? ' is-active' : ''}`,
-                      disabled: !!busyKey,
-                      title: dock.effort === level.id ? '点击收起' : '切换并收起',
-                      onClick: () => chooseDockEffort(level.id),
-                    }, level.name))),
-                  busyKey
-                    ? h('span', { className: 'dsmc-spinner dsmc-dock-spinner', 'aria-label': '切换中' })
-                    : null,
-                ),
+                h(ModelDetail, {
+                  key: detailEntry.key,
+                  entry: detailEntry,
+                  metric: detailMetric,
+                  view: fullView,
+                  entries,
+                  guide: buildModelGuide(detailEntry, detailMetric),
+                  currentMetric,
+                  currentName: triggerName,
+                  selected: detailEntry.key === currentKey,
+                  pending: busyKey === detailEntry.key,
+                  compared: compareKeys.includes(detailEntry.key),
+                  compareDisabled: compareKeys.length >= 3,
+                  probeInfo: describeProbe(probeHealth[detailEntry.key], probingSet.has(detailEntry.key), Date.now()),
+                  onBack: () => setDetailKey(null),
+                  onChoose: () => choose(detailEntry),
+                  onToggleCompare: () => toggleCompareAndStay(detailEntry.key),
+                  onTest: () => runProbeEntries([detailEntry], true),
+                }),
               )
-              : detailEntry
-                ? h(React.Fragment, null,
-                  errorNode,
-                  h(ModelDetail, {
-                    key: detailEntry.key,
-                    entry: detailEntry,
-                    metric: detailMetric,
-                    view: fullView,
-                    entries,
-                    guide: buildModelGuide(detailEntry, detailMetric),
-                    currentMetric,
-                    currentName: triggerName,
-                    selected: detailEntry.key === currentKey,
-                    pending: busyKey === detailEntry.key,
-                    compared: compareKeys.includes(detailEntry.key),
-                    compareDisabled: compareKeys.length >= 3,
-                    probeInfo: probeViews.get(detailEntry.key),
-                    onBack: () => setDetailKey(null),
-                    onChoose: () => choose(detailEntry),
-                    onToggleCompare: () => toggleCompareAndStay(detailEntry.key),
-                    onTest: () => runProbeEntries([detailEntry]),
-                  }),
-                )
-              : advisorOpen
-                ? h(React.Fragment, null,
-                  errorNode,
-                  h(ModelAdvisor, {
-                    pick: advisorScenario.key,
-                    results: advisorResults,
-                    pendingKey: busyKey,
-                    onPick: (key) => setAdvisorPick(key),
-                    onBack: () => setAdvisorOpen(false),
-                    onUse: (entry) => choose(entry),
-                    onOpenDetail: (entry) => openDetail(entry.key),
-                  }),
-                )
               : compareOpen
                 ? h(React.Fragment, null,
                   errorNode,
@@ -1905,67 +2414,102 @@
                     : null,
                   h('button', {
                     type: 'button',
-                    className: `dsmc-refresh${bench.refreshing ? ' is-spinning' : ''}`,
-                    disabled: bench.refreshing,
-                    'data-tip': '立即从 17nas 与 OpenRouter 拉取最新榜单（24 小时缓存）',
-                    'aria-label': '刷新榜单数据',
-                    onClick: () => refreshBenchmark(true),
-                  }, h(Icon, { name: 'refresh', size: 13 })),
-                ),
-                h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
-                  FILTER_DEFS.map(def => h('button', {
-                    key: def.key,
-                    type: 'button',
-                    className: `dsmc-filter-chip${filters[def.key] ? ' is-active' : ''}`,
-                    'aria-pressed': !!filters[def.key],
-                    'data-tip': def.tip,
-                    onClick: () => toggleFilter(def.key),
-                  }, def.label)),
-                  anyFilter
-                    ? h('button', {
-                      type: 'button',
-                      className: 'dsmc-filter-clear',
-                      onClick: () => { setFilters({}); setKbIndex(0) },
-                    }, '清除')
-                    : null,
-                ),
-                h('div', { className: 'dsmc-dataline', 'data-tip': benchFetched ? `数据抓取时间：${formatDate(benchFetched, true)}` : '' },
-                  h('span', { className: `dsmc-dataline-dot${bench.status === 'error' ? ' is-error' : bench.liveAt ? ' is-live' : ''}` }),
-                  h('span', { className: 'dsmc-dataline-text' }, dataLine),
-                ),
-                h('div', { className: 'dsmc-toolbar' },
-                  h('button', {
-                    type: 'button',
-                    className: 'dsmc-advisor-entry',
+                    className: `dsmc-search-tool-btn dsmc-advisor-icon-btn${advisorOpen ? ' is-active' : ''}`,
+                    'data-tip': '按场景推荐模型（实测优先）',
+                    'aria-label': '按场景推荐模型',
+                    'aria-expanded': advisorOpen,
                     onClick: () => {
                       setActionError('')
-                      setDetailKey(null)
-                      setCompareOpen(false)
-                      setAdvisorOpen(true)
+                      setAdvisorOpen(prev => !prev)
                     },
+                  }, h(Icon, { name: 'spark', size: 15 })),
+                  h('button', {
+                    type: 'button',
+                    className: `dsmc-search-tool-btn dsmc-filter-toggle${filtersOpen || anyFilter ? ' is-active' : ''}`,
+                    'data-tip': '筛选条件与榜单数据设置',
+                    'aria-label': anyFilter ? `筛选，已启用 ${activeFilterKeys.length} 项` : '筛选',
+                    'aria-expanded': filtersOpen,
+                    onClick: () => { setFiltersOpen(v => !v); setAdvisorOpen(false) },
                   },
-                    h(Icon, { name: 'spark', size: 14 }),
-                    h('span', { className: 'dsmc-advisor-entry-text' }, '不知道选什么？按场景帮我推荐'),
-                    h(Icon, { name: 'chevron', size: 12, className: 'dsmc-advisor-entry-arrow' }),
+                    h('span', null, '筛选'),
+                    anyFilter ? h('span', { className: 'dsmc-filter-badge' }, String(activeFilterKeys.length)) : null,
+                    h(Icon, { name: 'chevron', size: 11, className: `dsmc-mini-chevron${filtersOpen ? ' is-open' : ''}` }),
                   ),
                   h('button', {
                     type: 'button',
                     className: `dsmc-probe-btn${probeRunning ? ' is-running' : ''}`,
                     disabled: probeDisabled,
                     'data-tip': probeTipText,
-                    'aria-label': probeRunning ? `正在探测 ${probeJob.done}/${probeJob.total}，点击取消` : `探测当前列表全部 ${probeTargetEntries.length} 款模型可用性`,
-                    onClick: () => {
+                    'aria-label': probeRunning ? `正在探测 ${probeJob.done}/${probeJob.total}，点击取消` : `探测未检测或已过期的模型（当前范围 ${probeTargetEntries.length} 款对话模型，按住 Shift 全部重测）`,
+                    onClick: (event) => {
                       if (probeRunning) cancelProbe()
-                      else runProbeEntries(probeTargetEntries)
+                      else runProbeEntries(probeTargetEntries, !!(event && event.shiftKey))
                     },
                   },
                     probeRunning
                       ? h('span', { className: 'dsmc-spinner dsmc-probe-spinner', 'aria-hidden': true })
-                      : h(Icon, { name: 'probe', size: 14 }),
+                      : h(Icon, { name: 'probe', size: 13 }),
                     h('span', { className: 'dsmc-probe-btn-text' }, probeRunning ? `检测中 ${probeJob.done}/${probeJob.total}` : '探测'),
                   ),
                 ),
+                filtersOpen
+                  ? h('div', { className: 'dsmc-filter-panel' },
+                    h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
+                      FILTER_DEFS.map(def => h('button', {
+                        key: def.key,
+                        type: 'button',
+                        className: `dsmc-filter-chip${filters[def.key] ? ' is-active' : ''}`,
+                        'aria-pressed': !!filters[def.key],
+                        'data-tip': def.tip,
+                        onClick: () => toggleFilter(def.key),
+                      }, def.label)),
+                      anyFilter
+                        ? h('button', {
+                          type: 'button',
+                          className: 'dsmc-filter-clear',
+                          onClick: () => { setFilters({}); setKbIndex(0) },
+                        }, '清除')
+                        : null,
+                    ),
+                    h('div', { className: 'dsmc-filter-data-row', 'data-tip': benchFetched ? `数据抓取时间：${formatDate(benchFetched, true)}` : '' },
+                      h('span', { className: `dsmc-dataline-dot${bench.status === 'error' ? ' is-error' : bench.liveAt ? ' is-live' : ''}` }),
+                      h('span', { className: 'dsmc-filter-data-text' }, dataLine),
+                      h('button', {
+                        type: 'button',
+                        className: `dsmc-bench-refresh-btn${bench.refreshing ? ' is-spinning' : ''}`,
+                        disabled: bench.refreshing,
+                        onClick: () => refreshBenchmark(true),
+                      }, bench.refreshing ? '刷新中…' : '刷新榜单'),
+                    ),
+                  )
+                  : null,
+                advisorOpen
+                  ? h(React.Fragment, null,
+                    h('div', { className: 'dsmc-pop-backdrop', onMouseDown: (event) => { event.stopPropagation(); setAdvisorOpen(false) } }),
+                    h(ModelAdvisor, {
+                      pick: advisorScenario.key,
+                      results: advisorResults,
+                      pendingKey: busyKey,
+                      onPick: (key) => setAdvisorPick(key),
+                      onClose: () => setAdvisorOpen(false),
+                      onUse: (entry) => choose(entry),
+                      onOpenDetail: (entry) => { setAdvisorOpen(false); openDetail(entry.key) },
+                    }),
+                  )
+                  : null,
+                bench.status === 'error' && !filtersOpen
+                  ? h('button', {
+                    type: 'button',
+                    className: 'dsmc-bench-alert',
+                    'data-tip': `榜单刷新失败：${bench.error || ''}（点击重试）`,
+                    onClick: () => refreshBenchmark(true),
+                  },
+                    h(Icon, { name: 'warning', size: 12 }),
+                    h('span', null, `榜单暂未更新，使用${bench.liveAt ? '上次数据' : '内置基线'} · 点击重试`),
+                  )
+                  : null,
                 errorNode,
+                noticeNode,
                 h('div', { className: 'dsmc-body' },
                   h('nav', { className: 'dsmc-nav', 'aria-label': '模型分类' },
                     visibleNav.map((item, index) => item.type === 'separator'
@@ -1974,148 +2518,193 @@
                         key: item.key,
                         type: 'button',
                         className: `dsmc-nav-item${nav === item.key && (!query || !!activeFolder) ? ' is-active' : ''}`,
-                        onClick: () => {
-                          setNav(item.key)
-                          setQuery('')
-                          setFolder(null)
-                          setBrandFolder(null)
-                          setSearchAll(false)
-                          setKbIndex(0)
-                          setTip(null)
-                        },
+                        onClick: () => selectNav(item.key),
                       },
                         h(Icon, { name: item.icon, size: 15 }),
                         h('span', { className: 'dsmc-nav-label' }, item.label),
                         h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0),
                       )),
                   ),
-                  h('div', { className: 'dsmc-content' },
-                    state.status === 'loading' && entries.length === 0
-                      ? h('div', { className: 'dsmc-empty' }, '正在读取模型目录…')
-                      : showingFolderGrid
-                        ? (visibleFolders.length === 0
-                          ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
-                          : h('div', { key: folderGrid ? 'folder-grid' : `brand-folder-grid-${activeFolder ? activeFolder.key : ''}`, className: 'dsmc-folder-pane' },
-                            h('div', { className: 'dsmc-folder-tip' }, folderTip),
-                            h('div', { className: 'dsmc-folders' },
-                              visibleFolders.map((folderItem, folderIndex) => {
-                                const stats = probeStatsFor(folderItem.entries)
-                                return h('button', {
-                                  key: folderItem.key,
-                                  type: 'button',
-                                  className: `dsmc-folder-card${kbIndex === folderIndex ? ' is-kb' : ''}`,
-                                  onClick: () => {
-                                    if (folderGrid) openFolder(folderItem.key)
-                                    else openBrandFolder(folderItem.key)
+                  h('div', { className: 'dsmc-main-col' },
+                    showRecentBar
+                      ? h('div', { className: 'dsmc-recent-bar', role: 'group', 'aria-label': '最近使用' },
+                        h('span', { className: 'dsmc-recent-label' }, '最近'),
+                        h('div', { className: 'dsmc-recent-chips' },
+                          recentChips.map(entry => h('button', {
+                            key: entry.key,
+                            type: 'button',
+                            className: `dsmc-recent-chip${entry.key === currentKey ? ' is-current' : ''}`,
+                            title: `${entry.classification.platformName} · ${entry.model.name} · 点击直接切换`,
+                            disabled: !!busyKey,
+                            onClick: () => choose(entry),
+                          },
+                            h(BrandMark, { entry, size: 14 }),
+                            h('span', { className: 'dsmc-recent-chip-name' }, entry.model.name),
+                          )),
+                        ),
+                      )
+                      : null,
+                    showViewBar
+                      ? h('div', { className: 'dsmc-view-bar' },
+                        h('span', { className: 'dsmc-view-bar-text' }, folderViewPref
+                          ? `${sectionEntries.length} 款模型 · ${folders.length} 个文件夹`
+                          : `${sectionEntries.length} 款模型 · 平铺列表`),
+                        h('div', { className: 'dsmc-view-switch', role: 'group', 'aria-label': '列表视图' },
+                          h('button', {
+                            type: 'button',
+                            className: `dsmc-view-btn${folderViewPref ? ' is-active' : ''}`,
+                            'aria-pressed': folderViewPref,
+                            onClick: () => setViewModeForNav(nav, 'folder'),
+                          }, '文件夹'),
+                          h('button', {
+                            type: 'button',
+                            className: `dsmc-view-btn${!folderViewPref ? ' is-active' : ''}`,
+                            'aria-pressed': !folderViewPref,
+                            onClick: () => setViewModeForNav(nav, 'flat'),
+                          }, '平铺'),
+                        ),
+                      )
+                      : null,
+                    h('div', { ref: contentRef, className: 'dsmc-content' },
+                      state.status === 'loading' && entries.length === 0
+                        ? h('div', { className: 'dsmc-empty' }, '正在读取模型目录…')
+                        : h('div', { className: 'dsmc-folder-pane' },
+                          showingFolderGrid
+                            ? (visibleFolders.length === 0
+                              ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
+                              : h(React.Fragment, null,
+                                h('div', { className: 'dsmc-folder-tip' }, folderTip),
+                                h('div', { className: 'dsmc-folders' },
+                                  visibleFolders.map((folderItem, folderIndex) => {
+                                    const stats = probeStatsFor(folderItem.entries)
+                                    return h('button', {
+                                      key: folderItem.key,
+                                      type: 'button',
+                                      className: `dsmc-folder-card${kbIndex === folderIndex ? ' is-kb' : ''}`,
+                                      onClick: () => {
+                                        if (folderGrid) openFolder(folderItem.key)
+                                        else openBrandFolder(folderItem.key)
+                                      },
+                                    },
+                                      h('span', { className: 'dsmc-folder-icon' }, h(CompanyMark, { brand: folderItem.brand, size: 32 })),
+                                      h('span', { className: 'dsmc-folder-copy' },
+                                        h('span', { className: 'dsmc-folder-name' }, folderItem.label),
+                                        folderItem.sub ? h('span', { className: 'dsmc-folder-sub' }, folderItem.sub) : null,
+                                      ),
+                                      h('span', {
+                                        className: `dsmc-folder-count${stats.known > 0 ? (stats.available > 0 ? ' is-ok' : ' is-bad') : ''}`,
+                                        'data-tip': stats.known > 0
+                                          ? `已检测 ${stats.known}/${folderItem.entries.length} 款，其中 ${stats.available} 款可用`
+                                          : `尚未检测 · 点「探测」只测未检测/已过期模型`,
+                                      }, stats.known > 0 ? `${stats.available}/${folderItem.entries.length} 可用` : `${folderItem.entries.length} 款`),
+                                    )
+                                  }),
+                                ),
+                              ))
+                            : h(React.Fragment, null,
+                              activeFolder
+                                ? h('div', { className: 'dsmc-folder-head' },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'dsmc-folder-back',
+                                    onClick: () => {
+                                      if (query) setQuery('')
+                                      if (activeBrandFolder) returnToParentFolder()
+                                      else returnToFolders()
+                                    },
                                   },
-                                },
-                                  h('span', { className: 'dsmc-folder-icon' }, h(CompanyMark, { brand: folderItem.brand, size: 32 })),
-                                  h('span', { className: 'dsmc-folder-copy' },
-                                    h('span', { className: 'dsmc-folder-name' }, folderItem.label),
-                                    folderItem.sub ? h('span', { className: 'dsmc-folder-sub' }, folderItem.sub) : null,
+                                    h(Icon, { name: 'back', size: 13 }),
+                                    h('span', null, activeBrandFolder ? activeFolder.label : navLabel),
                                   ),
-                                  h('span', {
-                                    className: `dsmc-folder-count${stats.known > 0 ? (stats.available > 0 ? ' is-ok' : ' is-bad') : ''}`,
-                                    'data-tip': stats.known > 0
-                                      ? `已检测 ${stats.known}/${folderItem.entries.length} 款，其中 ${stats.available} 款可用`
-                                      : `尚未检测 · 点开后点「探测」可探测整个文件夹`,
-                                  }, stats.known > 0 ? `${stats.available}/${folderItem.entries.length} 可用` : `${folderItem.entries.length} 款`),
-                                )
-                              }),
-                            ),
-                          ))
-                        : h('div', {
-                          key: activeFolder ? `folder-${activeFolder.key}-${activeBrandFolder ? activeBrandFolder.key : 'brands'}-${searchAll ? 'all' : 'scope'}` : `list-${nav}`,
-                          className: 'dsmc-folder-pane',
-                        },
-                          activeFolder
-                            ? h('div', { className: 'dsmc-folder-head' },
-                              h('button', {
-                                type: 'button',
-                                className: 'dsmc-folder-back',
-                                onClick: () => {
-                                  if (query) setQuery('')
-                                  if (activeBrandFolder) returnToParentFolder()
-                                  else returnToFolders()
-                                },
-                              },
-                                h(Icon, { name: 'back', size: 13 }),
-                                h('span', null, activeBrandFolder ? activeFolder.label : navLabel),
-                              ),
-                              activeBrandFolder
-                                ? h('span', { className: 'dsmc-folder-crumb-path' },
-                                  h('button', {
-                                    type: 'button',
-                                    className: 'dsmc-folder-crumb-parent',
-                                    title: `返回「${activeFolder.label}」`,
-                                    onClick: returnToParentFolder,
-                                  }, activeFolder.label),
-                                  h('span', { className: 'dsmc-folder-crumb-sep', 'aria-hidden': 'true' }, '›'),
-                                  h('span', { className: 'dsmc-folder-crumb-name' }, activeBrandFolder.label),
-                                )
-                                : h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
-                              (query || anyFilter)
-                                ? h('div', { className: 'dsmc-scope-toggle', role: 'group', 'aria-label': '搜索范围' },
-                                  h('button', {
-                                    type: 'button',
-                                    className: `dsmc-scope-btn${!searchAll ? ' is-active' : ''}`,
-                                    'aria-pressed': !searchAll,
-                                    onClick: () => { setSearchAll(false); setKbIndex(0) },
-                                  }, '仅此文件夹'),
-                                  h('button', {
-                                    type: 'button',
-                                    className: `dsmc-scope-btn${searchAll ? ' is-active' : ''}`,
-                                    'aria-pressed': searchAll,
-                                    onClick: () => { setSearchAll(true); setKbIndex(0) },
-                                  }, '搜全部'),
+                                  activeBrandFolder
+                                    ? h('span', { className: 'dsmc-folder-crumb-path' },
+                                      h('button', {
+                                        type: 'button',
+                                        className: 'dsmc-folder-crumb-parent',
+                                        title: `返回「${activeFolder.label}」`,
+                                        onClick: returnToParentFolder,
+                                      }, activeFolder.label),
+                                      h('span', { className: 'dsmc-folder-crumb-sep', 'aria-hidden': 'true' }, '›'),
+                                      h('span', { className: 'dsmc-folder-crumb-name' }, activeBrandFolder.label),
+                                    )
+                                    : h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
+                                  (query || anyFilter)
+                                    ? h('div', { className: 'dsmc-scope-toggle', role: 'group', 'aria-label': '搜索范围' },
+                                      h('button', {
+                                        type: 'button',
+                                        className: `dsmc-scope-btn${!searchAll ? ' is-active' : ''}`,
+                                        'aria-pressed': !searchAll,
+                                        onClick: () => { setSearchAll(false); setKbIndex(0) },
+                                      }, '仅此文件夹'),
+                                      h('button', {
+                                        type: 'button',
+                                        className: `dsmc-scope-btn${searchAll ? ' is-active' : ''}`,
+                                        'aria-pressed': searchAll,
+                                        onClick: () => { setSearchAll(true); setKbIndex(0) },
+                                      }, '搜全部'),
+                                    )
+                                    : null,
+                                  h('span', { className: 'dsmc-folder-crumb-count' }, (query || anyFilter)
+                                    ? `${flatEntries.length} 条结果`
+                                    : (() => {
+                                      const scopeEntries = activeBrandFolder ? activeBrandFolder.entries : activeFolder.entries
+                                      const stats = probeStatsFor(scopeEntries)
+                                      return stats.known > 0
+                                        ? `${stats.available}/${scopeEntries.length} 可用`
+                                        : `${scopeEntries.length} 款`
+                                    })()),
                                 )
                                 : null,
-                              h('span', { className: 'dsmc-folder-crumb-count' }, (query || anyFilter)
-                                ? `${flatEntries.length} 条结果`
-                                : (() => {
-                                  const scopeEntries = activeBrandFolder ? activeBrandFolder.entries : activeFolder.entries
-                                  const stats = probeStatsFor(scopeEntries)
-                                  return stats.known > 0
-                                    ? `${stats.available}/${scopeEntries.length} 可用`
-                                    : `${scopeEntries.length} 款`
-                                })()),
-                            )
-                            : null,
-                          displayedSections.length === 0
-                            ? h('div', { className: 'dsmc-empty' },
-                              query
-                                ? ((activeBrandFolder || activeFolder) && !searchAll ? `「${(activeBrandFolder || activeFolder).label}」里没有匹配的模型` : '没有匹配的模型')
-                                : anyFilter
-                                  ? (filters.available && Object.keys(probeHealth).length === 0
-                                    ? '先点上方「探测」检测当前列表，再筛选可用模型'
-                                    : filters.available
-                                      ? '当前筛选下没有已确认可用的模型（可取消其他筛选或重新探测）'
-                                      : '没有符合筛选条件的模型')
-                                  : '这个分类暂时没有模型')
-                            : displayedSections.map(section => h('section', { key: section.key, className: 'dsmc-group' },
-                              h('div', { className: 'dsmc-group-title' }, section.title),
-                              section.entries.map((entry, rowIndex) => h(ModelRow, {
-                                key: entry.key,
-                                entry,
-                                index: rowIndex,
-                                metric: entryMetrics.get(entry.key),
-                                selected: entry.key === currentKey,
-                                pending: busyKey === entry.key,
-                                favorite: favorites.includes(entry.key),
-                                compared: compareKeys.includes(entry.key),
-                                compareDisabled: compareKeys.length >= 3,
-                                kbActive: entry.key === kbActiveKey,
-                                probeStatus: probeViews.get(entry.key)?.status || 'unknown',
-                                probeTip: probeViews.get(entry.key)?.tip || '',
-                                probeLabel: probeViews.get(entry.key)?.label || '',
-                                probeTone: probeViews.get(entry.key)?.tone || 'idle',
-                                onToggleFavorite: handleFavoriteAction,
-                                onToggleCompare: handleCompareAction,
-                                onChoose: handleChooseAction,
-                                onInfo: handleInfoAction,
-                              })),
-                            )),
+                              displayedSections.length === 0
+                                ? h('div', { className: 'dsmc-empty' },
+                                  query
+                                    ? ((activeBrandFolder || activeFolder) && !searchAll ? `「${(activeBrandFolder || activeFolder).label}」里没有匹配的模型（可切「搜全部」）` : '没有匹配的模型')
+                                    : anyFilter
+                                      ? (filters.available && Object.keys(probeHealth).length === 0
+                                        ? '先点右上角「探测」检测当前列表，再筛选可用模型'
+                                        : filters.available
+                                          ? '当前筛选下没有已确认可用的模型（可取消其他筛选或重新探测）'
+                                          : '没有符合筛选条件的模型')
+                                      : '这个分类暂时没有模型')
+                                : displayedSections.map(section => h('section', { key: section.key, className: `dsmc-group${section.isNonChat ? ' is-nonchat' : ''}` },
+                                  section.isNonChat
+                                    ? h('button', {
+                                      type: 'button',
+                                      className: 'dsmc-group-title dsmc-nonchat-head',
+                                      'aria-expanded': !section.collapsed,
+                                      onClick: () => {
+                                        saveScroll()
+                                        setShowNonChat(v => !v)
+                                        setKbIndex(0)
+                                      },
+                                    },
+                                      h(Icon, { name: 'chevron', size: 11, className: `dsmc-mini-chevron${!section.collapsed ? ' is-open' : ''}` }),
+                                      h('span', null, section.title),
+                                      h('span', { className: 'dsmc-nonchat-hint' }, section.collapsed ? '点击展开' : '点击收起'),
+                                    )
+                                    : h('div', { className: 'dsmc-group-title' }, section.title),
+                                  section.entries.map((entry, rowIndex) => h(ModelRow, {
+                                    key: entry.key,
+                                    entry,
+                                    index: rowIndex,
+                                    metric: entryMetrics.get(entry.key),
+                                    selected: entry.key === currentKey,
+                                    pending: busyKey === entry.key,
+                                    favorite: favorites.includes(entry.key),
+                                    compared: compareKeys.includes(entry.key),
+                                    compareDisabled: compareKeys.length >= 3,
+                                    kbActive: entry.key === kbActiveKey,
+                                    probeRecord: probeHealth[entry.key] || null,
+                                    probing: probingSet.has(entry.key),
+                                    onToggleFavorite: handleFavoriteAction,
+                                    onToggleCompare: handleCompareAction,
+                                    onChoose: handleChooseAction,
+                                    onInfo: handleInfoAction,
+                                  })),
+                                )),
+                            ),
                         ),
+                    ),
                   ),
                 ),
                 compareItems.length > 0
@@ -2158,39 +2747,32 @@
                     ),
                   )
                   : null,
-                effortChoices.length > 0 && currentEntry
-                  ? h('div', { className: 'dsmc-footer' },
-                    h('span', { className: 'dsmc-footer-label' }, '推理强度'),
-                    h('div', { className: 'dsmc-efforts' },
-                      effortChoices.map(level => h('button', {
-                        key: level.id,
-                        type: 'button',
-                        className: `dsmc-effort${effectiveEffort === level.id ? ' is-active' : ''}`,
-                        disabled: !!busyKey,
-                        'data-tip': '切换后会记住这个模型使用的推理强度',
-                        onClick: () => chooseEffort(level.id),
-                      }, level.name))),
-                  )
-                  : null,
+                h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
+                  effortChoices.length > 0 && currentEntry
+                    ? h(React.Fragment, null,
+                      h('span', { className: 'dsmc-footer-label' }, '推理强度'),
+                      h(EffortTube, {
+                        levels: effortChoices,
+                        value: effectiveEffort,
+                        disabled: locked,
+                        busy: !!busyKey,
+                        onPick: effortId => chooseEffort(effortId),
+                      }),
+                    )
+                    : null,
+                  teamOrbNode,
+                ),
                 h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '↑↓'), '选择'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Enter'), '使用'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Ctrl K'), '搜索'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), folderGrid || activeFolder ? '返回上一级' : '关闭'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '→'), '详情'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Alt M'), '唤起'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), '关闭'),
                 ),
               ),
           ),
           document.body,
         ),
-        open && tip
-          ? ReactDOM.createPortal(
-            h('div', {
-              className: `dsmc-tip${tip.below ? ' is-below' : ''}`,
-              style: { left: tip.left, top: tip.top },
-              role: 'tooltip',
-            }, tip.text),
-            document.body,
-          )
-          : null,
+        h(TipLayer, { open }),
       )
     }

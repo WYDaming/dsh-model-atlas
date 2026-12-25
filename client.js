@@ -429,8 +429,12 @@ window.__ModuleLoader__.load({
 
     /* ---------- Key normalization: catalog entry <-> leaderboard model ---------- */
 
+    const NORM_MODEL_KEY_CACHE = new Map()
     function normModelKey(value) {
-      let s = lower(value)
+      const raw = String(value ?? '')
+      const cached = NORM_MODEL_KEY_CACHE.get(raw)
+      if (cached !== undefined) return cached
+      let s = lower(raw)
       s = s.replace(/\(modlens vision\)/g, '')
       s = s.replace(/[·•]\s*x[\d.]+(?:\s*→\s*x?[\d.]+)?/g, '')
       s = s.replace(/[·•]\s*免费/g, '')
@@ -439,7 +443,9 @@ window.__ModuleLoader__.load({
       s = s.replace(/^multimodal_image_/, '')
       s = s.replace(/:(free|batch|tee)$/, '')
       s = s.replace(/[-_](free|latest)$/, '')
-      return s.replace(/[^a-z0-9]+/g, '')
+      const key = s.replace(/[^a-z0-9]+/g, '')
+      NORM_MODEL_KEY_CACHE.set(raw, key)
+      return key
     }
 
     function modelLookupKeys(id, name) {
@@ -475,7 +481,12 @@ window.__ModuleLoader__.load({
       deepseekv31: 'deepseekv31terminus',
     }
 
+    const ENTRY_LOOKUP_CACHE = new WeakMap()
     function entryLookupKeys(entry) {
+      if (entry && typeof entry === 'object') {
+        const cached = ENTRY_LOOKUP_CACHE.get(entry)
+        if (cached) return cached
+      }
       const m = entry.model || {}
       const keys = new Set()
       for (const k of modelLookupKeys(m.id, m.name)) {
@@ -485,7 +496,9 @@ window.__ModuleLoader__.load({
       // Provider-internal snapshot ids carry odd prefixes; the display name is authoritative.
       const nameKey = normModelKey(m.name)
       if (nameKey) keys.add(nameKey)
-      return [...keys]
+      const result = [...keys]
+      if (entry && typeof entry === 'object') ENTRY_LOOKUP_CACHE.set(entry, result)
+      return result
     }
 
     function isRouterEntry(entry) {
@@ -526,11 +539,17 @@ window.__ModuleLoader__.load({
       return false
     }
 
+    const BENCH_VIEW_CACHE = new WeakMap()
     function buildBenchView(data) {
       const source = data || BENCH_BASELINE_DATA
+      if (source && typeof source === 'object') {
+        const cached = BENCH_VIEW_CACHE.get(source)
+        if (cached) return cached
+      }
       const rows = new Map()
       const boardIndex = new Map()
       const orIndex = new Map()
+      const boardRowAlias = new Map()
 
       const ensureRow = (key, seed) => {
         let row = rows.get(key)
@@ -571,6 +590,8 @@ window.__ModuleLoader__.load({
         row.ctxK = b.ctxK ?? row.ctxK
         row.released = b.released || row.released
         row.boardKey = primary
+        for (const k of keys) if (!boardRowAlias.has(k)) boardRowAlias.set(k, row)
+        if (!boardRowAlias.has(primary)) boardRowAlias.set(primary, row)
       }
 
       for (const m of source.models) {
@@ -582,10 +603,8 @@ window.__ModuleLoader__.load({
         if (!row) {
           // An OpenRouter entry may correspond to an existing board row under an alias.
           for (const k of keys) {
-            for (const [rk, candidate] of rows) {
-              if (candidate.boardKey && modelLookupKeys(candidate.boardKey, candidate.name).has(k)) { row = candidate; break }
-            }
-            if (row) break
+            const candidate = boardRowAlias.get(k)
+            if (candidate && candidate.boardKey) { row = candidate; break }
           }
         }
         if (!row) row = ensureRow(primary, { name: m.name, vendor: '' })
@@ -669,15 +688,30 @@ window.__ModuleLoader__.load({
       }
       const valueTotal = assignRank(r => r.valueScore !== null, r => r.valueScore, 'valueRank', false)
 
-      return {
+      const rowAliasIndex = new Map()
+      const setAlias = (alias, row) => {
+        if (!alias) return
+        const existing = rowAliasIndex.get(alias)
+        if (!existing || (!existing.measured && row.measured)) rowAliasIndex.set(alias, row)
+      }
+      for (const row of list) {
+        if (!row.key) continue
+        setAlias(row.key, row)
+        for (const k of modelLookupKeys(row.key, row.name)) setAlias(k, row)
+      }
+
+      const result = {
         source,
         rows,
         boardIndex,
         orIndex,
+        rowAliasIndex,
         measuredTotal: measuredRows.length,
         totals: { aa: aaTotal, code: codeTotal, arena: arenaTotal, speed: speedTotal, value: valueTotal },
         generatedAt: Date.now(),
       }
+      if (source && typeof source === 'object') BENCH_VIEW_CACHE.set(source, result)
+      return result
     }
 
     /* ---------- Entry metric: match a catalog route to the benchmark universe ---------- */
@@ -689,8 +723,8 @@ window.__ModuleLoader__.load({
       return null
     }
 
-    function findEntryRow(entry, view) {
-      const keys = entryLookupKeys(entry)
+    function findEntryRow(entry, view, precomputedKeys) {
+      const keys = precomputedKeys || entryLookupKeys(entry)
       let fallback = null
       for (const key of keys) {
         const row = view.rows.get(key)
@@ -698,11 +732,11 @@ window.__ModuleLoader__.load({
         if (row.measured) return row
         if (!fallback) fallback = row
       }
-      for (const key of keys) {
-        for (const row of view.rows.values()) {
-          if (!row.key) continue
-          const hit = row.key === key || modelLookupKeys(row.key, row.name).has(key)
-          if (!hit) continue
+      const aliasIndex = view.rowAliasIndex
+      if (aliasIndex) {
+        for (const key of keys) {
+          const row = aliasIndex.get(key)
+          if (!row) continue
           if (row.measured) return row
           if (!fallback) fallback = row
         }
@@ -772,18 +806,26 @@ window.__ModuleLoader__.load({
       return { adjust, parts }
     }
 
-    function buildEstimate(entry, view, flags) {
-      const family = familyKeyOf(entry, resolveGuideKey(entry))
-      const rawAnchors = []
+    function familyAnchorsFor(view) {
+      if (view.familyAnchors) return view.familyAnchors
+      const map = new Map()
       for (const row of view.rows.values()) {
         if (!row.measured || row.composite === null) continue
         if (row.coverage < 0.6) continue
         const rowEntry = { model: { id: row.key, name: row.name } }
         const rowFamily = familyKeyOf(rowEntry, resolveGuideKey(rowEntry))
-        if (rowFamily !== family) continue
         const rowFlags = detectTierFlags(rowEntry)
-        rawAnchors.push({ row, flags: rowFlags })
+        const list = map.get(rowFamily)
+        if (list) list.push({ row, flags: rowFlags })
+        else map.set(rowFamily, [{ row, flags: rowFlags }])
       }
+      view.familyAnchors = map
+      return map
+    }
+
+    function buildEstimate(entry, view, flags) {
+      const family = familyKeyOf(entry, resolveGuideKey(entry))
+      const rawAnchors = (familyAnchorsFor(view).get(family) || []).slice()
       const solid = rawAnchors.filter(item => !item.flags.small)
       const anchors = solid.length ? solid : rawAnchors
       anchors.sort((a, b) => b.row.composite - a.row.composite)
@@ -838,7 +880,7 @@ window.__ModuleLoader__.load({
       const keys = entryLookupKeys(entry)
       const board = findFirstIndexed(view.boardIndex, keys)
       const orModel = findFirstIndexed(view.orIndex, keys)
-      const row = findEntryRow(entry, view)
+      const row = findEntryRow(entry, view, keys)
       const nonChat = nonChatInfo(entry)
       const flags = detectTierFlags(entry)
       const desc = typeof m.description === 'string' ? m.description : ''
@@ -1504,7 +1546,19 @@ window.__ModuleLoader__.load({
       }
     }
 
+    const GUIDE_CACHE = new WeakMap()
+
     function buildModelGuide(entry, metric) {
+      if (entry && typeof entry === 'object') {
+        const hit = GUIDE_CACHE.get(entry)
+        if (hit && hit.metric === metric) return hit.guide
+      }
+      const guide = computeModelGuide(entry, metric)
+      if (entry && typeof entry === 'object') GUIDE_CACHE.set(entry, { metric, guide })
+      return guide
+    }
+
+    function computeModelGuide(entry, metric) {
       const m = entry.model || {}
       const desc = typeof m.description === 'string' ? m.description : ''
       const name = textOf(m.name) || m.id || '未知模型'
@@ -2530,11 +2584,23 @@ window.__ModuleLoader__.load({
       { key: 'vendor', label: '模型厂商', icon: 'vendor' },
     ]
 
-    /** Source directories that switch to folders once their raw model count reaches the threshold. */
+    /** Source directories switch to folders once their model count exceeds 12 (i.e. >= 13). */
     const ADAPTIVE_FOLDER_SECTIONS = ['deepseek', 'eac', 'account', 'api', 'vendor']
-    const ADAPTIVE_FOLDER_THRESHOLD = 15
-    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds this. */
+    const ADAPTIVE_FOLDER_THRESHOLD = 13
+    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds 12. */
     const API_BRAND_FOLDER_THRESHOLD = 12
+    const VIEW_MODE_KEY = 'dsh-model-atlas:view-mode:v1'
+    /** Shared collator: identical zh-CN ordering to localeCompare('zh-CN'), ~8x faster. */
+    const ZH_COLLATOR = (() => {
+      try { return new Intl.Collator('zh-CN') } catch { return null }
+    })()
+
+    function compareZh(a, b) {
+      const sa = String(a || '')
+      const sb = String(b || '')
+      if (sa === sb) return 0
+      return ZH_COLLATOR ? ZH_COLLATOR.compare(sa, sb) : (sa < sb ? -1 : 1)
+    }
 
     function readStorage(key, fallback) {
       try {
@@ -2819,9 +2885,12 @@ window.__ModuleLoader__.load({
 
     function sortFlatEntries(list) {
       return [...list].sort((a, b) => {
+        const ra = isRouterEntry(a) ? 1 : 0
+        const rb = isRouterEntry(b) ? 1 : 0
+        if (ra !== rb) return ra - rb
         const pa = (a.classification && a.classification.platformName) || ''
         const pb = (b.classification && b.classification.platformName) || ''
-        return pa.localeCompare(pb, 'zh-CN') || textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN')
+        return compareZh(pa, pb) || compareZh(textOf(a.model.name), textOf(b.model.name))
       })
     }
 
@@ -2840,7 +2909,7 @@ window.__ModuleLoader__.load({
           const sa = order[a.classification.section] ?? 9
           const sb = order[b.classification.section] ?? 9
           if (sa !== sb) return sa - sb
-          return a.classification.platformName.localeCompare(b.classification.platformName, 'zh-CN')
+          return compareZh(a.classification.platformName, b.classification.platformName) || compareZh(textOf(a.model.name), textOf(b.model.name))
         })
         return groupByPlatform(sorted, '')
       }
@@ -3020,7 +3089,7 @@ window.__ModuleLoader__.load({
             sub,
           }
         })
-        .sort((a, b) => b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN'))
+        .sort((a, b) => b.entries.length - a.entries.length || compareZh(a.label, b.label))
     }
 
     function folderBrandFor(key, label) {
@@ -3076,7 +3145,7 @@ window.__ModuleLoader__.load({
       return [...map.values()].sort((a, b) => {
         if (a.key === 'b:other') return 1
         if (b.key === 'b:other') return -1
-        return b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN')
+        return b.entries.length - a.entries.length || compareZh(a.label, b.label)
       })
     }
 
@@ -3111,7 +3180,7 @@ window.__ModuleLoader__.load({
             sub,
           }
         })
-        .sort((a, b) => b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN'))
+        .sort((a, b) => b.entries.length - a.entries.length || compareZh(a.label, b.label))
     }
 
     function buildFolderSections(folder) {
@@ -3122,13 +3191,19 @@ window.__ModuleLoader__.load({
         if (!groups.has(platform)) groups.set(platform, [])
         groups.get(platform).push(entry)
       }
+      const byRouterThenName = (a, b) => {
+        const ra = isRouterEntry(a) ? 1 : 0
+        const rb = isRouterEntry(b) ? 1 : 0
+        if (ra !== rb) return ra - rb
+        return compareZh(textOf(a.model.name), textOf(b.model.name))
+      }
       if (groups.size <= 1) {
         const rawOnly = [...groups.keys()][0]
         const only = rawOnly && !GENERIC_VENDOR_NAME.test(rawOnly) ? rawOnly : ''
         const title = only && only !== folder.label
           ? `${folder.label} · ${only} · ${folder.entries.length} 款`
           : `${folder.label} · ${folder.entries.length} 款`
-        const list = [...folder.entries].sort((a, b) => (a.classification.platformName.localeCompare(b.classification.platformName, 'zh-CN')) || textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN'))
+        const list = [...folder.entries].sort((a, b) => (compareZh(a.classification.platformName, b.classification.platformName)) || byRouterThenName(a, b))
         return [{ key: `folder:${folder.key}`, title, entries: list }]
       }
       return [...groups.entries()].map(([platform, list]) => {
@@ -3136,7 +3211,7 @@ window.__ModuleLoader__.load({
         return {
           key: `folder:${folder.key}:${platform}`,
           title: clean && platform !== folder.label ? `${platform} · ${list.length} 款` : `${folder.label} · ${list.length} 款`,
-          entries: [...list].sort((a, b) => textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN')),
+          entries: [...list].sort(byRouterThenName),
         }
       })
     }
@@ -3173,6 +3248,11 @@ window.__ModuleLoader__.load({
         account: h(React.Fragment, null,
           h('circle', { cx: 12, cy: 8, r: 3.5 }),
           h('path', { d: 'M5 20c.8-3.4 3.5-5 7-5s6.2 1.6 7 5' })),
+        team: h(React.Fragment, null,
+          h('circle', { cx: 9, cy: 8, r: 2.8 }),
+          h('path', { d: 'M3.5 19c.5-3.1 2.6-4.8 5.5-4.8s5 1.7 5.5 4.8' }),
+          h('path', { d: 'M16 5.8a2.6 2.6 0 0 1 0 4.9' }),
+          h('path', { d: 'M17.4 14.5c2 .5 3.2 2.1 3.6 4.5' })),
         api: h(React.Fragment, null,
           h('path', { d: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14' })),
         vendor: h(React.Fragment, null,
@@ -3431,8 +3511,12 @@ window.__ModuleLoader__.load({
       return next
     }
 
-    const ModelRow = React.memo(function ModelRow({ entry, index, metric, selected, pending, favorite, compared, compareDisabled, kbActive, probeStatus = 'unknown', probeTip = '', probeLabel = '', probeTone = 'idle', onToggleFavorite, onToggleCompare, onChoose, onInfo }) {
+    const ModelRow = React.memo(function ModelRow({ entry, index, metric, selected, pending, favorite, compared, compareDisabled, kbActive, probeRecord, probing = false, probeStatus = 'unknown', probeTip = '', probeLabel = '', probeTone = 'idle', onToggleFavorite, onToggleCompare, onChoose, onInfo }) {
       const m = entry.model
+      const probeInfo = useMemo(() => {
+        if (probeRecord !== undefined || probing) return describeProbe(probeRecord || null, !!probing, Date.now())
+        return { status: probeStatus, tip: probeTip, label: probeLabel, tone: probeTone }
+      }, [probeRecord, probing, probeStatus, probeTip, probeLabel, probeTone])
       const subtitleParts = [entry.classification.platformName]
       if (m.description && typeof m.description === 'string') {
         const desc = m.description.split('·').map(x => x.trim()).filter(Boolean).slice(0, 2).join(' · ')
@@ -3442,7 +3526,6 @@ window.__ModuleLoader__.load({
         className: `dsmc-row${selected ? ' is-selected' : ''}${compared ? ' is-compared' : ''}${kbActive ? ' is-kb' : ''}`,
         role: 'option',
         'aria-selected': selected,
-        style: index === undefined ? undefined : { '--dsmc-i': Math.min(index, 10) },
       },
         h('div', {
           className: `dsmc-row-main${pending ? ' is-busy' : ''}`,
@@ -3459,8 +3542,8 @@ window.__ModuleLoader__.load({
           },
         },
           h('span', {
-            className: `dsmc-row-mark is-${probeStatus}`,
-            'data-tip': probeTip || undefined,
+            className: `dsmc-row-mark is-${probeInfo.status}`,
+            'data-tip': probeInfo.tip || undefined,
           },
             h(BrandMark, { entry }),
             h('span', { className: 'dsmc-probe-dot', 'aria-hidden': true }),
@@ -3485,8 +3568,8 @@ window.__ModuleLoader__.load({
               m.badge && !entry.free && textOf(m.badge.text)
                 ? h('span', { className: 'dsmc-badge' }, textOf(m.badge.text))
                 : null,
-              probeLabel && (probeTone === 'warn' || probeTone === 'bad')
-                ? h('span', { className: `dsmc-probe-tag is-${probeTone}` }, probeLabel)
+              probeInfo.label && (probeInfo.tone === 'warn' || probeInfo.tone === 'bad')
+                ? h('span', { className: `dsmc-probe-tag is-${probeInfo.tone}` }, probeInfo.label)
                 : null,
             ),
             h('span', { className: 'dsmc-row-sub-line' },
@@ -3895,21 +3978,16 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ModelAdvisor({ pick, results, pendingKey, onPick, onBack, onUse, onOpenDetail }) {
+    function ModelAdvisor({ pick, results, pendingKey, onPick, onClose, onBack, onUse, onOpenDetail }) {
       const scenario = ADVISOR_SCENARIOS.find(s => s.key === pick) || ADVISOR_SCENARIOS[0]
-      const measuredList = results.measured || []
-      const estimatedList = results.estimated || []
-      return h('div', { className: 'dsmc-advisor' },
-        h('div', { className: 'dsmc-detail-top' },
-          h('button', { type: 'button', className: 'dsmc-detail-back', onClick: onBack },
-            h(Icon, { name: 'back', size: 14 }),
-            h('span', null, '返回列表'),
-          ),
-          h('span', { className: 'dsmc-advisor-badge' }, '选型助手 · 实测优先'),
-        ),
-        h('div', { className: 'dsmc-advisor-head' },
-          h('div', { className: 'dsmc-advisor-title' }, '不知道选哪个？按你要做的事来挑'),
-          h('div', { className: 'dsmc-advisor-sub' }, '前 4 名只从有完整实测的模型里选，并给出对应分项与排名；没有完整实测的模型单独列在下方，明确标“估算”。'),
+      const close = onClose || onBack || (() => {})
+      const measuredList = (results.measured || []).slice(0, 3)
+      return h('div', { className: 'dsmc-advisor-pop', role: 'dialog', 'aria-label': '按场景推荐模型' },
+        h('div', { className: 'dsmc-apop-head' },
+          h('span', { className: 'dsmc-apop-title' }, '按场景推荐'),
+          h('span', { className: 'dsmc-apop-badge' }, '实测优先 · 前 3 名'),
+          h('button', { type: 'button', className: 'dsmc-apop-close', 'aria-label': '关闭推荐', onClick: close },
+            h(Icon, { name: 'close', size: 13 })),
         ),
         h('div', { className: 'dsmc-scenarios', role: 'tablist', 'aria-label': '使用场景' },
           ADVISOR_SCENARIOS.map(s => h('button', {
@@ -3921,39 +3999,38 @@ window.__ModuleLoader__.load({
             onClick: () => onPick(s.key),
           }, s.label)),
         ),
-        h('div', { className: 'dsmc-advisor-note' }, scenario.note),
+        h('div', { className: 'dsmc-apop-note' }, scenario.note),
         measuredList.length > 0
-          ? h('div', { className: 'dsmc-picks' },
-            measuredList.map((item, index) => h(AdvisorPick, {
-              key: item.entry.key,
-              item,
-              index,
-              pendingKey,
-              onUse,
-              onOpenDetail,
-            })),
+          ? h('div', { className: 'dsmc-apop-list' },
+            measuredList.map((item, index) => {
+              const entry = item.entry
+              const metric = item.metric
+              return h('div', { key: entry.key, className: `dsmc-apick${index === 0 ? ' is-best' : ''}` },
+                h('span', { className: 'dsmc-apick-rank' }, String(index + 1)),
+                h(BrandMark, { entry, size: 26 }),
+                h('div', { className: 'dsmc-apick-copy' },
+                  h('button', { type: 'button', className: 'dsmc-apick-name', title: '查看详情', onClick: () => onOpenDetail(entry) },
+                    h('span', { className: 'dsmc-apick-name-text' }, entry.model.name),
+                    entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
+                    index === 0 ? h('span', { className: 'dsmc-pick-best' }, '最推荐') : null,
+                  ),
+                  h('div', { className: 'dsmc-apick-reason' }, item.reason),
+                ),
+                h('span', { className: 'dsmc-apick-score' }, metric.composite.toFixed(1)),
+                h('button', {
+                  type: 'button',
+                  className: 'dsmc-apick-use',
+                  disabled: !!pendingKey,
+                  onClick: () => onUse(entry),
+                }, pendingKey === entry.key ? '…' : '选用'),
+              )
+            }),
           )
-          : h('div', { className: 'dsmc-empty' },
+          : h('div', { className: 'dsmc-apop-empty' },
             scenario.requireImage
-              ? '当前可用模型里，没有“实测完整且明确支持图片输入”的型号。可以点开带“图片 支持”的模型详情看单项实测，或换一个场景。'
-              : '这个场景下暂时没有完整实测的模型，先看看下面的估算参考或换个场景。'),
-        estimatedList.length > 0
-          ? h('div', { className: 'dsmc-advisor-est' },
-            h('div', { className: 'dsmc-advisor-est-title' }, '暂无完整实测 · 估算参考（不参与前 4 名）'),
-            estimatedList.map((item, index) => h('div', { key: item.entry.key, className: 'dsmc-est-row' },
-              h('button', {
-                type: 'button',
-                className: 'dsmc-est-name',
-                onClick: () => onOpenDetail(item.entry),
-              }, item.entry.model.name),
-              item.entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
-              h('span', { className: 'dsmc-est-score' }, `~${item.metric.estimate.value.toFixed(1)} · ${item.metric.estimate.confidence === 'low' ? '低置信' : '估算'}`),
-              h('span', { className: 'dsmc-est-reason' }, item.reason),
-            )),
-          )
-          : null,
-        h('div', { className: 'dsmc-advisor-foot' },
-          '排序只使用当前榜单可核对的分项：AA 智能指数 50%、Arena 20%、代码 10%，Agent 暂无公开源，其余按已有权重重归一；估算分按同族实测 ± 档位差推算，不代表模型真实跑分。'),
+              ? '当前没有实测完整且明确支持图片输入的型号，可换一个场景。'
+              : '这个场景暂时没有完整实测的模型，换个场景试试。'),
+        h('div', { className: 'dsmc-apop-foot' }, '仅使用当前榜单可核对的实测分项排序；点模型名看详情。'),
       )
     }
 
@@ -4170,6 +4247,288 @@ window.__ModuleLoader__.load({
       return true
     }
 
+    function EffortTube({ levels, value, disabled, busy = false, onPick, ariaLabel = '推理强度', dockMode = false }) {
+      const list = Array.isArray(levels) ? levels : []
+      const [pendingId, setPendingId] = useState(null)
+      const timerRef = useRef(0)
+      const aliveRef = useRef(true)
+      const lastValueRef = useRef(value)
+      useEffect(() => {
+        if (pendingId === null) {
+          lastValueRef.current = value
+          return
+        }
+        if (String(value) !== String(lastValueRef.current)) {
+          if (timerRef.current) {
+            clearTimeout(timerRef.current)
+            timerRef.current = 0
+          }
+          setPendingId(null)
+        }
+        lastValueRef.current = value
+      }, [value, pendingId])
+      useEffect(() => {
+        aliveRef.current = true
+        return () => {
+          aliveRef.current = false
+          if (timerRef.current) {
+            clearTimeout(timerRef.current)
+            timerRef.current = 0
+          }
+        }
+      }, [])
+      if (list.length === 0) return null
+      const shown = pendingId !== null ? pendingId : value
+      const pick = (level) => {
+        const id = String(level.id)
+        if (disabled || busy || pendingId !== null || id === String(shown)) return
+        if (timerRef.current) clearTimeout(timerRef.current)
+        setPendingId(id)
+        timerRef.current = setTimeout(() => {
+          timerRef.current = 0
+          if (aliveRef.current) setPendingId(prev => (prev === id ? null : prev))
+        }, 1500)
+        const revert = () => {
+          if (timerRef.current) {
+            clearTimeout(timerRef.current)
+            timerRef.current = 0
+          }
+          if (aliveRef.current) setPendingId(prev => (prev === id ? null : prev))
+        }
+        try {
+          const result = onPick(level.id)
+          if (result && typeof result.then === 'function') {
+            result.then(ok => { if (ok === false) revert() }, revert)
+          } else if (result === false) {
+            revert()
+          }
+        } catch {
+          revert()
+        }
+      }
+      return h('div', {
+        className: 'dsmc-efforts',
+        role: 'group',
+        'aria-label': ariaLabel,
+      },
+        list.map(level => {
+          const active = String(level.id) === String(shown)
+          const isPending = pendingId !== null && String(pendingId) === String(level.id)
+          return h('button', {
+            key: level.id,
+            type: 'button',
+            className: `dsmc-effort${active ? ' is-active' : ''}`,
+            disabled: !!disabled,
+            'aria-disabled': disabled || busy || pendingId !== null ? 'true' : undefined,
+            'aria-busy': isPending ? 'true' : undefined,
+            'aria-pressed': active,
+            ...(dockMode
+              ? { title: active ? '点击收起' : '切换并收起' }
+              : { 'data-tip': '切换后会记住这个模型使用的推理强度' }),
+            onClick: () => pick(level),
+          }, level.name)
+        }),
+      )
+    }
+
+    const tipStore = { value: null, listeners: new Set() }
+    function setTipValue(next) {
+      if (tipStore.value === next) return
+      tipStore.value = next
+      for (const listener of tipStore.listeners) listener()
+    }
+    function subscribeTip(listener) {
+      tipStore.listeners.add(listener)
+      return () => { tipStore.listeners.delete(listener) }
+    }
+    function getTipSnapshot() { return tipStore.value }
+
+    function TipLayer({ open }) {
+      const tip = useSyncExternalStore(subscribeTip, getTipSnapshot)
+      if (!open || !tip) return null
+      return ReactDOM.createPortal(
+        h('div', {
+          className: `dsmc-tip${tip.below ? ' is-below' : ''}`,
+          style: { left: tip.left, top: tip.top, bottom: tip.bottom },
+          role: 'tooltip',
+        }, tip.text),
+        document.body,
+      )
+    }
+
+    function TeamOrb({ teamProps, locked, popRef, onError }) {
+      const teamMode = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('agentTeam') : undefined
+      const modelSelection = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('modelSelection') : undefined
+      const addressedChild = typeof teamProps.useSession === 'function'
+        ? teamProps.useSession(snapshot => !!(snapshot && snapshot.subagent !== null))
+        : false
+      const listedChild = typeof teamProps.useSessions === 'function'
+        ? teamProps.useSessions(list => !!(list && list.byId && list.byId[teamProps.sessionId] && list.byId[teamProps.sessionId].origin === 'subagent'))
+        : false
+      const [pending, setPending] = useState(false)
+      const [confirm, setConfirm] = useState(false)
+      const [confirmPos, setConfirmPos] = useState(null)
+      const btnRef = useRef(null)
+      const teamAvailable = !addressedChild && !listedChild && teamMode !== undefined
+      const teamOn = !!(teamMode && teamMode.enabled)
+
+      const closeConfirm = useCallback(() => {
+        setConfirm(false)
+        setConfirmPos(null)
+      }, [])
+
+      useEffect(() => {
+        if (!confirm) return undefined
+        const onKey = (event) => {
+          if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+          closeConfirm()
+          if (btnRef.current && typeof btnRef.current.focus === 'function') btnRef.current.focus()
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [confirm, closeConfirm])
+
+      useEffect(() => {
+        if (confirm && !teamOn) closeConfirm()
+      }, [confirm, teamOn, closeConfirm])
+
+      const applyTeamMode = async (enabled) => {
+        if (pending || locked) return
+        if (typeof teamProps.setTeamMode !== 'function') {
+          onError('团队协作服务未就绪，请稍后重试')
+          return
+        }
+        setPending(true)
+        closeConfirm()
+        onError('')
+        try {
+          const result = await teamProps.setTeamMode(enabled)
+          if (result && result.ok === false) {
+            const reason = result.error && (result.error.message || result.error.code)
+            onError(`团队协作切换失败：${reason || '未知错误'}`)
+          }
+        } catch (error) {
+          onError(`团队协作切换失败：${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+          setPending(false)
+        }
+      }
+
+      if (!teamAvailable) return null
+
+      const handleClick = () => {
+        if (pending || locked || modelSelection === undefined) return
+        onError('')
+        if (teamOn) {
+          if (modelSelection.lastUsed !== null) {
+            if (confirm) {
+              closeConfirm()
+              return
+            }
+            const rect = btnRef.current && typeof btnRef.current.getBoundingClientRect === 'function'
+              ? btnRef.current.getBoundingClientRect()
+              : null
+            setConfirm(true)
+            setConfirmPos(rect ? {
+              left: Math.max(12, Math.min(window.innerWidth - 282, rect.right - 270)),
+              bottom: Math.max(12, window.innerHeight - rect.top + 8),
+            } : { left: 12, bottom: 80 })
+            return
+          }
+          void applyTeamMode(false)
+          return
+        }
+        closeConfirm()
+        void applyTeamMode(true)
+      }
+
+      return h(React.Fragment, null,
+        h('button', {
+          ref: btnRef,
+          type: 'button',
+          className: `dsmc-team-orb${teamOn ? ' is-on' : ''}${pending ? ' is-pending' : ''}`,
+          disabled: locked || pending || modelSelection === undefined,
+          'aria-pressed': teamOn,
+          'aria-label': `智能体团队协作：${teamOn ? '已开启' : '已关闭'}`,
+          'data-tip': modelSelection === undefined
+            ? '正在读取会话状态…'
+            : teamOn
+              ? '智能体团队协作 · 已开启（点击关闭）'
+              : '智能体团队协作 · 已关闭（点击开启）',
+          onClick: handleClick,
+        },
+          pending
+            ? h('span', { className: 'dsmc-spinner dsmc-team-orb-spinner', 'aria-hidden': true })
+            : h(Icon, { name: 'team', size: 16 }),
+        ),
+        confirm && confirmPos
+          ? ReactDOM.createPortal(
+            h('div', {
+              ref: popRef,
+              className: 'dsmc-team-pop',
+              style: { left: confirmPos.left, bottom: confirmPos.bottom },
+              role: 'alertdialog',
+              'aria-label': '确认关闭智能体团队协作',
+            },
+              h('div', { className: 'dsmc-team-pop-title' }, '关闭智能体团队协作？'),
+              h('p', { className: 'dsmc-team-pop-text' },
+                '当前会话已经发起过模型请求。关闭后不会删除已有任务、子代理和聊天记录，只是后续不再使用团队模式。'),
+              h('div', { className: 'dsmc-team-pop-actions' },
+                h('button', {
+                  type: 'button',
+                  className: 'dsmc-detail-ghost',
+                  onClick: closeConfirm,
+                }, '取消'),
+                h('button', {
+                  type: 'button',
+                  className: 'dsmc-team-danger',
+                  disabled: pending,
+                  onClick: () => { void applyTeamMode(false) },
+                }, '确认关闭'),
+              ),
+            ),
+            document.body,
+          )
+          : null,
+      )
+    }
+
+    function sameKeyList(a, b) {
+      if (a === b) return true
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+      return true
+    }
+
+    /* Single global hotkey (Alt+M) shared by all mounted selector instances so multiple
+       conversation slots never open duplicate menus. */
+    const SELECTOR_INSTANCES = new Set()
+    let globalHotkeyBound = false
+    function ensureGlobalHotkey() {
+      if (globalHotkeyBound || typeof window === 'undefined') return
+      globalHotkeyBound = true
+      window.addEventListener('keydown', (event) => {
+        if (event.code !== 'KeyM' || !event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return
+        let fallback = null
+        for (const inst of SELECTOR_INSTANCES) {
+          if (!inst || !inst.el || !inst.el.isConnected) continue
+          if (inst.isOpen()) {
+            event.preventDefault()
+            inst.close()
+            return
+          }
+          if (!fallback && inst.el.getClientRects().length > 0) fallback = inst
+        }
+        if (fallback) {
+          event.preventDefault()
+          fallback.open()
+        }
+      })
+    }
+
     function AtlasModelSelect(props) {
       const { locked, available, directory, load, select } = props
       const state = useSyncExternalStore(
@@ -4179,6 +4538,7 @@ window.__ModuleLoader__.load({
       const bench = useSyncExternalStore(subscribeBench, getBenchSnapshot)
 
       const [open, setOpen] = useState(false)
+      const [catalogReady, setCatalogReady] = useState(false)
       const [query, setQuery] = useState('')
       const [nav, setNav] = useState('all')
       const [folder, setFolder] = useState(null)
@@ -4188,29 +4548,40 @@ window.__ModuleLoader__.load({
       const [effortMap, setEffortMap] = useState(() => readObjectStorage(EFFORT_MAP_KEY))
       const [effortPref, setEffortPref] = useState(() => readObjectStorage(EFFORT_PREF_KEY))
       const [busyKey, setBusyKey] = useState(null)
+      const effortBusyRef = useRef(false)
       const [actionError, setActionError] = useState('')
+      const [notice, setNotice] = useState(null)
       const [pos, setPos] = useState(null)
-      const [dock, setDock] = useState(null)
       const [detailKey, setDetailKey] = useState(null)
       const [advisorOpen, setAdvisorOpen] = useState(false)
       const [advisorPick, setAdvisorPick] = useState('balanced')
       const [compareKeys, setCompareKeys] = useState([])
       const [compareOpen, setCompareOpen] = useState(false)
       const [filters, setFilters] = useState({})
+      const [filtersOpen, setFiltersOpen] = useState(false)
+      const [viewModes, setViewModes] = useState(() => readObjectStorage(VIEW_MODE_KEY))
+      const [showNonChat, setShowNonChat] = useState(false)
       const [searchAll, setSearchAll] = useState(false)
       const [kbIndex, setKbIndex] = useState(0)
-      const [tip, setTip] = useState(null)
       const [probeHealth, setProbeHealth] = useState({})
-      const [probeNow, setProbeNow] = useState(() => Date.now())
       const [probeJob, setProbeJob] = useState(null)
       const [probeScopeKeys, setProbeScopeKeys] = useState([])
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
       const menuRef = useRef(null)
+      const contentRef = useRef(null)
       const searchRef = useRef(null)
+      const teamPopRef = useRef(null)
       const composingRef = useRef(false)
       const actionsRef = useRef({})
+      const openRef = useRef(open)
+      openRef.current = open
+      const scopeKeyRef = useRef('')
+      const lastViewKeyRef = useRef('')
+      const scrollMemRef = useRef(new Map())
+      const skipKbScrollRef = useRef(false)
+      const noticeTimerRef = useRef(0)
       const tipTargetRef = useRef(null)
       const tipTimerRef = useRef(0)
       const probeJobRef = useRef(null)
@@ -4219,22 +4590,52 @@ window.__ModuleLoader__.load({
       const handleFavoriteAction = useCallback((key) => { if (actionsRef.current.favorite) actionsRef.current.favorite(key) }, [])
       const handleCompareAction = useCallback((key) => { if (actionsRef.current.compare) actionsRef.current.compare(key) }, [])
       const handleInfoAction = useCallback((key) => { if (actionsRef.current.info) actionsRef.current.info(key) }, [])
+      const reportTeamError = useCallback((message) => {
+        setActionError(prev => (prev === message ? prev : message))
+      }, [])
 
-      const entries = useMemo(() => flattenGroups(state), [state])
-      const entryMap = useMemo(() => new Map(entries.map(e => [e.key, e])), [entries])
+      const computeCatalog = open || catalogReady
+      const EMPTY_MAP = useMemo(() => new Map(), [])
+      // Keep the closed trigger exact without classifying all models: look up just the active one.
+      const lightCurrentEntry = useMemo(() => {
+        const cur = state.current
+        if (!cur) return null
+        for (const group of state.groups || []) {
+          if (group.id !== cur.provider) continue
+          for (const model of group.models || []) {
+            if (String(model.id) !== String(cur.model)) continue
+            const classification = classifyEntry(group, model)
+            const vendor = classification.vendor || detectVendor({ group, model })
+            return {
+              key: `${group.id}::${model.id}`,
+              providerId: group.id,
+              groupName: group.name,
+              model,
+              classification,
+              vendor,
+            }
+          }
+        }
+        return null
+      }, [state])
+      const entries = useMemo(() => (computeCatalog ? flattenGroups(state) : []), [computeCatalog, state])
+      const entryMap = useMemo(() => (computeCatalog ? new Map(entries.map(e => [e.key, e])) : EMPTY_MAP), [computeCatalog, entries, EMPTY_MAP])
       const currentKey = state.current
         ? `${state.current.provider}::${state.current.model}`
         : ''
-      const currentEntry = entryMap.get(currentKey)
+      const currentEntry = (computeCatalog && entryMap.get(currentKey)) || lightCurrentEntry
       const detailEntry = detailKey ? entryMap.get(detailKey) || null : null
       const currentModel = currentEntry?.model
       const reasoning = currentModel?.reasoning
       const effectiveEffort = state.current?.reasoningEffort
         ?? reasoning?.defaultEffort
 
-      const view = useMemo(() => buildBenchView(bench.data), [bench.data])
-      const entryMetrics = useMemo(() => buildEntryMetrics(entries, view), [entries, view])
-      const fullView = useMemo(() => ({ ...view, entryMetrics }), [view, entryMetrics])
+      const view = useMemo(() => (computeCatalog ? buildBenchView(bench.data) : null), [computeCatalog, bench.data])
+      const entryMetrics = useMemo(
+        () => (computeCatalog ? buildEntryMetrics(entries, view) : EMPTY_MAP),
+        [computeCatalog, entries, view, EMPTY_MAP],
+      )
+      const fullView = useMemo(() => (computeCatalog ? { ...view, entryMetrics } : null), [computeCatalog, view, entryMetrics])
 
       const currentMetric = currentKey ? entryMetrics.get(currentKey) || null : null
       const detailMetric = detailKey ? entryMetrics.get(detailKey) || null : null
@@ -4265,7 +4666,8 @@ window.__ModuleLoader__.load({
         () => (adaptiveSection ? entries.filter(entry => entry.classification.section === nav) : []),
         [adaptiveSection, entries, nav],
       )
-      const adaptiveFolders = adaptiveSection && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD
+      const folderViewPref = viewModes[nav] !== 'flat'
+      const adaptiveFolders = adaptiveSection && folderViewPref && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD
       const folders = useMemo(() => {
         if (!adaptiveFolders) return []
         if (nav === 'account' || nav === 'vendor') return buildCompanyFolders(entries, nav)
@@ -4273,25 +4675,30 @@ window.__ModuleLoader__.load({
       }, [adaptiveFolders, entries, nav])
       const probingSet = useMemo(() => {
         const set = new Set()
-        if (probeJob?.state === 'running') {
+        if (probeJob && probeJob.state === 'running') {
+          const started = probeJob.startedAt || 0
           for (const key of probeScopeKeys) {
-            if (!probeJob.results || !probeJob.results[key]) set.add(key)
+            const rec = probeHealth[key]
+            if (!rec || !rec.at || rec.at < started) set.add(key)
           }
         }
         return set
-      }, [probeJob, probeScopeKeys])
-      const probeViews = useMemo(() => {
-        const map = new Map()
+      }, [probeJob, probeScopeKeys, probeHealth])
+      const availableKeySet = useMemo(() => {
+        if (!filters.available) return null
+        const set = new Set()
+        const now = Date.now()
         for (const entry of entries) {
-          map.set(entry.key, describeProbe(probeHealth[entry.key], probingSet.has(entry.key), probeNow))
+          if (effectiveProbeState(probeHealth[entry.key], now) === 'available') set.add(entry.key)
         }
-        return map
-      }, [entries, probeHealth, probingSet, probeNow])
+        return set
+      }, [filters.available, probeHealth, entries])
       const probeStatsFor = (list) => {
         let known = 0
         let available = 0
+        const now = Date.now()
         for (const entry of list || []) {
-          const status = probeViews.get(entry.key)?.status || 'unknown'
+          const status = probingSet.has(entry.key) ? 'probing' : effectiveProbeState(probeHealth[entry.key], now)
           if (status !== 'unknown' && status !== 'probing') known += 1
           if (status === 'available') available += 1
         }
@@ -4310,46 +4717,73 @@ window.__ModuleLoader__.load({
       const visibleFolders = folderGrid ? folders : (brandFolderGrid ? brandFolders : [])
       const folderTip = folderGrid
         ? (nav === 'account'
-          ? '按所属公司整理账号渠道，点开查看该账号支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+          ? '按所属公司整理账号渠道，点开查看该账号支持的模型'
           : nav === 'vendor'
-            ? '按厂商公司整理，点开查看该厂商的模型 · 点「探测」可一次探测当前分类下全部模型'
+            ? '按厂商公司整理，点开查看该厂商的模型'
             : nav === 'api'
-              ? '按接入的 API 整理，点开查看该 API 支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-              : nav === 'deepseek'
-                ? '按渠道整理 DeepSeek 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
-                : '按渠道整理 EAC 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型')
-        : `按品牌整理，点开查看该品牌的模型 · 点「探测」可一次探测「${activeFolder ? activeFolder.label : ''}」下全部模型`
+              ? '按接入的 API 整理，点开查看该 API 支持的模型'
+              : `按渠道整理，点开查看支持的模型`)
+        : `按品牌整理，点开查看该品牌的模型`
       const filterEntries = (list) => {
         if (!anyFilter) return list
         return list.filter(entry => {
           const metric = entryMetrics.get(entry.key)
-          const status = probeViews.get(entry.key)?.status || 'unknown'
+          const status = availableKeySet && availableKeySet.has(entry.key) ? 'available' : 'unknown'
           return activeFilterKeys.every(filterKey => matchesFilter(entry, metric, filterKey, status))
         })
       }
       const displayedSections = useMemo(() => {
-        if (folderGrid || brandFolderGrid) return []
+        if (!open || folderGrid || brandFolderGrid) return []
+        let base
         if (activeBrandFolder) {
-          if (!query && !anyFilter) return buildFolderSections(activeBrandFolder)
-          if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
-          return buildSections(nav, query, filterEntries(activeBrandFolder.entries), favorites, recent)
+          if (!query && !anyFilter) base = buildFolderSections(activeBrandFolder)
+          else if (searchAll) base = buildSections('all', query, filterEntries(entries), favorites, recent)
+          else base = buildSections(nav, query, filterEntries(activeBrandFolder.entries), favorites, recent)
+        } else if (activeFolder) {
+          if (!query && !anyFilter) base = buildFolderSections(activeFolder)
+          else if (searchAll) base = buildSections('all', query, filterEntries(entries), favorites, recent)
+          else base = buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
+        } else {
+          base = buildSections(nav, query, filterEntries(entries), favorites, recent)
         }
-        if (activeFolder) {
-          if (!query && !anyFilter) return buildFolderSections(activeFolder)
-          if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
-          return buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
+        let nonChatList = []
+        const normal = []
+        for (const sec of base) {
+          const keep = []
+          for (const entry of sec.entries) {
+            const nc = nonChatInfo(entry)
+            if (nc && nc.kind === 'video') nonChatList.push(entry)
+            else keep.push(entry)
+          }
+          if (keep.length > 0) normal.push({ ...sec, entries: keep })
         }
-        return buildSections(nav, query, filterEntries(entries), favorites, recent)
-      }, [folderGrid, brandFolderGrid, activeBrandFolder, activeFolder, searchAll, nav, query, filters, entries, favorites, recent, entryMetrics, probeViews])
+        if (nonChatList.length > 0) {
+          normal.push({
+            key: '__nonchat',
+            title: `非对话模型（视频生成等） · ${nonChatList.length} 款`,
+            isNonChat: true,
+            collapsed: !showNonChat,
+            entries: showNonChat ? nonChatList : [],
+          })
+        }
+        return normal
+      }, [open, folderGrid, brandFolderGrid, activeBrandFolder, activeFolder, searchAll, nav, query, filters, anyFilter, availableKeySet, entries, favorites, recent, entryMetrics, showNonChat])
       const flatEntries = useMemo(() => displayedSections.reduce((all, section) => all.concat(section.entries), []), [displayedSections])
       const probeTargetEntries = useMemo(() => {
-        if (folderGrid) return folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
-        if (brandFolderGrid) return activeFolder ? activeFolder.entries : []
-        return flatEntries
+        let source
+        if (folderGrid) source = folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
+        else if (brandFolderGrid) source = activeFolder ? activeFolder.entries : []
+        else source = flatEntries
+        return source.filter(entry => {
+          const nc = nonChatInfo(entry)
+          return !nc || nc.kind !== 'video'
+        })
       }, [folderGrid, brandFolderGrid, activeFolder, folders, flatEntries])
       const kbCount = showingFolderGrid ? visibleFolders.length : flatEntries.length
       const kbActiveKey = !showingFolderGrid && flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
-      const listSignature = `${open ? 1 : 0}|${showingFolderGrid ? (folderGrid ? 'grid' : 'brand-grid') : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${showingFolderGrid ? visibleFolders.length : flatEntries.length}`
+      const listSignature = `${open ? 1 : 0}|${showingFolderGrid ? (folderGrid ? 'grid' : 'brand-grid') : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${showNonChat ? 1 : 0}|${showingFolderGrid ? visibleFolders.length : flatEntries.length}`
+      const scopeKey = `${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}`
+      scopeKeyRef.current = scopeKey
 
       const applyProbePayload = (payload, fromOpen) => {
         if (!payload || payload.ok === false) return
@@ -4358,7 +4792,7 @@ window.__ModuleLoader__.load({
         }
         if (payload.job) {
           const job = payload.job
-          if (Array.isArray(job.keys)) setProbeScopeKeys(job.keys)
+          if (Array.isArray(job.keys)) setProbeScopeKeys(prev => (sameKeyList(prev, job.keys) ? prev : job.keys))
           if (job.results && typeof job.results === 'object') {
             setProbeHealth(prev => mergeProbeHealth(prev, job.results))
           }
@@ -4369,13 +4803,19 @@ window.__ModuleLoader__.load({
               && prev.done === job.done
               && prev.total === job.total
               && prev.finishedAt === job.finishedAt) return prev
-            return job
+            return {
+              id: job.id,
+              state: job.state,
+              done: job.done,
+              total: job.total,
+              startedAt: job.startedAt,
+              finishedAt: job.finishedAt,
+            }
           })
         } else if (fromOpen) {
-          setProbeJob(null)
-          setProbeScopeKeys([])
+          setProbeJob(prev => (prev && prev.state === 'running' ? prev : null))
+          setProbeScopeKeys(prev => (prev.length === 0 ? prev : []))
         }
-        setProbeNow(Date.now())
       }
 
       const compareItems = useMemo(() => compareKeys
@@ -4426,7 +4866,6 @@ window.__ModuleLoader__.load({
         setProbeJob(null)
         setProbeScopeKeys([])
         setOpen(false)
-        setDock(null)
         setDetailKey(null)
         setAdvisorOpen(false)
         setCompareOpen(false)
@@ -4434,15 +4873,50 @@ window.__ModuleLoader__.load({
         setFolder(null)
         setBrandFolder(null)
         setFilters({})
+        setFiltersOpen(false)
+        setShowNonChat(false)
         setSearchAll(false)
-        setKbIndex(0)
+        setNotice(null)
+        scrollMemRef.current.clear()
+        lastViewKeyRef.current = ''
         window.clearTimeout(tipTimerRef.current)
+        window.clearTimeout(noticeTimerRef.current)
         tipTargetRef.current = null
-        setTip(null)
+        setTipValue(null)
+      }, [])
+
+      useEffect(() => {
+        const inst = {
+          el: rootRef.current,
+          isOpen: () => openRef.current,
+          open: () => { if (actionsRef.current.openMenu) actionsRef.current.openMenu() },
+          close: () => { if (actionsRef.current.closePanel) actionsRef.current.closePanel() },
+        }
+        SELECTOR_INSTANCES.add(inst)
+        ensureGlobalHotkey()
+        return () => { SELECTOR_INSTANCES.delete(inst) }
+      }, [])
+
+      // One-time lazy read of the local health cache (localhost only, 0 model requests)
+      // so the closed trigger can warn when the current model recently failed probing.
+      useEffect(() => {
+        let cancelled = false
+        const timer = window.setTimeout(() => {
+          if (cancelled) return
+          fetchProbeState()
+            .then(payload => {
+              if (cancelled || !payload || payload.ok === false || !payload.health) return
+              setProbeHealth(prev => mergeProbeHealth(prev, payload.health))
+            })
+            .catch(() => {})
+        }, 2000)
+        return () => { cancelled = true; window.clearTimeout(timer) }
       }, [])
 
       useEffect(() => () => {
         window.clearTimeout(tipTimerRef.current)
+        window.clearTimeout(noticeTimerRef.current)
+        setTipValue(null)
         const job = probeJobRef.current
         if (job && job.state === 'running') {
           postProbe({ action: 'cancel', jobId: job.id }).catch(() => {})
@@ -4452,6 +4926,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!open || probeJob?.state !== 'running') return undefined
         const jobId = probeJob.id
+        const startedAt = probeJob.startedAt || Date.now()
         let stopped = false
         let timer = 0
         let failures = 0
@@ -4463,24 +4938,26 @@ window.__ModuleLoader__.load({
             applyProbePayload(payload, false)
             const nextJob = payload?.job
             if (nextJob && nextJob.state === 'running') {
-              timer = window.setTimeout(tick, 420)
+              // Local progress polling (0 tokens): ~0.9s cadence, easing to 1.5s on long jobs.
+              timer = window.setTimeout(tick, Date.now() - startedAt > 20000 ? 1500 : 900)
             } else if (!nextJob) {
               setProbeJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
-              setProbeNow(Date.now())
+            } else if (nextJob.state === 'done' || nextJob.state === 'cancelled') {
+              // Final sync of persisted health once the job finishes.
+              fetchProbeState().then(full => applyProbePayload(full, false)).catch(() => {})
             }
           } catch {
             if (stopped) return
             failures += 1
             if (failures <= 8) {
-              timer = window.setTimeout(tick, 1200)
+              timer = window.setTimeout(tick, 1500)
             } else {
               setProbeJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
               setActionError('探测进度查询失败，可稍后重新点「探测」')
-              setProbeNow(Date.now())
             }
           }
         }
-        timer = window.setTimeout(tick, 260)
+        timer = window.setTimeout(tick, 350)
         return () => {
           stopped = true
           window.clearTimeout(timer)
@@ -4489,13 +4966,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!open) return undefined
-        const timer = window.setInterval(() => setProbeNow(Date.now()), 30000)
-        return () => window.clearInterval(timer)
-      }, [open])
-
-      useEffect(() => {
-        if (!open) return undefined
-        updatePosition()
+        if (!pos) updatePosition()
         const onResize = () => updatePosition()
         const onScroll = (event) => {
           if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return
@@ -4518,18 +4989,19 @@ window.__ModuleLoader__.load({
         const onDown = (event) => {
           if (rootRef.current?.contains(event.target)) return
           if (menuRef.current?.contains(event.target)) return
+          if (teamPopRef.current?.contains(event.target)) return
           closePanel()
         }
         const onKey = (event) => {
           if (event.isComposing || event.keyCode === 229 || composingRef.current) return
           if (event.key === 'Escape') {
             event.preventDefault()
-            if (detailKey) {
-              setDetailKey(null)
-              return
-            }
             if (advisorOpen) {
               setAdvisorOpen(false)
+              return
+            }
+            if (detailKey) {
+              setDetailKey(null)
               return
             }
             if (compareOpen) {
@@ -4538,21 +5010,6 @@ window.__ModuleLoader__.load({
             }
             if (query) {
               setQuery('')
-              return
-            }
-            if (anyFilter) {
-              setFilters({})
-              return
-            }
-            if (activeBrandFolder) {
-              setBrandFolder(null)
-              setSearchAll(false)
-              return
-            }
-            if (activeFolder) {
-              setFolder(null)
-              setBrandFolder(null)
-              setSearchAll(false)
               return
             }
             closePanel()
@@ -4565,40 +5022,123 @@ window.__ModuleLoader__.load({
           document.removeEventListener('mousedown', onDown)
           document.removeEventListener('keydown', onKey)
         }
-      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query, anyFilter, activeFolder, activeBrandFolder])
+      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query])
 
       useEffect(() => {
         setKbIndex(0)
       }, [listSignature])
 
+      // Restore remembered scroll position synchronously before paint on nav/folder change.
+      const viewNavKey = `${open ? 1 : 0}|${scopeKey}|${searchAll ? 1 : 0}`
+      React.useLayoutEffect(() => {
+        if (lastViewKeyRef.current === viewNavKey) return
+        lastViewKeyRef.current = viewNavKey
+        if (!open) return
+        const el = contentRef.current
+        if (!el) return
+        const saved = scrollMemRef.current.get(scopeKey)
+        el.scrollTop = typeof saved === 'number' && saved > 0 ? saved : 0
+        skipKbScrollRef.current = true
+      }, [open, viewNavKey, scopeKey])
+
+      // Warm detail guides in small idle slices so opening details/compare is instant,
+      // and cancel immediately when the menu closes.
       useEffect(() => {
-        if (!open || detailKey || advisorOpen || compareOpen || dock) return
+        if (!open || !computeCatalog) return undefined
+        let cancelled = false
+        let idleId = 0
+        let timerId = 0
+        let cursor = 0
+        const queue = entries.slice(0, 96)
+        const schedule = (fn) => {
+          if (typeof window.requestIdleCallback === 'function') idleId = window.requestIdleCallback(fn, { timeout: 500 })
+          else timerId = window.setTimeout(fn, 48)
+        }
+        const step = () => {
+          if (cancelled) return
+          const end = Math.min(queue.length, cursor + 8)
+          for (; cursor < end; cursor++) {
+            const item = queue[cursor]
+            buildModelGuide(item, entryMetrics.get(item.key))
+          }
+          if (cursor < queue.length) schedule(step)
+        }
+        schedule(step)
+        return () => {
+          cancelled = true
+          if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId)
+          if (timerId) window.clearTimeout(timerId)
+        }
+      }, [open, computeCatalog, entries, entryMetrics])
+
+      const wasOpenRef = useRef(false)
+      useEffect(() => {
+        const wasOpen = wasOpenRef.current
+        wasOpenRef.current = open
+        if (skipKbScrollRef.current) {
+          skipKbScrollRef.current = false
+          return
+        }
+        if (!open || detailKey || advisorOpen || compareOpen) return
+        if (!wasOpen && kbIndex === 0) return
         const selector = showingFolderGrid ? '.dsmc-folder-card.is-kb' : '.dsmc-row.is-kb'
         const el = menuRef.current && menuRef.current.querySelector(selector)
         if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
-      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, dock, showingFolderGrid])
+      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, showingFolderGrid])
 
       if (available === false) return null
 
-      const runProbeEntries = async (list) => {
-        const targets = []
+      const saveScroll = () => {
+        const el = contentRef.current
+        if (el) scrollMemRef.current.set(scopeKeyRef.current, el.scrollTop)
+      }
+
+      const showNotice = (text, canForce = false) => {
+        window.clearTimeout(noticeTimerRef.current)
+        if (!text) {
+          setNotice(null)
+          return
+        }
+        setNotice({ text, canForce })
+        noticeTimerRef.current = window.setTimeout(() => setNotice(null), 7500)
+      }
+
+      const runProbeEntries = async (list, forceAll = false) => {
+        const now = Date.now()
+        const unique = []
         const seen = new Set()
-        const ordered = (list || [])
+        for (const entry of list || []) {
+          if (!entry || seen.has(entry.key)) continue
+          const nc = nonChatInfo(entry)
+          if (nc && nc.kind === 'video') continue
+          seen.add(entry.key)
+          unique.push(entry)
+        }
+        // Default: only probe never-tested or expired models; fresh cached results cost 0 tokens.
+        const candidates = forceAll
+          ? unique
+          : unique.filter(entry => effectiveProbeState(probeHealth[entry.key], now) === 'unknown')
+        const skippedCount = unique.length - candidates.length
+        if (candidates.length === 0) {
+          if (unique.length > 0) {
+            showNotice('当前范围内模型均在检测有效期内，本次无需消耗 Token 重测', true)
+          }
+          return
+        }
+        if (!forceAll && skippedCount > 0) {
+          showNotice(`已跳过 ${skippedCount} 款有效期内的模型，本次只测 ${candidates.length} 款（按住 Shift 点探测可全部重测）`, false)
+        } else {
+          showNotice('', false)
+        }
+        const ordered = candidates
           .map((entry, index) => {
-            const status = probeViews.get(entry.key)?.status || 'unknown'
+            const status = effectiveProbeState(probeHealth[entry.key], now)
             const priority = status === 'unknown' ? 0 : (status === 'rate_limited' || status === 'busy' || status === 'timeout') ? 1 : 2
             return { entry, priority, index }
           })
           .sort((a, b) => a.priority - b.priority || a.index - b.index)
-        for (const item of ordered) {
-          const entry = item.entry
-          if (!entry || seen.has(entry.key)) continue
-          seen.add(entry.key)
-          targets.push(entry)
-        }
-        if (targets.length === 0) return
+        const targets = ordered.map(item => item.entry)
         setActionError('')
-        setProbeNow(Date.now())
         const keys = targets.map(entry => entry.key)
         setProbeScopeKeys(keys)
         try {
@@ -4610,11 +5150,7 @@ window.__ModuleLoader__.load({
               model: entry.model.id,
             })),
           })
-          if (payload?.job) {
-            if (Array.isArray(payload.job.keys)) setProbeScopeKeys(payload.job.keys)
-            setProbeJob(payload.job)
-            applyProbePayload(payload, false)
-          }
+          if (payload?.job) applyProbePayload(payload, false)
         } catch (error) {
           setProbeJob(null)
           setProbeScopeKeys([])
@@ -4628,37 +5164,45 @@ window.__ModuleLoader__.load({
         const cancelled = { ...job, state: 'cancelled', finishedAt: Date.now() }
         probeJobRef.current = cancelled
         setProbeJob(cancelled)
-        setProbeNow(Date.now())
         postProbe({ action: 'cancel', jobId: job.id })
           .then(payload => applyProbePayload(payload, false))
           .catch(() => {})
       }
 
       const loadProbeState = () => {
-        setProbeNow(Date.now())
         fetchProbeState()
           .then(payload => applyProbePayload(payload, true))
           .catch(() => {})
       }
 
       const openMenu = () => {
+        for (const inst of SELECTOR_INSTANCES) {
+          if (inst && inst.el !== rootRef.current && inst.isOpen()) inst.close()
+        }
         setQuery('')
         setActionError('')
-        setDock(null)
+        setNotice(null)
         setDetailKey(null)
         setAdvisorOpen(false)
         setCompareOpen(false)
         setFolder(null)
         setBrandFolder(null)
         setFilters({})
+        setFiltersOpen(false)
+        setShowNonChat(false)
         setSearchAll(false)
         setKbIndex(0)
         setProbeJob(null)
         setProbeScopeKeys([])
         probeJobRef.current = null
+        scrollMemRef.current.clear()
+        lastViewKeyRef.current = ''
         window.clearTimeout(tipTimerRef.current)
+        window.clearTimeout(noticeTimerRef.current)
         tipTargetRef.current = null
-        setTip(null)
+        setTipValue(null)
+        setCatalogReady(true)
+        updatePosition()
         setOpen(true)
         loadProbeState()
         try { load() } catch { /* store exposes load errors */ }
@@ -4714,7 +5258,7 @@ window.__ModuleLoader__.load({
       }
 
       const choose = async (entry) => {
-        if (!entry || busyKey) return
+        if (!entry || busyKey || effortBusyRef.current) return
         const sameRoute = state.current?.provider === entry.providerId
           && state.current?.model === entry.model.id
         const targetReasoning = entry.model.reasoning
@@ -4746,27 +5290,7 @@ window.__ModuleLoader__.load({
             rememberEffort(entry.key, reasoningEffort, level?.name, false)
           }
           pushRecent(entry.key)
-          setDetailKey(null)
-          setAdvisorOpen(false)
-          setCompareOpen(false)
-          setCompareKeys([])
-          const dockEfforts = Array.isArray(targetReasoning?.efforts)
-            ? targetReasoning.efforts.map(level => ({
-              id: String(level.id),
-              name: textOf(level.name) || humanizeId(level.id),
-            }))
-            : []
-          if (dockEfforts.length > 0) {
-            setDock({
-              key: entry.key,
-              providerId: entry.providerId,
-              modelId: entry.model.id,
-              efforts: dockEfforts,
-              effort: reasoningEffort !== undefined ? String(reasoningEffort) : null,
-            })
-          } else {
-            closePanel()
-          }
+          closePanel()
         } catch (error) {
           setActionError(error instanceof Error ? error.message : String(error))
         } finally {
@@ -4778,13 +5302,13 @@ window.__ModuleLoader__.load({
         const provider = route?.providerId ?? state.current?.provider
         const modelId = route?.modelId ?? state.current?.model
         const routeKey = route?.key ?? currentKey
-        if (!provider || !modelId || busyKey) return false
+        if (!provider || !modelId || busyKey || effortBusyRef.current) return false
         const selection = {
           provider,
           model: modelId,
           ...effortId ? { reasoningEffort: effortId } : {},
         }
-        setBusyKey(routeKey)
+        effortBusyRef.current = true
         setActionError('')
         try {
           const result = await select(selection)
@@ -4801,21 +5325,11 @@ window.__ModuleLoader__.load({
           setActionError(error instanceof Error ? error.message : String(error))
           return false
         } finally {
-          setBusyKey(null)
+          effortBusyRef.current = false
         }
       }
 
       const chooseEffort = (effortId) => applyEffort(effortId)
-
-      const chooseDockEffort = async (effortId) => {
-        if (!dock) return
-        if (effortId === dock.effort) {
-          closePanel()
-          return
-        }
-        const ok = await applyEffort(effortId, dock)
-        if (ok) closePanel()
-      }
 
       const triggerName = currentEntry
         ? currentModel.name
@@ -4823,6 +5337,29 @@ window.__ModuleLoader__.load({
       const triggerEffort = effectiveEffort && reasoning
         ? (reasoning.efforts?.find(x => x.id === effectiveEffort)?.name || effectiveEffort)
         : state.retainedEffort
+      const triggerHealthRec = currentKey ? probeHealth[currentKey] || null : null
+      const triggerHealthState = triggerHealthRec ? effectiveProbeState(triggerHealthRec, Date.now()) : 'unknown'
+      const triggerEfforts = currentEntry && currentEntry.model && currentEntry.model.reasoning && Array.isArray(currentEntry.model.reasoning.efforts)
+        ? currentEntry.model.reasoning.efforts
+        : null
+      const triggerEffortUnknown = !!(triggerEfforts && triggerEfforts.length > 0 && effectiveEffort && !triggerEfforts.some(l => String(l.id) === String(effectiveEffort)))
+      const triggerHealthDot = (triggerHealthState === 'rate_limited' || triggerHealthState === 'busy')
+        ? { cls: 'is-warn', text: `最近探测提示：${triggerHealthState === 'busy' ? '服务繁忙' : '接口限流'}${triggerHealthRec && triggerHealthRec.detail ? `（${triggerHealthRec.detail}）` : ''} · 点开可切换其他模型` }
+        : (triggerHealthState === 'timeout' || triggerHealthState === 'unavailable' || triggerHealthState === 'auth')
+          ? { cls: 'is-bad', text: `最近探测提示：${triggerHealthState === 'timeout' ? '响应超时' : triggerHealthState === 'auth' ? '凭据不可用' : '当前不可用'}${triggerHealthRec && triggerHealthRec.detail ? `（${triggerHealthRec.detail}）` : ''} · 点开可切换其他模型` }
+          : triggerEffortUnknown
+            ? { cls: 'is-warn', text: `推理档位待确认：当前档位（${effectiveEffort}）不在该模型已知档位内，点开列表底部可重新选择` }
+            : null
+
+      // Team mode subscriptions live inside TeamOrb, which only mounts while
+      // the menu is open. Closed, the selector is just a trigger button and
+      // never re-renders when session projections change.
+      const teamOrbNode = h(TeamOrb, {
+        teamProps: props,
+        locked,
+        popRef: teamPopRef,
+        onError: reportTeamError,
+      })
 
       const visibleNav = NAV_ITEMS.filter(item => {
         if (item.type === 'separator') return true
@@ -4848,7 +5385,7 @@ window.__ModuleLoader__.load({
         ? `刷新失败：${bench.error} · 使用${bench.liveAt ? '上次数据' : '内置基线'}（${formatDate(bench.data.fetchedAt, true)}）`
         : bench.refreshing
           ? '正在刷新公开榜单…'
-          : `${bench.liveAt ? '榜单' : '内置基线'} ${formatDate(bench.data.fetchedAt, true)} · 实测 ${view.measuredTotal} 款 · 17nas ${bench.data.board.length} 条 / OpenRouter ${bench.data.models.length} 条`
+          : `${bench.liveAt ? '榜单' : '内置基线'} ${formatDate(bench.data.fetchedAt, true)} · 实测 ${view?.measuredTotal ?? 0} 款 · 17nas ${bench.data.board.length} 条 / OpenRouter ${bench.data.models.length} 条`
       const benchFetched = bench.data.fetchedAt
 
       const openDetail = (key) => {
@@ -4868,35 +5405,70 @@ window.__ModuleLoader__.load({
       }
 
       const openFolder = (key) => {
+        saveScroll()
         setFolder(key)
         setBrandFolder(null)
         setQuery('')
         setSearchAll(false)
+        setShowNonChat(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
       }
 
       const openBrandFolder = (key) => {
+        saveScroll()
         setBrandFolder(key)
         setQuery('')
         setSearchAll(false)
+        setShowNonChat(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
       }
 
       const returnToParentFolder = () => {
+        saveScroll()
         setBrandFolder(null)
         setSearchAll(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
       }
 
       const returnToFolders = () => {
+        saveScroll()
         setFolder(null)
         setBrandFolder(null)
         setSearchAll(false)
         setKbIndex(0)
-        setTip(null)
+        setTipValue(null)
+      }
+
+      const selectNav = (key) => {
+        if (key === nav && !folder && !brandFolder) return
+        saveScroll()
+        setNav(key)
+        setQuery('')
+        setFolder(null)
+        setBrandFolder(null)
+        setSearchAll(false)
+        setShowNonChat(false)
+        setAdvisorOpen(false)
+        setKbIndex(0)
+        setTipValue(null)
+      }
+
+      const setViewModeForNav = (targetNav, mode) => {
+        saveScroll()
+        setViewModes(prev => {
+          const next = { ...prev, [targetNav]: mode }
+          writeStorage(VIEW_MODE_KEY, next)
+          return next
+        })
+        setFolder(null)
+        setBrandFolder(null)
+        setQuery('')
+        setSearchAll(false)
+        setShowNonChat(false)
+        setKbIndex(0)
       }
 
       const toggleFilter = (key) => {
@@ -4916,13 +5488,23 @@ window.__ModuleLoader__.load({
           focusSearch()
           return
         }
+        if (mod && !event.altKey && !event.shiftKey && /^[1-9]$/.test(key)) {
+          const navButtons = visibleNav.filter(item => item.type !== 'separator')
+          const item = navButtons[Number(key) - 1]
+          if (item) {
+            event.preventDefault()
+            selectNav(item.key)
+          }
+          return
+        }
         if (key === '/' && !typing) {
           event.preventDefault()
           focusSearch()
           return
         }
-        if (dock || detailEntry || advisorOpen || compareOpen) return
-        if (activeFolder && inInput && !query && key === 'ArrowLeft') {
+        if (detailEntry || advisorOpen || compareOpen) return
+        if (target && target.closest && target.closest('.dsmc-efforts')) return
+        if (activeFolder && !query && key === 'ArrowLeft' && (inInput || !(target && target.closest && target.closest('button')))) {
           event.preventDefault()
           if (activeBrandFolder) returnToParentFolder()
           else returnToFolders()
@@ -4934,11 +5516,32 @@ window.__ModuleLoader__.load({
           else returnToFolders()
           return
         }
-        if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'ArrowRight' || key === 'ArrowLeft') {
+        if (mod && key === 'Enter') {
+          event.preventDefault()
+          if (showingFolderGrid) {
+            const folderItem = visibleFolders[kbIndex]
+            if (folderItem) {
+              if (folderGrid) openFolder(folderItem.key)
+              else openBrandFolder(folderItem.key)
+            }
+          } else {
+            const entry = flatEntries[kbIndex]
+            if (entry) openDetail(entry.key)
+          }
+          return
+        }
+        if (key === 'ArrowRight' && !showingFolderGrid && (!inInput || !query) && !(target && target.closest && target.closest('button'))) {
+          const entry = flatEntries[kbIndex]
+          if (entry) {
+            event.preventDefault()
+            openDetail(entry.key)
+            return
+          }
+        }
+        if (key === 'ArrowDown' || key === 'ArrowUp' || ((key === 'ArrowRight' || key === 'ArrowLeft') && showingFolderGrid)) {
           const count = showingFolderGrid ? visibleFolders.length : flatEntries.length
           if (count === 0) return
-          if (key === 'ArrowLeft' && inInput) return
-          if (key === 'ArrowRight' && inInput && !showingFolderGrid) return
+          if (key === 'ArrowLeft' && inInput && query) return
           event.preventDefault()
           setKbIndex(prev => {
             const i = Math.max(0, Math.min(prev, count - 1))
@@ -4979,13 +5582,15 @@ window.__ModuleLoader__.load({
         favorite: toggleFavorite,
         compare: toggleCompareAndStay,
         info: openDetail,
+        openMenu,
+        closePanel,
       }
 
       const hideTip = () => {
         window.clearTimeout(tipTimerRef.current)
         tipTimerRef.current = 0
         tipTargetRef.current = null
-        setTip(null)
+        setTipValue(null)
       }
 
       const handleMenuMouseOver = (event) => {
@@ -5002,13 +5607,13 @@ window.__ModuleLoader__.load({
         if (tipTargetRef.current === target) return
         tipTargetRef.current = target
         window.clearTimeout(tipTimerRef.current)
-        setTip(null)
+        setTipValue(null)
         const delay = event.type === 'focus' ? 0 : 220
         tipTimerRef.current = window.setTimeout(() => {
           if (tipTargetRef.current !== target) return
           const r = target.getBoundingClientRect()
           const below = r.top < 48
-          setTip({
+          setTipValue({
             text,
             below,
             left: Math.max(14, Math.min(window.innerWidth - 14, r.left + r.width / 2)),
@@ -5023,29 +5628,45 @@ window.__ModuleLoader__.load({
 
       const probeDisabled = !probeRunning && probeTargetEntries.length === 0
       const probeTipText = probeRunning
-        ? `正在探测 ${probeJob.done}/${probeJob.total} · 点击取消`
+        ? `正在探测 ${probeJob.done}/${probeJob.total} · 点击取消（查询进度走本机通信，不消耗 Token）`
         : probeTargetEntries.length === 0
-          ? '当前列表没有可探测的模型'
-          : folderGrid
-            ? `对当前分类下全部 ${probeTargetEntries.length} 款模型（跨所有文件夹）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-            : brandFolderGrid
-              ? `对「${activeFolder ? activeFolder.label : ''}」下全部 ${probeTargetEntries.length} 款模型（包含各品牌）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-              : `对当前列表全部 ${probeTargetEntries.length} 款模型发送最小请求探测可用性（优先未检测/已过期）；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
+          ? '当前范围没有可探测的对话模型'
+          : `只探测当前范围内「未检测 / 已过期」的模型（当前范围共 ${probeTargetEntries.length} 款对话模型）：结果在 3–10 分钟有效期内不重测、不重复耗 Token；按住 Shift 点击可强制全部重测。查询进度走本机接口，0 Token。视频生成等非对话模型自动跳过 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
       const navLabel = sectionLabel(nav)
+      const baseTriggerTitle = triggerEffort ? `${triggerName} · ${textOf(triggerEffort)}` : triggerName
+      const noticeNode = notice && notice.text
+        ? h('div', { className: 'dsmc-notice', role: 'status' },
+          h('span', { className: 'dsmc-notice-text' }, notice.text),
+          notice.canForce
+            ? h('button', {
+              type: 'button',
+              className: 'dsmc-notice-btn',
+              onClick: () => { showNotice('', false); runProbeEntries(probeTargetEntries, true) },
+            }, '全部重测')
+            : null,
+        )
+        : null
+      const recentChips = nav === 'all' && !query && !anyFilter
+        ? recent.map(k => entryMap.get(k)).filter(Boolean).slice(0, 5)
+        : []
+      const showRecentBar = nav === 'all' && !query && !anyFilter && !activeFolder && recentChips.length > 0
+      const showViewBar = adaptiveSection && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD && !query && (!folderViewPref || !activeFolder)
 
       return h('div', { ref: rootRef, className: 'dsmc-root' },
         h('button', {
           ref: triggerRef,
           type: 'button',
-          className: 'dsmc-trigger',
+          className: `dsmc-trigger${triggerHealthDot ? ' has-health-warn' : ''}`,
           disabled: locked,
-          title: triggerEffort ? `${triggerName} · ${textOf(triggerEffort)}` : triggerName,
+          title: triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle,
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           onClick: () => open ? closePanel() : openMenu(),
         },
           h('span', { className: 'dsmc-trigger-mark' },
-            currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 })),
+            currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
+            triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
+          ),
           h('span', { className: 'dsmc-trigger-name' }, triggerName),
           triggerEffort ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
           h(Icon, { name: 'chevron', size: 13, className: `dsmc-chevron${open ? ' is-open' : ''}` }),
@@ -5053,71 +5674,39 @@ window.__ModuleLoader__.load({
         open && ReactDOM.createPortal(
           h('div', {
             ref: menuRef,
-            className: `dsmc-menu${dock ? ' is-dock' : detailEntry ? ' is-detail' : advisorOpen ? ' is-advisor' : compareOpen ? ' is-compare' : ''}`,
+            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}`,
             style: menuStyle,
             role: 'dialog',
             onKeyDown: handleMenuKeyDown,
             onMouseOver: handleMenuMouseOver,
             onMouseLeave: handleMenuMouseLeave,
             onFocus: handleMenuMouseOver,
-            onBlur: () => setTip(null),
-            'aria-label': dock ? '选择推理强度' : detailEntry ? '模型详情与评价' : advisorOpen ? '选型助手' : compareOpen ? '模型并排对比' : '分类模型选择器',
+            onBlur: () => setTipValue(null),
+            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : '分类模型选择器',
           },
-            dock
+            detailEntry
               ? h(React.Fragment, null,
                 errorNode,
-                h('div', { className: 'dsmc-dock' },
-                  h('span', { className: 'dsmc-footer-label' }, '推理强度'),
-                  h('div', { className: 'dsmc-efforts' },
-                    dock.efforts.map(level => h('button', {
-                      key: level.id,
-                      type: 'button',
-                      className: `dsmc-effort${dock.effort === level.id ? ' is-active' : ''}`,
-                      disabled: !!busyKey,
-                      title: dock.effort === level.id ? '点击收起' : '切换并收起',
-                      onClick: () => chooseDockEffort(level.id),
-                    }, level.name))),
-                  busyKey
-                    ? h('span', { className: 'dsmc-spinner dsmc-dock-spinner', 'aria-label': '切换中' })
-                    : null,
-                ),
+                h(ModelDetail, {
+                  key: detailEntry.key,
+                  entry: detailEntry,
+                  metric: detailMetric,
+                  view: fullView,
+                  entries,
+                  guide: buildModelGuide(detailEntry, detailMetric),
+                  currentMetric,
+                  currentName: triggerName,
+                  selected: detailEntry.key === currentKey,
+                  pending: busyKey === detailEntry.key,
+                  compared: compareKeys.includes(detailEntry.key),
+                  compareDisabled: compareKeys.length >= 3,
+                  probeInfo: describeProbe(probeHealth[detailEntry.key], probingSet.has(detailEntry.key), Date.now()),
+                  onBack: () => setDetailKey(null),
+                  onChoose: () => choose(detailEntry),
+                  onToggleCompare: () => toggleCompareAndStay(detailEntry.key),
+                  onTest: () => runProbeEntries([detailEntry], true),
+                }),
               )
-              : detailEntry
-                ? h(React.Fragment, null,
-                  errorNode,
-                  h(ModelDetail, {
-                    key: detailEntry.key,
-                    entry: detailEntry,
-                    metric: detailMetric,
-                    view: fullView,
-                    entries,
-                    guide: buildModelGuide(detailEntry, detailMetric),
-                    currentMetric,
-                    currentName: triggerName,
-                    selected: detailEntry.key === currentKey,
-                    pending: busyKey === detailEntry.key,
-                    compared: compareKeys.includes(detailEntry.key),
-                    compareDisabled: compareKeys.length >= 3,
-                    probeInfo: probeViews.get(detailEntry.key),
-                    onBack: () => setDetailKey(null),
-                    onChoose: () => choose(detailEntry),
-                    onToggleCompare: () => toggleCompareAndStay(detailEntry.key),
-                    onTest: () => runProbeEntries([detailEntry]),
-                  }),
-                )
-              : advisorOpen
-                ? h(React.Fragment, null,
-                  errorNode,
-                  h(ModelAdvisor, {
-                    pick: advisorScenario.key,
-                    results: advisorResults,
-                    pendingKey: busyKey,
-                    onPick: (key) => setAdvisorPick(key),
-                    onBack: () => setAdvisorOpen(false),
-                    onUse: (entry) => choose(entry),
-                    onOpenDetail: (entry) => openDetail(entry.key),
-                  }),
-                )
               : compareOpen
                 ? h(React.Fragment, null,
                   errorNode,
@@ -5159,67 +5748,102 @@ window.__ModuleLoader__.load({
                     : null,
                   h('button', {
                     type: 'button',
-                    className: `dsmc-refresh${bench.refreshing ? ' is-spinning' : ''}`,
-                    disabled: bench.refreshing,
-                    'data-tip': '立即从 17nas 与 OpenRouter 拉取最新榜单（24 小时缓存）',
-                    'aria-label': '刷新榜单数据',
-                    onClick: () => refreshBenchmark(true),
-                  }, h(Icon, { name: 'refresh', size: 13 })),
-                ),
-                h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
-                  FILTER_DEFS.map(def => h('button', {
-                    key: def.key,
-                    type: 'button',
-                    className: `dsmc-filter-chip${filters[def.key] ? ' is-active' : ''}`,
-                    'aria-pressed': !!filters[def.key],
-                    'data-tip': def.tip,
-                    onClick: () => toggleFilter(def.key),
-                  }, def.label)),
-                  anyFilter
-                    ? h('button', {
-                      type: 'button',
-                      className: 'dsmc-filter-clear',
-                      onClick: () => { setFilters({}); setKbIndex(0) },
-                    }, '清除')
-                    : null,
-                ),
-                h('div', { className: 'dsmc-dataline', 'data-tip': benchFetched ? `数据抓取时间：${formatDate(benchFetched, true)}` : '' },
-                  h('span', { className: `dsmc-dataline-dot${bench.status === 'error' ? ' is-error' : bench.liveAt ? ' is-live' : ''}` }),
-                  h('span', { className: 'dsmc-dataline-text' }, dataLine),
-                ),
-                h('div', { className: 'dsmc-toolbar' },
-                  h('button', {
-                    type: 'button',
-                    className: 'dsmc-advisor-entry',
+                    className: `dsmc-search-tool-btn dsmc-advisor-icon-btn${advisorOpen ? ' is-active' : ''}`,
+                    'data-tip': '按场景推荐模型（实测优先）',
+                    'aria-label': '按场景推荐模型',
+                    'aria-expanded': advisorOpen,
                     onClick: () => {
                       setActionError('')
-                      setDetailKey(null)
-                      setCompareOpen(false)
-                      setAdvisorOpen(true)
+                      setAdvisorOpen(prev => !prev)
                     },
+                  }, h(Icon, { name: 'spark', size: 15 })),
+                  h('button', {
+                    type: 'button',
+                    className: `dsmc-search-tool-btn dsmc-filter-toggle${filtersOpen || anyFilter ? ' is-active' : ''}`,
+                    'data-tip': '筛选条件与榜单数据设置',
+                    'aria-label': anyFilter ? `筛选，已启用 ${activeFilterKeys.length} 项` : '筛选',
+                    'aria-expanded': filtersOpen,
+                    onClick: () => { setFiltersOpen(v => !v); setAdvisorOpen(false) },
                   },
-                    h(Icon, { name: 'spark', size: 14 }),
-                    h('span', { className: 'dsmc-advisor-entry-text' }, '不知道选什么？按场景帮我推荐'),
-                    h(Icon, { name: 'chevron', size: 12, className: 'dsmc-advisor-entry-arrow' }),
+                    h('span', null, '筛选'),
+                    anyFilter ? h('span', { className: 'dsmc-filter-badge' }, String(activeFilterKeys.length)) : null,
+                    h(Icon, { name: 'chevron', size: 11, className: `dsmc-mini-chevron${filtersOpen ? ' is-open' : ''}` }),
                   ),
                   h('button', {
                     type: 'button',
                     className: `dsmc-probe-btn${probeRunning ? ' is-running' : ''}`,
                     disabled: probeDisabled,
                     'data-tip': probeTipText,
-                    'aria-label': probeRunning ? `正在探测 ${probeJob.done}/${probeJob.total}，点击取消` : `探测当前列表全部 ${probeTargetEntries.length} 款模型可用性`,
-                    onClick: () => {
+                    'aria-label': probeRunning ? `正在探测 ${probeJob.done}/${probeJob.total}，点击取消` : `探测未检测或已过期的模型（当前范围 ${probeTargetEntries.length} 款对话模型，按住 Shift 全部重测）`,
+                    onClick: (event) => {
                       if (probeRunning) cancelProbe()
-                      else runProbeEntries(probeTargetEntries)
+                      else runProbeEntries(probeTargetEntries, !!(event && event.shiftKey))
                     },
                   },
                     probeRunning
                       ? h('span', { className: 'dsmc-spinner dsmc-probe-spinner', 'aria-hidden': true })
-                      : h(Icon, { name: 'probe', size: 14 }),
+                      : h(Icon, { name: 'probe', size: 13 }),
                     h('span', { className: 'dsmc-probe-btn-text' }, probeRunning ? `检测中 ${probeJob.done}/${probeJob.total}` : '探测'),
                   ),
                 ),
+                filtersOpen
+                  ? h('div', { className: 'dsmc-filter-panel' },
+                    h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
+                      FILTER_DEFS.map(def => h('button', {
+                        key: def.key,
+                        type: 'button',
+                        className: `dsmc-filter-chip${filters[def.key] ? ' is-active' : ''}`,
+                        'aria-pressed': !!filters[def.key],
+                        'data-tip': def.tip,
+                        onClick: () => toggleFilter(def.key),
+                      }, def.label)),
+                      anyFilter
+                        ? h('button', {
+                          type: 'button',
+                          className: 'dsmc-filter-clear',
+                          onClick: () => { setFilters({}); setKbIndex(0) },
+                        }, '清除')
+                        : null,
+                    ),
+                    h('div', { className: 'dsmc-filter-data-row', 'data-tip': benchFetched ? `数据抓取时间：${formatDate(benchFetched, true)}` : '' },
+                      h('span', { className: `dsmc-dataline-dot${bench.status === 'error' ? ' is-error' : bench.liveAt ? ' is-live' : ''}` }),
+                      h('span', { className: 'dsmc-filter-data-text' }, dataLine),
+                      h('button', {
+                        type: 'button',
+                        className: `dsmc-bench-refresh-btn${bench.refreshing ? ' is-spinning' : ''}`,
+                        disabled: bench.refreshing,
+                        onClick: () => refreshBenchmark(true),
+                      }, bench.refreshing ? '刷新中…' : '刷新榜单'),
+                    ),
+                  )
+                  : null,
+                advisorOpen
+                  ? h(React.Fragment, null,
+                    h('div', { className: 'dsmc-pop-backdrop', onMouseDown: (event) => { event.stopPropagation(); setAdvisorOpen(false) } }),
+                    h(ModelAdvisor, {
+                      pick: advisorScenario.key,
+                      results: advisorResults,
+                      pendingKey: busyKey,
+                      onPick: (key) => setAdvisorPick(key),
+                      onClose: () => setAdvisorOpen(false),
+                      onUse: (entry) => choose(entry),
+                      onOpenDetail: (entry) => { setAdvisorOpen(false); openDetail(entry.key) },
+                    }),
+                  )
+                  : null,
+                bench.status === 'error' && !filtersOpen
+                  ? h('button', {
+                    type: 'button',
+                    className: 'dsmc-bench-alert',
+                    'data-tip': `榜单刷新失败：${bench.error || ''}（点击重试）`,
+                    onClick: () => refreshBenchmark(true),
+                  },
+                    h(Icon, { name: 'warning', size: 12 }),
+                    h('span', null, `榜单暂未更新，使用${bench.liveAt ? '上次数据' : '内置基线'} · 点击重试`),
+                  )
+                  : null,
                 errorNode,
+                noticeNode,
                 h('div', { className: 'dsmc-body' },
                   h('nav', { className: 'dsmc-nav', 'aria-label': '模型分类' },
                     visibleNav.map((item, index) => item.type === 'separator'
@@ -5228,148 +5852,193 @@ window.__ModuleLoader__.load({
                         key: item.key,
                         type: 'button',
                         className: `dsmc-nav-item${nav === item.key && (!query || !!activeFolder) ? ' is-active' : ''}`,
-                        onClick: () => {
-                          setNav(item.key)
-                          setQuery('')
-                          setFolder(null)
-                          setBrandFolder(null)
-                          setSearchAll(false)
-                          setKbIndex(0)
-                          setTip(null)
-                        },
+                        onClick: () => selectNav(item.key),
                       },
                         h(Icon, { name: item.icon, size: 15 }),
                         h('span', { className: 'dsmc-nav-label' }, item.label),
                         h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0),
                       )),
                   ),
-                  h('div', { className: 'dsmc-content' },
-                    state.status === 'loading' && entries.length === 0
-                      ? h('div', { className: 'dsmc-empty' }, '正在读取模型目录…')
-                      : showingFolderGrid
-                        ? (visibleFolders.length === 0
-                          ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
-                          : h('div', { key: folderGrid ? 'folder-grid' : `brand-folder-grid-${activeFolder ? activeFolder.key : ''}`, className: 'dsmc-folder-pane' },
-                            h('div', { className: 'dsmc-folder-tip' }, folderTip),
-                            h('div', { className: 'dsmc-folders' },
-                              visibleFolders.map((folderItem, folderIndex) => {
-                                const stats = probeStatsFor(folderItem.entries)
-                                return h('button', {
-                                  key: folderItem.key,
-                                  type: 'button',
-                                  className: `dsmc-folder-card${kbIndex === folderIndex ? ' is-kb' : ''}`,
-                                  onClick: () => {
-                                    if (folderGrid) openFolder(folderItem.key)
-                                    else openBrandFolder(folderItem.key)
+                  h('div', { className: 'dsmc-main-col' },
+                    showRecentBar
+                      ? h('div', { className: 'dsmc-recent-bar', role: 'group', 'aria-label': '最近使用' },
+                        h('span', { className: 'dsmc-recent-label' }, '最近'),
+                        h('div', { className: 'dsmc-recent-chips' },
+                          recentChips.map(entry => h('button', {
+                            key: entry.key,
+                            type: 'button',
+                            className: `dsmc-recent-chip${entry.key === currentKey ? ' is-current' : ''}`,
+                            title: `${entry.classification.platformName} · ${entry.model.name} · 点击直接切换`,
+                            disabled: !!busyKey,
+                            onClick: () => choose(entry),
+                          },
+                            h(BrandMark, { entry, size: 14 }),
+                            h('span', { className: 'dsmc-recent-chip-name' }, entry.model.name),
+                          )),
+                        ),
+                      )
+                      : null,
+                    showViewBar
+                      ? h('div', { className: 'dsmc-view-bar' },
+                        h('span', { className: 'dsmc-view-bar-text' }, folderViewPref
+                          ? `${sectionEntries.length} 款模型 · ${folders.length} 个文件夹`
+                          : `${sectionEntries.length} 款模型 · 平铺列表`),
+                        h('div', { className: 'dsmc-view-switch', role: 'group', 'aria-label': '列表视图' },
+                          h('button', {
+                            type: 'button',
+                            className: `dsmc-view-btn${folderViewPref ? ' is-active' : ''}`,
+                            'aria-pressed': folderViewPref,
+                            onClick: () => setViewModeForNav(nav, 'folder'),
+                          }, '文件夹'),
+                          h('button', {
+                            type: 'button',
+                            className: `dsmc-view-btn${!folderViewPref ? ' is-active' : ''}`,
+                            'aria-pressed': !folderViewPref,
+                            onClick: () => setViewModeForNav(nav, 'flat'),
+                          }, '平铺'),
+                        ),
+                      )
+                      : null,
+                    h('div', { ref: contentRef, className: 'dsmc-content' },
+                      state.status === 'loading' && entries.length === 0
+                        ? h('div', { className: 'dsmc-empty' }, '正在读取模型目录…')
+                        : h('div', { className: 'dsmc-folder-pane' },
+                          showingFolderGrid
+                            ? (visibleFolders.length === 0
+                              ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
+                              : h(React.Fragment, null,
+                                h('div', { className: 'dsmc-folder-tip' }, folderTip),
+                                h('div', { className: 'dsmc-folders' },
+                                  visibleFolders.map((folderItem, folderIndex) => {
+                                    const stats = probeStatsFor(folderItem.entries)
+                                    return h('button', {
+                                      key: folderItem.key,
+                                      type: 'button',
+                                      className: `dsmc-folder-card${kbIndex === folderIndex ? ' is-kb' : ''}`,
+                                      onClick: () => {
+                                        if (folderGrid) openFolder(folderItem.key)
+                                        else openBrandFolder(folderItem.key)
+                                      },
+                                    },
+                                      h('span', { className: 'dsmc-folder-icon' }, h(CompanyMark, { brand: folderItem.brand, size: 32 })),
+                                      h('span', { className: 'dsmc-folder-copy' },
+                                        h('span', { className: 'dsmc-folder-name' }, folderItem.label),
+                                        folderItem.sub ? h('span', { className: 'dsmc-folder-sub' }, folderItem.sub) : null,
+                                      ),
+                                      h('span', {
+                                        className: `dsmc-folder-count${stats.known > 0 ? (stats.available > 0 ? ' is-ok' : ' is-bad') : ''}`,
+                                        'data-tip': stats.known > 0
+                                          ? `已检测 ${stats.known}/${folderItem.entries.length} 款，其中 ${stats.available} 款可用`
+                                          : `尚未检测 · 点「探测」只测未检测/已过期模型`,
+                                      }, stats.known > 0 ? `${stats.available}/${folderItem.entries.length} 可用` : `${folderItem.entries.length} 款`),
+                                    )
+                                  }),
+                                ),
+                              ))
+                            : h(React.Fragment, null,
+                              activeFolder
+                                ? h('div', { className: 'dsmc-folder-head' },
+                                  h('button', {
+                                    type: 'button',
+                                    className: 'dsmc-folder-back',
+                                    onClick: () => {
+                                      if (query) setQuery('')
+                                      if (activeBrandFolder) returnToParentFolder()
+                                      else returnToFolders()
+                                    },
                                   },
-                                },
-                                  h('span', { className: 'dsmc-folder-icon' }, h(CompanyMark, { brand: folderItem.brand, size: 32 })),
-                                  h('span', { className: 'dsmc-folder-copy' },
-                                    h('span', { className: 'dsmc-folder-name' }, folderItem.label),
-                                    folderItem.sub ? h('span', { className: 'dsmc-folder-sub' }, folderItem.sub) : null,
+                                    h(Icon, { name: 'back', size: 13 }),
+                                    h('span', null, activeBrandFolder ? activeFolder.label : navLabel),
                                   ),
-                                  h('span', {
-                                    className: `dsmc-folder-count${stats.known > 0 ? (stats.available > 0 ? ' is-ok' : ' is-bad') : ''}`,
-                                    'data-tip': stats.known > 0
-                                      ? `已检测 ${stats.known}/${folderItem.entries.length} 款，其中 ${stats.available} 款可用`
-                                      : `尚未检测 · 点开后点「探测」可探测整个文件夹`,
-                                  }, stats.known > 0 ? `${stats.available}/${folderItem.entries.length} 可用` : `${folderItem.entries.length} 款`),
-                                )
-                              }),
-                            ),
-                          ))
-                        : h('div', {
-                          key: activeFolder ? `folder-${activeFolder.key}-${activeBrandFolder ? activeBrandFolder.key : 'brands'}-${searchAll ? 'all' : 'scope'}` : `list-${nav}`,
-                          className: 'dsmc-folder-pane',
-                        },
-                          activeFolder
-                            ? h('div', { className: 'dsmc-folder-head' },
-                              h('button', {
-                                type: 'button',
-                                className: 'dsmc-folder-back',
-                                onClick: () => {
-                                  if (query) setQuery('')
-                                  if (activeBrandFolder) returnToParentFolder()
-                                  else returnToFolders()
-                                },
-                              },
-                                h(Icon, { name: 'back', size: 13 }),
-                                h('span', null, activeBrandFolder ? activeFolder.label : navLabel),
-                              ),
-                              activeBrandFolder
-                                ? h('span', { className: 'dsmc-folder-crumb-path' },
-                                  h('button', {
-                                    type: 'button',
-                                    className: 'dsmc-folder-crumb-parent',
-                                    title: `返回「${activeFolder.label}」`,
-                                    onClick: returnToParentFolder,
-                                  }, activeFolder.label),
-                                  h('span', { className: 'dsmc-folder-crumb-sep', 'aria-hidden': 'true' }, '›'),
-                                  h('span', { className: 'dsmc-folder-crumb-name' }, activeBrandFolder.label),
-                                )
-                                : h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
-                              (query || anyFilter)
-                                ? h('div', { className: 'dsmc-scope-toggle', role: 'group', 'aria-label': '搜索范围' },
-                                  h('button', {
-                                    type: 'button',
-                                    className: `dsmc-scope-btn${!searchAll ? ' is-active' : ''}`,
-                                    'aria-pressed': !searchAll,
-                                    onClick: () => { setSearchAll(false); setKbIndex(0) },
-                                  }, '仅此文件夹'),
-                                  h('button', {
-                                    type: 'button',
-                                    className: `dsmc-scope-btn${searchAll ? ' is-active' : ''}`,
-                                    'aria-pressed': searchAll,
-                                    onClick: () => { setSearchAll(true); setKbIndex(0) },
-                                  }, '搜全部'),
+                                  activeBrandFolder
+                                    ? h('span', { className: 'dsmc-folder-crumb-path' },
+                                      h('button', {
+                                        type: 'button',
+                                        className: 'dsmc-folder-crumb-parent',
+                                        title: `返回「${activeFolder.label}」`,
+                                        onClick: returnToParentFolder,
+                                      }, activeFolder.label),
+                                      h('span', { className: 'dsmc-folder-crumb-sep', 'aria-hidden': 'true' }, '›'),
+                                      h('span', { className: 'dsmc-folder-crumb-name' }, activeBrandFolder.label),
+                                    )
+                                    : h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
+                                  (query || anyFilter)
+                                    ? h('div', { className: 'dsmc-scope-toggle', role: 'group', 'aria-label': '搜索范围' },
+                                      h('button', {
+                                        type: 'button',
+                                        className: `dsmc-scope-btn${!searchAll ? ' is-active' : ''}`,
+                                        'aria-pressed': !searchAll,
+                                        onClick: () => { setSearchAll(false); setKbIndex(0) },
+                                      }, '仅此文件夹'),
+                                      h('button', {
+                                        type: 'button',
+                                        className: `dsmc-scope-btn${searchAll ? ' is-active' : ''}`,
+                                        'aria-pressed': searchAll,
+                                        onClick: () => { setSearchAll(true); setKbIndex(0) },
+                                      }, '搜全部'),
+                                    )
+                                    : null,
+                                  h('span', { className: 'dsmc-folder-crumb-count' }, (query || anyFilter)
+                                    ? `${flatEntries.length} 条结果`
+                                    : (() => {
+                                      const scopeEntries = activeBrandFolder ? activeBrandFolder.entries : activeFolder.entries
+                                      const stats = probeStatsFor(scopeEntries)
+                                      return stats.known > 0
+                                        ? `${stats.available}/${scopeEntries.length} 可用`
+                                        : `${scopeEntries.length} 款`
+                                    })()),
                                 )
                                 : null,
-                              h('span', { className: 'dsmc-folder-crumb-count' }, (query || anyFilter)
-                                ? `${flatEntries.length} 条结果`
-                                : (() => {
-                                  const scopeEntries = activeBrandFolder ? activeBrandFolder.entries : activeFolder.entries
-                                  const stats = probeStatsFor(scopeEntries)
-                                  return stats.known > 0
-                                    ? `${stats.available}/${scopeEntries.length} 可用`
-                                    : `${scopeEntries.length} 款`
-                                })()),
-                            )
-                            : null,
-                          displayedSections.length === 0
-                            ? h('div', { className: 'dsmc-empty' },
-                              query
-                                ? ((activeBrandFolder || activeFolder) && !searchAll ? `「${(activeBrandFolder || activeFolder).label}」里没有匹配的模型` : '没有匹配的模型')
-                                : anyFilter
-                                  ? (filters.available && Object.keys(probeHealth).length === 0
-                                    ? '先点上方「探测」检测当前列表，再筛选可用模型'
-                                    : filters.available
-                                      ? '当前筛选下没有已确认可用的模型（可取消其他筛选或重新探测）'
-                                      : '没有符合筛选条件的模型')
-                                  : '这个分类暂时没有模型')
-                            : displayedSections.map(section => h('section', { key: section.key, className: 'dsmc-group' },
-                              h('div', { className: 'dsmc-group-title' }, section.title),
-                              section.entries.map((entry, rowIndex) => h(ModelRow, {
-                                key: entry.key,
-                                entry,
-                                index: rowIndex,
-                                metric: entryMetrics.get(entry.key),
-                                selected: entry.key === currentKey,
-                                pending: busyKey === entry.key,
-                                favorite: favorites.includes(entry.key),
-                                compared: compareKeys.includes(entry.key),
-                                compareDisabled: compareKeys.length >= 3,
-                                kbActive: entry.key === kbActiveKey,
-                                probeStatus: probeViews.get(entry.key)?.status || 'unknown',
-                                probeTip: probeViews.get(entry.key)?.tip || '',
-                                probeLabel: probeViews.get(entry.key)?.label || '',
-                                probeTone: probeViews.get(entry.key)?.tone || 'idle',
-                                onToggleFavorite: handleFavoriteAction,
-                                onToggleCompare: handleCompareAction,
-                                onChoose: handleChooseAction,
-                                onInfo: handleInfoAction,
-                              })),
-                            )),
+                              displayedSections.length === 0
+                                ? h('div', { className: 'dsmc-empty' },
+                                  query
+                                    ? ((activeBrandFolder || activeFolder) && !searchAll ? `「${(activeBrandFolder || activeFolder).label}」里没有匹配的模型（可切「搜全部」）` : '没有匹配的模型')
+                                    : anyFilter
+                                      ? (filters.available && Object.keys(probeHealth).length === 0
+                                        ? '先点右上角「探测」检测当前列表，再筛选可用模型'
+                                        : filters.available
+                                          ? '当前筛选下没有已确认可用的模型（可取消其他筛选或重新探测）'
+                                          : '没有符合筛选条件的模型')
+                                      : '这个分类暂时没有模型')
+                                : displayedSections.map(section => h('section', { key: section.key, className: `dsmc-group${section.isNonChat ? ' is-nonchat' : ''}` },
+                                  section.isNonChat
+                                    ? h('button', {
+                                      type: 'button',
+                                      className: 'dsmc-group-title dsmc-nonchat-head',
+                                      'aria-expanded': !section.collapsed,
+                                      onClick: () => {
+                                        saveScroll()
+                                        setShowNonChat(v => !v)
+                                        setKbIndex(0)
+                                      },
+                                    },
+                                      h(Icon, { name: 'chevron', size: 11, className: `dsmc-mini-chevron${!section.collapsed ? ' is-open' : ''}` }),
+                                      h('span', null, section.title),
+                                      h('span', { className: 'dsmc-nonchat-hint' }, section.collapsed ? '点击展开' : '点击收起'),
+                                    )
+                                    : h('div', { className: 'dsmc-group-title' }, section.title),
+                                  section.entries.map((entry, rowIndex) => h(ModelRow, {
+                                    key: entry.key,
+                                    entry,
+                                    index: rowIndex,
+                                    metric: entryMetrics.get(entry.key),
+                                    selected: entry.key === currentKey,
+                                    pending: busyKey === entry.key,
+                                    favorite: favorites.includes(entry.key),
+                                    compared: compareKeys.includes(entry.key),
+                                    compareDisabled: compareKeys.length >= 3,
+                                    kbActive: entry.key === kbActiveKey,
+                                    probeRecord: probeHealth[entry.key] || null,
+                                    probing: probingSet.has(entry.key),
+                                    onToggleFavorite: handleFavoriteAction,
+                                    onToggleCompare: handleCompareAction,
+                                    onChoose: handleChooseAction,
+                                    onInfo: handleInfoAction,
+                                  })),
+                                )),
+                            ),
                         ),
+                    ),
                   ),
                 ),
                 compareItems.length > 0
@@ -5412,40 +6081,33 @@ window.__ModuleLoader__.load({
                     ),
                   )
                   : null,
-                effortChoices.length > 0 && currentEntry
-                  ? h('div', { className: 'dsmc-footer' },
-                    h('span', { className: 'dsmc-footer-label' }, '推理强度'),
-                    h('div', { className: 'dsmc-efforts' },
-                      effortChoices.map(level => h('button', {
-                        key: level.id,
-                        type: 'button',
-                        className: `dsmc-effort${effectiveEffort === level.id ? ' is-active' : ''}`,
-                        disabled: !!busyKey,
-                        'data-tip': '切换后会记住这个模型使用的推理强度',
-                        onClick: () => chooseEffort(level.id),
-                      }, level.name))),
-                  )
-                  : null,
+                h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
+                  effortChoices.length > 0 && currentEntry
+                    ? h(React.Fragment, null,
+                      h('span', { className: 'dsmc-footer-label' }, '推理强度'),
+                      h(EffortTube, {
+                        levels: effortChoices,
+                        value: effectiveEffort,
+                        disabled: locked,
+                        busy: !!busyKey,
+                        onPick: effortId => chooseEffort(effortId),
+                      }),
+                    )
+                    : null,
+                  teamOrbNode,
+                ),
                 h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '↑↓'), '选择'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Enter'), '使用'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Ctrl K'), '搜索'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), folderGrid || activeFolder ? '返回上一级' : '关闭'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '→'), '详情'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Alt M'), '唤起'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), '关闭'),
                 ),
               ),
           ),
           document.body,
         ),
-        open && tip
-          ? ReactDOM.createPortal(
-            h('div', {
-              className: `dsmc-tip${tip.below ? ' is-below' : ''}`,
-              style: { left: tip.left, top: tip.top },
-              role: 'tooltip',
-            }, tip.text),
-            document.body,
-          )
-          : null,
+        h(TipLayer, { open }),
       )
     }
 
@@ -5461,11 +6123,11 @@ window.__ModuleLoader__.load({
 .dsmc-trigger-effort{flex:1000 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:1px;padding:0 6px;border-radius:6px;background:color-mix(in srgb,rgba(60,60,67,.08) 100%,transparent);color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-size:11px;font-weight:600;line-height:17px;}
 .dsmc-chevron{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));transition:transform .22s cubic-bezier(.2,.8,.2,1);}
 .dsmc-chevron.is-open{transform:rotate(180deg);}
-.dsmc-menu{position:fixed;z-index:1200;display:flex;flex-direction:column;overflow:hidden;padding:10px;isolation:isolate;border:.5px solid rgba(255,255,255,.6);border-radius:20px;background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 62%,transparent);background-image:linear-gradient(158deg,rgba(255,255,255,.5) 0%,rgba(255,255,255,.12) 30%,rgba(255,255,255,0) 54%),radial-gradient(130% 100% at 100% 100%,rgba(10,132,255,.12),rgba(10,132,255,0) 62%),radial-gradient(90% 70% at 0% 0%,rgba(255,255,255,.35),rgba(255,255,255,0) 60%);box-shadow:0 1px 0 rgba(255,255,255,.75) inset,0 0 0 .5px rgba(15,23,42,.08),0 2px 6px rgba(15,23,42,.08),0 24px 60px -12px rgba(15,23,42,.28);-webkit-backdrop-filter:blur(26px) saturate(160%) brightness(1.03);backdrop-filter:blur(26px) saturate(160%) brightness(1.03);color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;animation:dsmc-pop .22s cubic-bezier(.2,.8,.2,1);transform-origin:bottom right;}
+.dsmc-menu{position:fixed;z-index:1200;display:flex;flex-direction:column;overflow:hidden;padding:10px;isolation:isolate;border:.5px solid rgba(255,255,255,.6);border-radius:20px;background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 62%,transparent);background-image:linear-gradient(158deg,rgba(255,255,255,.5) 0%,rgba(255,255,255,.12) 30%,rgba(255,255,255,0) 54%),radial-gradient(130% 100% at 100% 100%,rgba(10,132,255,.12),rgba(10,132,255,0) 62%),radial-gradient(90% 70% at 0% 0%,rgba(255,255,255,.35),rgba(255,255,255,0) 60%);box-shadow:0 1px 0 rgba(255,255,255,.75) inset,0 0 0 .5px rgba(15,23,42,.08),0 2px 6px rgba(15,23,42,.08),0 24px 60px -12px rgba(15,23,42,.28);-webkit-backdrop-filter:blur(18px) saturate(155%);backdrop-filter:blur(18px) saturate(155%);color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;animation:dsmc-pop .22s cubic-bezier(.2,.8,.2,1);transform-origin:bottom right;}
 .dsmc-menu::before{display:none;}
 .dsmc-menu::after{content:'';position:absolute;top:0;left:12%;right:12%;z-index:2;height:1px;border-radius:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.95),transparent);pointer-events:none;}
 .dsmc-menu>*{position:relative;z-index:1;}
-@keyframes dsmc-pop{from{opacity:0;transform:translateY(8px) scale(.972)}to{opacity:1;transform:none}}
+@keyframes dsmc-pop{from{opacity:0}to{opacity:1}}
 .dsmc-search{display:flex;align-items:center;gap:7px;height:36px;margin:2px 2px 10px;padding:0 11px;border:.5px solid rgba(15,23,42,.08);border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-bg-inputs,#fff) 52%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.05),0 1px 0 rgba(255,255,255,.55);transition:background .18s ease,box-shadow .18s ease,border-color .18s ease;}
 .dsmc-search:focus-within{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 30%,transparent);background:color-mix(in srgb,var(--dsw-alias-bg-inputs,#fff) 78%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.05),0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 16%,transparent);}
 .dsmc-search-icon{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.4));}
@@ -5491,8 +6153,9 @@ window.__ModuleLoader__.load({
 .dsmc-empty{padding:38px 16px;text-align:center;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.48));font-size:12.5px;line-height:18px;}
 .dsmc-group{margin-bottom:8px;}
 .dsmc-group-title{position:sticky;top:0;z-index:2;padding:8px 10px 6px;font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 94%,transparent) 78%,transparent);}
-.dsmc-row{position:relative;display:flex;align-items:center;gap:2px;min-height:50px;margin:2px 0;border-radius:13px;animation:dsmc-row-in .28s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--dsmc-i,0) * 12ms);transition:transform .22s cubic-bezier(.2,.8,.2,1),background .18s ease,box-shadow .22s ease;}
+.dsmc-row{position:relative;display:flex;align-items:center;gap:2px;min-height:50px;margin:2px 0;border-radius:13px;content-visibility:auto;contain-intrinsic-size:auto 54px;animation:dsmc-row-in .28s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--dsmc-i,0) * 12ms);transition:transform .22s cubic-bezier(.2,.8,.2,1),background .18s ease,box-shadow .22s ease;}
 @keyframes dsmc-row-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.dsmc-group>.dsmc-row:nth-child(n+13){animation:none;}
 .dsmc-row::before{content:'';position:absolute;left:2px;top:14px;bottom:14px;width:3px;border-radius:3px;background:linear-gradient(180deg,#34a1ff,#0a84ff);box-shadow:0 0 10px rgba(10,132,255,.55);opacity:0;transform:scaleY(.25);transition:opacity .2s ease,transform .28s cubic-bezier(.2,.9,.25,1);}
 .dsmc-row:hover{background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.42));transform:translateY(-1px);box-shadow:0 1px 0 rgba(255,255,255,.85) inset,0 6px 18px -10px rgba(15,23,42,.2);}
 .dsmc-row:active{transform:scale(.986);transition-duration:.08s;}
@@ -5528,12 +6191,16 @@ window.__ModuleLoader__.load({
 .dsmc-spinner{width:14px;height:14px;border:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 22%,transparent);border-top-color:var(--dsw-alias-state-business-primary,#0A84FF);border-radius:50%;animation:dsmc-spin .7s linear infinite;}
 @keyframes dsmc-spin{to{transform:rotate(360deg)}}
 .dsmc-footer{display:flex;align-items:center;gap:10px;margin:9px 2px 2px;padding:10px 8px 3px;border-top:.5px solid rgba(15,23,42,.09);}
+.dsmc-footer:empty{display:none;}
 .dsmc-footer-label{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:11px;font-weight:600;letter-spacing:.02em;}
 .dsmc-efforts{display:flex;flex:1;gap:2px;overflow-x:auto;padding:2px;border-radius:11px;background:color-mix(in srgb,rgba(60,60,67,.09) 100%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.08);scrollbar-width:none;}
 .dsmc-efforts::-webkit-scrollbar{display:none;}
-.dsmc-effort{flex:0 0 auto;height:26px;padding:0 13px;border:0;border-radius:9px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-size:11.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .2s cubic-bezier(.2,.8,.2,1),color .18s ease,box-shadow .2s ease,transform .18s cubic-bezier(.2,.8,.2,1);}
-.dsmc-effort:hover:not(.is-active){color:var(--dsw-alias-label-primary,#1d1d1f);background:rgba(255,255,255,.5);}
-.dsmc-effort:active{transform:scale(.94);}
+.dsmc-effort{flex:0 0 auto;height:26px;padding:0 13px;border:0;border-radius:9px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .08s linear,color .08s linear,box-shadow .08s ease-out,transform .06s ease-out;}
+.dsmc-effort:hover:not(.is-active):not(:disabled):not([aria-disabled="true"]){color:var(--dsw-alias-label-primary,#1d1d1f);background:rgba(255,255,255,.5);}
+.dsmc-effort:active:not(:disabled):not([aria-disabled="true"]){transform:scale(.96);}
+.dsmc-effort:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);}
+.dsmc-effort:disabled{opacity:.55;cursor:default;}
+.dsmc-effort[aria-disabled="true"]{cursor:default;}
 .dsmc-effort.is-active{background:linear-gradient(180deg,#fff,rgba(255,255,255,.86));color:var(--dsw-alias-state-business-primary,#0A84FF);font-weight:700;box-shadow:0 1px 2px rgba(15,23,42,.12),0 3px 8px -3px rgba(15,23,42,.14),inset 0 1px 0 #fff;}
 .dsmc-menu.is-dock{width:auto!important;min-width:0;padding:8px 10px;border-radius:16px;animation:dsmc-dock-in .24s cubic-bezier(.2,.8,.2,1);}
 .dsmc-dock{display:flex;align-items:center;gap:10px;white-space:nowrap;}
@@ -5556,7 +6223,8 @@ body[data-ds-dark-theme] .dsmc-fav:hover{background:rgba(255,255,255,.12);}
 body[data-ds-dark-theme] .dsmc-check-ring{border-color:rgba(235,235,245,.28);}
 body[data-ds-dark-theme] .dsmc-footer{border-top-color:rgba(255,255,255,.09);}
 body[data-ds-dark-theme] .dsmc-efforts{background:rgba(0,0,0,.32);box-shadow:inset 0 1px 2px rgba(0,0,0,.5);}
-body[data-ds-dark-theme] .dsmc-effort:hover:not(.is-active){background:rgba(255,255,255,.08);color:#fff;}
+body[data-ds-dark-theme] .dsmc-effort{color:var(--dsw-alias-label-secondary,rgba(235,235,245,.68));}
+body[data-ds-dark-theme] .dsmc-effort:hover:not(.is-active):not(:disabled){background:rgba(255,255,255,.08);color:#fff;}
 body[data-ds-dark-theme] .dsmc-effort.is-active{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.14));color:#70b4ff;box-shadow:0 1px 3px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.16);}
 body[data-ds-dark-theme] .dsmc-trigger-effort{background:rgba(255,255,255,.1);color:rgba(235,235,245,.55);}
 .dsmc-row-main:focus-visible{outline:none;box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);}
@@ -5658,7 +6326,7 @@ body[data-ds-dark-theme] .dsmc-trigger-effort{background:rgba(255,255,255,.1);co
 .dsmc-detail-verdict{margin-bottom:12px;padding:11px 12px 10px;border-radius:14px;background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 9%,rgba(255,255,255,.5)),rgba(255,255,255,.32));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 18%,transparent),inset 0 1px 0 rgba(255,255,255,.6);}
 .dsmc-detail-verdict p{margin:0;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary,#1d1d1f);}
 .dsmc-detail-note{margin-top:7px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-detail-actions{position:sticky;bottom:-14px;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px -14px;padding:12px 16px 14px;background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 92%,transparent) 42%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);}
+.dsmc-detail-actions{position:sticky;bottom:-14px;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px -14px;padding:12px 16px 14px;background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 98%,transparent) 38%);}
 .dsmc-detail-primary{flex:1;height:36px;padding:0 16px;border:0;border-radius:11px;background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;font-family:inherit;font-size:13px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px -6px rgba(10,132,255,.6);transition:transform .2s cubic-bezier(.2,.8,.2,1),filter .16s ease,opacity .16s ease;}
 .dsmc-detail-primary:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px);}
 .dsmc-detail-primary:active:not(:disabled){transform:scale(.98);}
@@ -5939,7 +6607,7 @@ body[data-ds-dark-theme] .dsmc-pick-warn{background:rgba(255,159,10,.18);color:#
 .dsmc-shortcuts{display:flex;align-items:center;gap:10px;margin:6px 2px 0;padding:5px 4px 0;border-top:.5px solid rgba(15,23,42,.06);color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:10px;line-height:16px;white-space:nowrap;overflow:hidden;}
 .dsmc-shortcut{display:inline-flex;align-items:center;gap:4px;}
 .dsmc-shortcut kbd{display:inline-flex;align-items:center;height:16px;padding:0 4px;border:.5px solid rgba(15,23,42,.1);border-radius:4px;background:rgba(255,255,255,.48);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.65));font-family:inherit;font-size:9px;font-weight:600;line-height:14px;box-shadow:0 1px 0 rgba(15,23,42,.05);}
-.dsmc-tip{position:fixed;z-index:2147483000;max-width:280px;padding:6px 9px;border:.5px solid rgba(255,255,255,.62);border-radius:9px;background:rgba(36,36,40,.92);color:#fff;font-size:11px;line-height:15px;font-weight:500;letter-spacing:.01em;white-space:normal;text-align:center;pointer-events:none;transform:translateX(-50%);box-shadow:0 10px 26px -8px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.16);-webkit-backdrop-filter:blur(10px) saturate(150%);backdrop-filter:blur(10px) saturate(150%);animation:dsmc-tip-in .14s ease-out;}
+.dsmc-tip{position:fixed;z-index:2147483000;max-width:280px;padding:6px 9px;border:.5px solid rgba(255,255,255,.62);border-radius:9px;background:rgba(36,36,40,.95);color:#fff;font-size:11px;line-height:15px;font-weight:500;letter-spacing:.01em;white-space:normal;text-align:center;pointer-events:none;transform:translateX(-50%);box-shadow:0 10px 26px -8px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.16);animation:dsmc-tip-in .14s ease-out;}
 .dsmc-tip.is-below{transform:translateX(-50%);}
 @keyframes dsmc-tip-in{from{opacity:0}to{opacity:1}}
 body[data-ds-dark-theme] .dsmc-filter-chip{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);color:rgba(235,235,245,.72);}
@@ -6030,6 +6698,390 @@ body[data-ds-dark-theme] .dsmc-feel-key.is-good{background:rgba(52,199,89,.2);co
 body[data-ds-dark-theme] .dsmc-feel-key.is-warn{background:rgba(255,159,10,.2);color:#ffc069;}
 body[data-ds-dark-theme] .dsmc-feel-val{color:#e9d5ff;}
 body[data-ds-dark-theme] .dsmc-feel-source{color:rgba(233,213,255,.5);}
+
+/* Light mode: clearer material layers so the menu stands out from a pale page */
+.dsmc-menu{border-color:rgba(255,255,255,.92);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 84%,#e4eafb 16%);background-image:linear-gradient(155deg,rgba(255,255,255,.78) 0%,rgba(255,255,255,.28) 28%,rgba(255,255,255,0) 54%),radial-gradient(120% 90% at 100% 100%,rgba(79,70,229,.17),rgba(79,70,229,0) 58%),radial-gradient(90% 72% at 0% 0%,rgba(14,165,233,.14),rgba(14,165,233,0) 56%);box-shadow:0 1px 0 rgba(255,255,255,.98) inset,0 -1px 0 rgba(148,163,184,.18) inset,0 0 0 1px rgba(99,102,241,.11),0 2px 5px rgba(15,23,42,.09),0 12px 28px -10px rgba(30,41,59,.26),0 30px 70px -18px rgba(30,41,59,.42),0 46px 110px -42px rgba(79,70,229,.34);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);}
+.dsmc-menu::after{left:8%;right:8%;height:1.5px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.98) 22%,rgba(199,210,254,.9) 50%,rgba(255,255,255,.98) 78%,transparent);}
+.dsmc-search{border-color:rgba(15,23,42,.11);background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(255,255,255,.64));box-shadow:inset 0 1px 2px rgba(15,23,42,.06),0 1px 0 rgba(255,255,255,.9),0 4px 12px -10px rgba(15,23,42,.28);}
+.dsmc-search:focus-within{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 42%,transparent);background:rgba(255,255,255,.96);box-shadow:inset 0 1px 2px rgba(15,23,42,.04),0 0 0 3px rgba(79,70,229,.14),0 8px 18px -12px rgba(79,70,229,.35);}
+.dsmc-nav-item.is-active{border-color:rgba(255,255,255,.96);background:linear-gradient(180deg,#fff,rgba(238,242,255,.9));box-shadow:0 1px 2px rgba(15,23,42,.1),0 6px 14px -6px rgba(79,70,229,.24),inset 0 1px 0 #fff;}
+.dsmc-row:hover{background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(255,255,255,.58));box-shadow:inset 0 1px 0 rgba(255,255,255,.96),0 8px 20px -10px rgba(30,41,59,.28);}
+.dsmc-folder-card{border-color:rgba(15,23,42,.1);background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(255,255,255,.58));box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 5px 14px -7px rgba(30,41,59,.26);}
+.dsmc-footer{border-top-color:rgba(15,23,42,.12);}
+.dsmc-shortcuts{border-top-color:rgba(15,23,42,.09);}
+
+/* Footer layout for the reasoning levels and team button */
+.dsmc-footer{display:flex;align-items:center;gap:8px;}
+.dsmc-footer.is-team-only{justify-content:flex-end;}
+.dsmc-footer-label{flex:0 0 auto;white-space:nowrap;}
+.dsmc-dock{gap:8px;}
+
+/* Minimal dock surface: flat fill, no glossy highlights or colored rim */
+.dsmc-menu.is-dock{border-color:rgba(15,23,42,.1);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 94%,transparent);background-image:none;box-shadow:0 8px 24px -14px rgba(15,23,42,.22);}
+.dsmc-menu.is-dock::after{display:none;}
+body[data-ds-dark-theme] .dsmc-menu.is-dock{border-color:rgba(255,255,255,.08);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#1c1c1e) 92%,transparent);background-image:none;box-shadow:0 10px 28px -14px rgba(0,0,0,.55);}
+
+/* Round agent-team button styled to match the classic segmented effort control */
+.dsmc-team-orb{position:relative;display:inline-flex;flex:0 0 30px;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;cursor:pointer;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));background:color-mix(in srgb,rgba(60,60,67,.09) 100%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.08);transition:background .09s ease,color .09s ease,box-shadow .11s ease,transform .08s ease;}
+.dsmc-team-orb:hover:not(:disabled){color:var(--dsw-alias-label-primary,#1d1d1f);background:color-mix(in srgb,rgba(60,60,67,.15) 100%,transparent);}
+.dsmc-team-orb:active:not(:disabled){transform:scale(.92);}
+.dsmc-team-orb:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);}
+.dsmc-team-orb:disabled{opacity:.55;cursor:default;}
+.dsmc-team-orb.is-on{color:var(--dsw-alias-state-business-primary,#0A84FF);background:linear-gradient(180deg,#fff,rgba(255,255,255,.86));box-shadow:0 1px 2px rgba(15,23,42,.12),0 3px 8px -3px rgba(15,23,42,.14),inset 0 1px 0 #fff;}
+.dsmc-team-orb.is-on:hover:not(:disabled){color:var(--dsw-alias-state-business-primary,#0A84FF);background:linear-gradient(180deg,#fff,rgba(255,255,255,.92));box-shadow:0 1px 2px rgba(15,23,42,.12),0 3px 8px -3px rgba(15,23,42,.16),inset 0 1px 0 #fff;}
+.dsmc-team-orb.is-pending{opacity:.75;cursor:wait;}
+.dsmc-team-orb-spinner{width:14px;height:14px;border-width:1.6px;}
+body[data-ds-dark-theme] .dsmc-team-orb{color:var(--dsw-alias-label-secondary,rgba(235,235,245,.68));background:rgba(0,0,0,.32);box-shadow:inset 0 1px 2px rgba(0,0,0,.5);}
+body[data-ds-dark-theme] .dsmc-team-orb:hover:not(:disabled){color:#fff;background:rgba(255,255,255,.1);}
+body[data-ds-dark-theme] .dsmc-team-orb.is-on{color:#70b4ff;background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.14));box-shadow:0 1px 3px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.16);}
+body[data-ds-dark-theme] .dsmc-team-orb.is-on:hover:not(:disabled){color:#70b4ff;background:linear-gradient(180deg,rgba(255,255,255,.27),rgba(255,255,255,.18));box-shadow:0 1px 3px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.2);}
+
+.dsmc-team-danger{height:30px;padding:0 12px;border:0;border-radius:10px;background:linear-gradient(180deg,#ff6b5f,#e5483c);color:#fff;font-family:inherit;font-size:11.5px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 5px 12px -6px rgba(229,72,60,.7);transition:transform .18s ease,filter .16s ease;}
+.dsmc-team-danger:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px);}
+.dsmc-team-danger:active:not(:disabled){transform:scale(.97);}
+.dsmc-team-danger:disabled{opacity:.55;cursor:default;}
+
+/* Team toggle confirmation popover */
+.dsmc-team-pop{position:fixed;z-index:1300;width:270px;box-sizing:border-box;padding:12px 13px 11px;border:1px solid rgba(255,255,255,.92);border-radius:16px;background-color:rgba(250,250,253,.97);background-image:linear-gradient(160deg,rgba(255,255,255,.9),rgba(255,255,255,.35) 50%,rgba(238,242,255,.6));box-shadow:0 1px 0 #fff inset,0 0 0 1px rgba(99,102,241,.1),0 12px 30px -10px rgba(30,41,59,.35),0 24px 60px -24px rgba(79,70,229,.35);animation:dsmc-pop .18s cubic-bezier(.2,.8,.2,1) both;}
+.dsmc-team-pop-title{font-size:12.5px;font-weight:750;letter-spacing:-.01em;color:var(--dsw-alias-label-primary,#1d1d1f);}
+.dsmc-team-pop-text{margin:5px 0 10px;font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));}
+.dsmc-team-pop-actions{display:flex;justify-content:flex-end;gap:7px;}
+.dsmc-team-pop-actions .dsmc-detail-ghost{height:30px;padding:0 12px;font-size:11.5px;}
+body[data-ds-dark-theme] .dsmc-team-pop{background-color:rgba(28,28,34,.95);background-image:linear-gradient(160deg,rgba(255,255,255,.08),rgba(255,255,255,.02) 50%,rgba(99,102,241,.12));border-color:rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1px rgba(0,0,0,.4),0 16px 36px -10px rgba(0,0,0,.65),0 0 30px -12px rgba(99,102,241,.4);}
+body[data-ds-dark-theme] .dsmc-team-pop-title{color:#f5f5f7;}
+body[data-ds-dark-theme] .dsmc-team-pop-text{color:rgba(235,235,245,.72);}
+@media (prefers-reduced-motion:reduce){.dsmc-effort,.dsmc-team-orb,.dsmc-team-pop{animation:none!important;transition:none!important;}}
+
+/* ==========================================================================
+   v0.9.0 — 极简流畅版：零位移交互、无模糊重绘、精简头部、轻量浮层与状态提示
+   ========================================================================== */
+@keyframes dsmc-fade-in{from{opacity:0}to{opacity:1}}
+
+/* 1. 菜单外壳：干净实底 + 清晰描边与分层投影，不用毛玻璃与高光大渐变（滚动不重绘模糊层） */
+.dsmc-menu{
+  border:1px solid rgba(15,23,42,.1);
+  background-color:rgba(246,248,252,.985);
+  background-image:none;
+  box-shadow:0 1px 2px rgba(15,23,42,.05),0 12px 32px -12px rgba(15,23,42,.22),0 28px 64px -24px rgba(30,41,59,.28);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+  animation:dsmc-fade-in .09s linear both;
+}
+.dsmc-menu::before,.dsmc-menu::after{display:none;}
+body[data-ds-dark-theme] .dsmc-menu{
+  border-color:rgba(255,255,255,.12);
+  background-color:rgba(26,27,32,.98);
+  background-image:none;
+  box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 12px 32px -10px rgba(0,0,0,.58),0 28px 64px -20px rgba(0,0,0,.6);
+  -webkit-backdrop-filter:none;
+  backdrop-filter:none;
+}
+
+/* 2. 触发器：当前模型限流/繁忙/超时/档位异常小状态点 */
+.dsmc-trigger-mark{position:relative;}
+.dsmc-trigger-health{
+  position:absolute;right:-3px;bottom:-3px;width:7px;height:7px;border-radius:50%;
+  border:2px solid var(--dsw-alias-bg-module-platform,#f4f5f9);box-sizing:content-box;pointer-events:none;
+}
+.dsmc-trigger-health.is-warn{background:#ff9f0a;}
+.dsmc-trigger-health.is-bad{background:#ff453a;}
+body[data-ds-dark-theme] .dsmc-trigger-health{border-color:#1e1f24;}
+
+/* 3. 单行搜索 + 工具条：搜索 / 推荐图标 / 筛选 / 探测 */
+.dsmc-search{
+  flex:0 0 auto;height:38px;margin:0 0 8px;padding:0 6px 0 10px;gap:5px;
+  border-color:rgba(15,23,42,.11);background:rgba(255,255,255,.92);
+  box-shadow:0 1px 2px rgba(15,23,42,.04);
+}
+.dsmc-search:focus-within{
+  border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 42%,transparent);
+  background:#fff;box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 12%,transparent);
+}
+.dsmc-search .dsmc-search-input{min-width:56px;}
+body[data-ds-dark-theme] .dsmc-search{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.11);box-shadow:none;}
+body[data-ds-dark-theme] .dsmc-search:focus-within{background:rgba(255,255,255,.09);border-color:rgba(112,180,255,.45);box-shadow:0 0 0 3px rgba(112,180,255,.14);}
+
+.dsmc-search-tool-btn{
+  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:3px;
+  height:26px;padding:0 8px;border:.5px solid transparent;border-radius:8px;background:transparent;
+  color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11.5px;font-weight:600;cursor:pointer;
+  transition:background .1s ease,color .1s ease,border-color .1s ease;
+}
+.dsmc-advisor-icon-btn{width:28px;padding:0;}
+.dsmc-search-tool-btn:hover{background:rgba(15,23,42,.06);color:var(--dsw-alias-label-primary,#1d1d1f);}
+.dsmc-search-tool-btn.is-active{
+  color:var(--dsw-alias-state-business-primary,#0A84FF);
+  background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 10%,transparent);
+  border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 20%,transparent);
+}
+body[data-ds-dark-theme] .dsmc-search-tool-btn:hover{background:rgba(255,255,255,.08);color:#fff;}
+
+.dsmc-filter-badge{
+  display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 4px;
+  border-radius:999px;background:var(--dsw-alias-state-business-primary,#0A84FF);color:#fff;font-size:9.5px;font-weight:700;line-height:15px;
+}
+.dsmc-mini-chevron{transition:transform .1s ease;flex:0 0 auto;}
+.dsmc-mini-chevron.is-open{transform:rotate(180deg);}
+
+.dsmc-search .dsmc-probe-btn{
+  flex:0 0 auto;height:26px;min-width:0;padding:0 9px;border:.5px solid rgba(15,23,42,.11);border-radius:8px;
+  background:rgba(255,255,255,.85);color:var(--dsw-alias-label-primary,#1d1d1f);box-shadow:none;
+  font-size:11.5px;font-weight:650;gap:4px;transform:none;transition:background .1s ease,color .1s ease,border-color .1s ease;
+}
+.dsmc-search .dsmc-probe-btn:hover:not(:disabled){background:rgba(10,132,255,.08);color:var(--dsw-alias-state-business-primary,#0A84FF);border-color:rgba(10,132,255,.26);box-shadow:none;transform:none;}
+.dsmc-search .dsmc-probe-btn:active:not(:disabled){transform:none;}
+.dsmc-search .dsmc-probe-btn.is-running{min-width:0;color:var(--dsw-alias-state-business-primary,#0A84FF);background:rgba(10,132,255,.09);border-color:rgba(10,132,255,.24);}
+body[data-ds-dark-theme] .dsmc-search .dsmc-probe-btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#f5f5f7;}
+body[data-ds-dark-theme] .dsmc-search .dsmc-probe-btn:hover:not(:disabled){background:rgba(112,180,255,.14);color:#70b4ff;}
+body[data-ds-dark-theme] .dsmc-search .dsmc-probe-btn.is-running{color:#70b4ff;background:rgba(112,180,255,.12);}
+
+/* 筛选浮层与数据行 */
+.dsmc-filter-panel{
+  flex:0 0 auto;margin:0 0 8px;padding:8px 9px 7px;border:.5px solid rgba(15,23,42,.08);border-radius:12px;
+  background:rgba(255,255,255,.62);animation:dsmc-fade-in .08s linear both;
+}
+.dsmc-filter-panel .dsmc-filters{flex-wrap:wrap;margin:0;overflow:visible;gap:5px;}
+.dsmc-filter-chip{transition:background .1s ease,color .1s ease,border-color .1s ease;}
+.dsmc-filter-chip:hover{transform:none;}
+.dsmc-filter-chip:active{transform:none;}
+.dsmc-filter-data-row{
+  display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:6px;
+  border-top:.5px solid rgba(15,23,42,.07);font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));
+}
+.dsmc-filter-data-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dsmc-bench-refresh-btn{
+  flex:0 0 auto;height:22px;padding:0 8px;border:.5px solid rgba(15,23,42,.1);border-radius:6px;background:rgba(255,255,255,.8);
+  color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:10.5px;font-weight:600;cursor:pointer;
+}
+.dsmc-bench-refresh-btn:hover:not(:disabled){color:var(--dsw-alias-state-business-primary,#0A84FF);border-color:rgba(10,132,255,.3);}
+.dsmc-bench-refresh-btn.is-spinning{opacity:.65;cursor:wait;}
+body[data-ds-dark-theme] .dsmc-filter-panel{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);}
+body[data-ds-dark-theme] .dsmc-filter-data-row{border-top-color:rgba(255,255,255,.07);}
+body[data-ds-dark-theme] .dsmc-bench-refresh-btn{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);color:rgba(235,235,245,.78);}
+
+/* 榜单异常与探测提示条 */
+.dsmc-bench-alert{
+  display:flex;align-items:center;gap:6px;flex:0 0 auto;margin:0 0 6px;padding:5px 9px;width:100%;
+  border:.5px solid rgba(255,159,10,.25);border-radius:8px;background:rgba(255,159,10,.09);
+  color:#a85e00;font-family:inherit;font-size:11px;font-weight:550;text-align:left;cursor:pointer;
+}
+body[data-ds-dark-theme] .dsmc-bench-alert{color:#ffbf47;background:rgba(255,159,10,.12);border-color:rgba(255,159,10,.24);}
+.dsmc-notice{
+  display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:0 0 7px;padding:6px 10px;
+  border:.5px solid rgba(10,132,255,.16);border-radius:9px;background:rgba(10,132,255,.07);
+  font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.78));animation:dsmc-fade-in .1s linear both;
+}
+.dsmc-notice-text{flex:1;min-width:0;}
+.dsmc-notice-btn{
+  flex:0 0 auto;height:23px;padding:0 9px;border:0;border-radius:6px;background:var(--dsw-alias-state-business-primary,#0A84FF);
+  color:#fff;font-family:inherit;font-size:11px;font-weight:650;cursor:pointer;
+}
+body[data-ds-dark-theme] .dsmc-notice{background:rgba(112,180,255,.1);border-color:rgba(112,180,255,.2);color:rgba(235,235,245,.85);}
+
+/* 4. 主体布局：左侧导航收窄，右侧主列承载最近胶囊、视图切换与稳定列表 */
+.dsmc-body{gap:8px;}
+.dsmc-nav{flex:0 0 172px;padding:4px;}
+.dsmc-nav-item{padding:0 9px;gap:7px;transition:background .1s ease,color .1s ease;transform:none;}
+.dsmc-nav-item:active{transform:none;}
+.dsmc-main-col{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;}
+
+.dsmc-recent-bar{display:flex;align-items:center;gap:7px;flex:0 0 auto;margin:0 2px 6px;padding:0;}
+.dsmc-recent-label{flex:0 0 auto;font-size:10.5px;font-weight:650;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
+.dsmc-recent-chips{display:flex;align-items:center;gap:5px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none;padding:1px 0;}
+.dsmc-recent-chips::-webkit-scrollbar{display:none;}
+.dsmc-recent-chip{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;max-width:146px;height:25px;padding:0 9px 0 6px;
+  border:.5px solid rgba(15,23,42,.09);border-radius:999px;background:rgba(255,255,255,.86);
+  color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;font-size:11px;font-weight:550;cursor:pointer;
+  transition:background .1s ease,border-color .1s ease;
+}
+.dsmc-recent-chip:hover:not(:disabled){border-color:rgba(10,132,255,.32);background:#fff;}
+.dsmc-recent-chip.is-current{border-color:rgba(10,132,255,.32);background:rgba(10,132,255,.1);color:var(--dsw-alias-state-business-primary,#0A84FF);}
+.dsmc-recent-chip:disabled{opacity:.6;cursor:wait;}
+.dsmc-recent-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body[data-ds-dark-theme] .dsmc-recent-chip{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.09);color:#f5f5f7;}
+body[data-ds-dark-theme] .dsmc-recent-chip:hover:not(:disabled){background:rgba(255,255,255,.1);border-color:rgba(112,180,255,.35);}
+body[data-ds-dark-theme] .dsmc-recent-chip.is-current{background:rgba(112,180,255,.14);border-color:rgba(112,180,255,.32);color:#70b4ff;}
+
+.dsmc-view-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;margin:0 2px 4px;padding:0 0 2px;}
+.dsmc-view-bar-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
+.dsmc-view-switch{display:inline-flex;flex:0 0 auto;padding:2px;border-radius:8px;background:rgba(60,60,67,.08);}
+.dsmc-view-btn{
+  height:21px;padding:0 10px;border:0;border-radius:6px;background:transparent;
+  color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
+  transition:background .1s ease,color .1s ease;
+}
+.dsmc-view-btn.is-active{background:#fff;color:var(--dsw-alias-label-primary,#1d1d1f);box-shadow:0 1px 2px rgba(15,23,42,.12);}
+body[data-ds-dark-theme] .dsmc-view-switch{background:rgba(0,0,0,.32);}
+body[data-ds-dark-theme] .dsmc-view-btn.is-active{background:rgba(255,255,255,.16);color:#fff;box-shadow:none;}
+
+.dsmc-content{position:relative;}
+.dsmc-folder-pane{animation:none;}
+.dsmc-group-title{
+  background:var(--dsw-alias-bg-module-platform,#f6f8fc);
+  color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));
+  padding:7px 10px 5px;font-size:10.5px;letter-spacing:.04em;
+}
+body[data-ds-dark-theme] .dsmc-group-title{background:rgba(26,27,32,1);}
+.dsmc-group.is-nonchat{margin-top:4px;border-top:.5px dashed rgba(15,23,42,.1);padding-top:2px;}
+body[data-ds-dark-theme] .dsmc-group.is-nonchat{border-top-color:rgba(255,255,255,.1);}
+.dsmc-nonchat-head{
+  display:flex;align-items:center;gap:6px;width:100%;border:0;border-radius:7px;cursor:pointer;font-family:inherit;
+  text-align:left;text-transform:none;letter-spacing:0;font-size:10.5px;font-weight:650;
+}
+.dsmc-nonchat-head:hover{background:rgba(120,120,128,.08);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));}
+.dsmc-nonchat-hint{margin-left:auto;font-size:10px;font-weight:500;opacity:.72;}
+
+/* 5. 列表行与卡片：去掉所有位移、缩放、旋转、发光、逐行入场；保留干净底色变化与当前选中条 */
+.dsmc-row{
+  animation:none;transform:none;
+  transition:background .1s ease;
+  content-visibility:auto;contain-intrinsic-size:auto 54px;
+}
+.dsmc-row:hover{
+  background:rgba(255,255,255,.9);transform:none;box-shadow:none;
+}
+.dsmc-row:active{transform:none;}
+.dsmc-row.is-selected{
+  background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 11%,rgba(255,255,255,.92));
+  box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 20%,transparent);
+}
+.dsmc-row.is-selected:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 14%,rgba(255,255,255,.95));}
+.dsmc-row.is-kb{background:rgba(10,132,255,.08);box-shadow:inset 0 0 0 1px rgba(10,132,255,.28);}
+.dsmc-row::before{
+  background:var(--dsw-alias-state-business-primary,#0A84FF);box-shadow:none;transform:none;
+  transition:opacity .1s ease;top:16px;bottom:16px;left:2px;width:3px;
+}
+.dsmc-row:hover::before{opacity:0;}
+.dsmc-row.is-selected::before,.dsmc-row.is-kb::before{opacity:1;}
+.dsmc-row.is-kb:not(.is-selected)::before{opacity:.55;}
+.dsmc-brand{transition:none;box-shadow:none;}
+.dsmc-row:hover .dsmc-brand{transform:none;box-shadow:none;}
+.dsmc-brand-icon{box-shadow:inset 0 0 0 .5px rgba(15,23,42,.1);}
+.dsmc-row:hover .dsmc-brand-icon{box-shadow:inset 0 0 0 .5px rgba(15,23,42,.12);}
+.dsmc-check-badge{animation:none;box-shadow:none;}
+.dsmc-check-ring{transition:border-color .1s ease,background .1s ease;}
+.dsmc-row:hover .dsmc-check-ring{box-shadow:none;}
+.dsmc-row:hover .dsmc-check-ring .dsmc-check{transition:none;}
+.dsmc-fav{transition:opacity .1s ease,background .1s ease,color .1s ease;}
+.dsmc-fav:hover{transform:none;box-shadow:none;}
+.dsmc-fav:active{transform:none;}
+.dsmc-fav.is-on{filter:none;}
+.dsmc-score-pill{transition:background .1s ease,color .1s ease;transform:none;}
+.dsmc-row:hover .dsmc-score-pill{transform:none;}
+.dsmc-cmp-toggle{
+  opacity:0;pointer-events:none;transform:none;
+  transition:opacity .1s ease,background .1s ease,color .1s ease;
+}
+.dsmc-row:hover .dsmc-cmp-toggle,.dsmc-cmp-toggle.is-on,.dsmc-cmp-toggle:focus-visible{opacity:1;pointer-events:auto;}
+.dsmc-cmp-toggle:hover:not(:disabled){transform:none;box-shadow:none;}
+.dsmc-cmp-toggle:active:not(:disabled){transform:none;}
+.dsmc-cmp-toggle:disabled{opacity:0;}
+.dsmc-row:hover .dsmc-cmp-toggle:disabled{opacity:.25;}
+@media (hover:none){.dsmc-cmp-toggle,.dsmc-cmp-toggle:disabled{opacity:1;pointer-events:auto;}}
+body[data-ds-dark-theme] .dsmc-row:hover{background:rgba(255,255,255,.065);box-shadow:none;}
+body[data-ds-dark-theme] .dsmc-row.is-selected{background:rgba(112,180,255,.14);box-shadow:inset 0 0 0 .5px rgba(112,180,255,.24);}
+body[data-ds-dark-theme] .dsmc-row.is-selected:hover{background:rgba(112,180,255,.18);}
+body[data-ds-dark-theme] .dsmc-row.is-kb{background:rgba(112,180,255,.12);box-shadow:inset 0 0 0 1px rgba(112,180,255,.32);}
+
+.dsmc-folder-card{transition:background .1s ease,border-color .1s ease;transform:none;}
+.dsmc-folder-card:hover{transform:none;box-shadow:0 2px 8px -6px rgba(15,23,42,.2);}
+.dsmc-folder-card:active{transform:none;}
+.dsmc-folder-card.is-kb{outline:1.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);outline-offset:-1px;}
+.dsmc-folder-back,.dsmc-scope-btn,.dsmc-filter-clear{transition:background .1s ease,color .1s ease;}
+.dsmc-shortcuts{justify-content:space-between;gap:6px;margin:5px 2px 0;padding:5px 2px 0;}
+.dsmc-shortcut{white-space:nowrap;}
+.dsmc-shortcuts kbd{font-size:9.5px;padding:0 4px;}
+
+/* 6. 轻量选型助手浮层：覆盖在列表上方，不卸载列表 DOM、不打断滚动位置 */
+.dsmc-pop-backdrop{position:absolute;inset:0;z-index:15;background:rgba(15,23,42,.04);border-radius:inherit;}
+.dsmc-advisor-pop{
+  position:absolute;top:52px;left:10px;right:10px;z-index:21;box-sizing:border-box;
+  max-height:calc(100% - 108px);overflow-y:auto;
+  padding:12px 12px 10px;border:1px solid rgba(15,23,42,.1);border-radius:15px;
+  background:#fbfcfe;color:var(--dsw-alias-label-primary,#1d1d1f);
+  box-shadow:0 8px 28px -8px rgba(15,23,42,.26),0 20px 50px -20px rgba(15,23,42,.28);
+  animation:dsmc-fade-in .1s linear both;
+}
+.dsmc-apop-head{display:flex;align-items:center;gap:7px;margin-bottom:8px;}
+.dsmc-apop-title{font-size:13px;font-weight:750;letter-spacing:-.01em;}
+.dsmc-apop-badge{padding:2px 7px;border-radius:999px;background:rgba(10,132,255,.1);color:var(--dsw-alias-state-business-primary,#0A84FF);font-size:10px;font-weight:650;}
+.dsmc-apop-close{
+  margin-left:auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;
+  border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.55));cursor:pointer;
+}
+.dsmc-apop-close:hover{background:rgba(15,23,42,.06);color:var(--dsw-alias-label-primary,#1d1d1f);}
+.dsmc-advisor-pop .dsmc-scenarios{flex-wrap:wrap;gap:5px;margin-bottom:7px;}
+.dsmc-advisor-pop .dsmc-scenario{height:25px;padding:0 9px;font-size:11px;transition:background .1s ease,color .1s ease;}
+.dsmc-apop-note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.56));margin-bottom:8px;}
+.dsmc-apop-list{display:flex;flex-direction:column;gap:6px;}
+.dsmc-apick{
+  display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:11px;
+  border:.5px solid rgba(15,23,42,.08);background:rgba(255,255,255,.88);
+}
+.dsmc-apick.is-best{border-color:rgba(10,132,255,.24);background:rgba(10,132,255,.05);}
+.dsmc-apick-rank{
+  flex:0 0 20px;width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+  background:rgba(60,60,67,.09);font-size:11px;font-weight:700;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));
+}
+.dsmc-apick.is-best .dsmc-apick-rank{background:var(--dsw-alias-state-business-primary,#0A84FF);color:#fff;}
+.dsmc-apick-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;}
+.dsmc-apick-name{
+  display:inline-flex;align-items:center;gap:5px;min-width:0;padding:0;border:0;background:transparent;
+  font-family:inherit;font-size:12.5px;font-weight:650;color:inherit;text-align:left;cursor:pointer;
+}
+.dsmc-apick-name:hover .dsmc-apick-name-text{color:var(--dsw-alias-state-business-primary,#0A84FF);}
+.dsmc-apick-name-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dsmc-apick-reason{
+  font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+}
+.dsmc-apick-score{flex:0 0 auto;font-size:12px;font-weight:750;color:var(--dsw-alias-state-business-primary,#0A84FF);}
+.dsmc-apick-use{
+  flex:0 0 auto;height:26px;padding:0 11px;border:0;border-radius:8px;background:var(--dsw-alias-state-business-primary,#0A84FF);
+  color:#fff;font-family:inherit;font-size:11.5px;font-weight:650;cursor:pointer;
+}
+.dsmc-apick-use:disabled{opacity:.6;cursor:wait;}
+.dsmc-apop-empty{padding:18px 8px;text-align:center;font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));}
+.dsmc-apop-foot{margin-top:7px;font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
+
+body[data-ds-dark-theme] .dsmc-pop-backdrop{background:rgba(0,0,0,.28);}
+body[data-ds-dark-theme] .dsmc-advisor-pop{background:#202126;border-color:rgba(255,255,255,.12);color:#f5f5f7;box-shadow:0 14px 36px -8px rgba(0,0,0,.65);}
+body[data-ds-dark-theme] .dsmc-apop-close:hover{background:rgba(255,255,255,.08);color:#fff;}
+body[data-ds-dark-theme] .dsmc-apick{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08);}
+body[data-ds-dark-theme] .dsmc-apick.is-best{background:rgba(112,180,255,.09);border-color:rgba(112,180,255,.24);}
+body[data-ds-dark-theme] .dsmc-apick-rank{background:rgba(255,255,255,.1);color:rgba(235,235,245,.8);}
+body[data-ds-dark-theme] .dsmc-apick.is-best .dsmc-apick-rank{background:#0a84ff;color:#fff;}
+body[data-ds-dark-theme] .dsmc-apick-score{color:#70b4ff;}
+body[data-ds-dark-theme] .dsmc-apop-badge{background:rgba(112,180,255,.14);color:#70b4ff;}
+
+@media (prefers-reduced-motion:reduce){
+  .dsmc-menu,.dsmc-filter-panel,.dsmc-notice,.dsmc-advisor-pop{animation:none!important;}
+}
+
+/* v0.9.0 最终打磨：确定性浅/深文字色（不依赖宿主变量兜底）+ 侧栏标签完整显示 */
+.dsmc-menu,.dsmc-team-pop,.dsmc-tip,.dsmc-advisor-pop{
+  --dsw-alias-label-primary:#1c1d22;
+  --dsw-alias-label-secondary:rgba(45,48,60,.76);
+  --dsw-alias-label-caption:rgba(60,62,75,.55);
+}
+body[data-ds-dark-theme] .dsmc-menu,body[data-ds-dark-theme] .dsmc-team-pop,body[data-ds-dark-theme] .dsmc-tip,body[data-ds-dark-theme] .dsmc-advisor-pop{
+  --dsw-alias-label-primary:#f3f4f8;
+  --dsw-alias-label-secondary:rgba(235,238,248,.78);
+  --dsw-alias-label-caption:rgba(235,238,248,.54);
+}
+body[data-ds-dark-theme] .dsmc-search-input{color:#f3f4f8;}
+body[data-ds-dark-theme] .dsmc-search-input::placeholder{color:rgba(235,238,248,.45);}
+body[data-ds-dark-theme] .dsmc-filter-toggle,body[data-ds-dark-theme] .dsmc-search-tool-btn,body[data-ds-dark-theme] .dsmc-probe-btn{color:rgba(235,238,248,.82);}
+body[data-ds-dark-theme] .dsmc-filter-toggle.is-active,body[data-ds-dark-theme] .dsmc-search-tool-btn.is-active{color:#70b4ff;}
+body[data-ds-dark-theme] .dsmc-nav-item{color:rgba(235,238,248,.78);}
+body[data-ds-dark-theme] .dsmc-nav-item.is-active{color:#78b6ff;}
+body[data-ds-dark-theme] .dsmc-nav-count{color:rgba(235,238,248,.65);}
+body[data-ds-dark-theme] .dsmc-row-sub,body[data-ds-dark-theme] .dsmc-dataline,body[data-ds-dark-theme] .dsmc-shortcuts{color:rgba(235,238,248,.55);}
+body[data-ds-dark-theme] .dsmc-footer-label{color:rgba(235,238,248,.66);}
+body[data-ds-dark-theme] .dsmc-filter-chip{color:rgba(235,238,248,.8);}
+body[data-ds-dark-theme] .dsmc-folder-name{color:#f3f4f8;}
+body[data-ds-dark-theme] .dsmc-folder-tip,body[data-ds-dark-theme] .dsmc-view-bar-text{color:rgba(235,238,248,.55);}
 `
 
 
@@ -6050,6 +7102,7 @@ body[data-ds-dark-theme] .dsmc-feel-source{color:rgba(233,213,255,.5);}
         modalityRows,
         siblingModels,
         normModelKey,
+        flattenGroups,
         entryLookupKeys,
         buildCompareRows,
         buildEstimate,
@@ -6087,6 +7140,13 @@ body[data-ds-dark-theme] .dsmc-feel-source{color:rgba(233,213,255,.5);}
           if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl)
         }, 'dsh-model-atlas: styles')
 
+        let setTeamEnabled = null
+        ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
+          const agentTeams = scope.remote.agentTeams
+          setTeamEnabled = (sessionId, enabled) => agentTeams.setEnabled(sessionId, enabled)
+          scope.effect(() => () => { setTeamEnabled = null }, 'dsh-model-atlas: team service')
+        })
+
         ctx.inject(['slots', 'sessions', 'modelDirectories'], (scope) => {
           const models = scope.modelDirectories
           const sessions = scope.sessions
@@ -6111,6 +7171,15 @@ body[data-ds-dark-theme] .dsmc-feel-source{color:rgba(233,213,255,.5);}
                     })
                   }
                   return directory.select(selection)
+                },
+                setTeamMode(enabled) {
+                  if (typeof setTeamEnabled !== 'function') {
+                    return Promise.resolve({
+                      ok: false,
+                      error: { code: 'agent-team/unavailable', message: '智能体团队服务尚未就绪' },
+                    })
+                  }
+                  return setTeamEnabled(sessionId, enabled)
                 },
               }
             },

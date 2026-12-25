@@ -540,7 +540,7 @@ function publicProbeJob(job) {
     state: job.state,
     total: job.total,
     done: job.done,
-    keys: job.items.map(item => item.key),
+    keys: job.keys || job.items.map(item => item.key),
     results: { ...job.results },
     startedAt: job.startedAt,
     finishedAt: job.finishedAt,
@@ -608,6 +608,7 @@ async function startProbeJob(scope, rawItems) {
     done: 0,
     results: {},
     items,
+    keys: items.map(item => item.key),
     startedAt: Date.now(),
     finishedAt: null,
     controller: new AbortController(),
@@ -666,9 +667,16 @@ async function handleProbe(req, res, scope) {
   const url = new URL(req.url || '/', 'http://localhost')
   if (req.method === 'GET') {
     try {
-      const health = await loadHealthStore()
       const requested = url.searchParams.get('job')
-      const job = requested ? probeJobs.get(requested) : activeProbeJob
+      if (requested) {
+        // Progress polling: job.results already carries every record that can
+        // have changed, so skip loading and serializing the whole health store.
+        const job = probeJobs.get(requested)
+        sendJson(res, 200, { ok: true, job: job ? publicProbeJob(job) : null })
+        return
+      }
+      const health = await loadHealthStore()
+      const job = activeProbeJob
       sendJson(res, 200, { ok: true, health, job: job ? publicProbeJob(job) : null })
     } catch (error) {
       sendJson(res, 500, { ok: false, error: String(error?.message || error) })

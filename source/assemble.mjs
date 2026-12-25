@@ -33,6 +33,7 @@ const debugHook = `
         modalityRows,
         siblingModels,
         normModelKey,
+        flattenGroups,
         entryLookupKeys,
         buildCompareRows,
         buildEstimate,

@@ -1,7 +1,7 @@
 {
   "name": "dsh-model-atlas",
-  "version": "0.7.0",
-  "description": "Apple-style model picker and model atlas for DeepSeek Harness: keyboard navigation, search and filters, on-demand availability probing, company folders, leaderboard scores, per-model profiles with highlighted real-world usage feel, input/output modalities, model advisor and side-by-side comparison.",
+  "version": "0.9.0",
+  "description": "Minimal, ultra-smooth model picker for DeepSeek Harness: Alt+M global summon, zero-shift interactions, select-and-close with remembered reasoning effort, token-frugal probing (local progress polling, skips fresh results unless Shift), >12 brand/platform folders with manual folder/flat toggle, highlighted real-world usage feel, classic segmented effort & agent-team orb, real brand icons, and leaderboard comparison.",
   "license": "MIT",
   "repository": {
     "type": "git",

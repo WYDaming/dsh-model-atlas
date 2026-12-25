@@ -10,11 +10,23 @@
       { key: 'vendor', label: '模型厂商', icon: 'vendor' },
     ]
 
-    /** Source directories that switch to folders once their raw model count reaches the threshold. */
+    /** Source directories switch to folders once their model count exceeds 12 (i.e. >= 13). */
     const ADAPTIVE_FOLDER_SECTIONS = ['deepseek', 'eac', 'account', 'api', 'vendor']
-    const ADAPTIVE_FOLDER_THRESHOLD = 15
-    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds this. */
+    const ADAPTIVE_FOLDER_THRESHOLD = 13
+    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds 12. */
     const API_BRAND_FOLDER_THRESHOLD = 12
+    const VIEW_MODE_KEY = 'dsh-model-atlas:view-mode:v1'
+    /** Shared collator: identical zh-CN ordering to localeCompare('zh-CN'), ~8x faster. */
+    const ZH_COLLATOR = (() => {
+      try { return new Intl.Collator('zh-CN') } catch { return null }
+    })()
+
+    function compareZh(a, b) {
+      const sa = String(a || '')
+      const sb = String(b || '')
+      if (sa === sb) return 0
+      return ZH_COLLATOR ? ZH_COLLATOR.compare(sa, sb) : (sa < sb ? -1 : 1)
+    }
 
     function readStorage(key, fallback) {
       try {
@@ -299,9 +311,12 @@
 
     function sortFlatEntries(list) {
       return [...list].sort((a, b) => {
+        const ra = isRouterEntry(a) ? 1 : 0
+        const rb = isRouterEntry(b) ? 1 : 0
+        if (ra !== rb) return ra - rb
         const pa = (a.classification && a.classification.platformName) || ''
         const pb = (b.classification && b.classification.platformName) || ''
-        return pa.localeCompare(pb, 'zh-CN') || textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN')
+        return compareZh(pa, pb) || compareZh(textOf(a.model.name), textOf(b.model.name))
       })
     }
 
@@ -320,7 +335,7 @@
           const sa = order[a.classification.section] ?? 9
           const sb = order[b.classification.section] ?? 9
           if (sa !== sb) return sa - sb
-          return a.classification.platformName.localeCompare(b.classification.platformName, 'zh-CN')
+          return compareZh(a.classification.platformName, b.classification.platformName) || compareZh(textOf(a.model.name), textOf(b.model.name))
         })
         return groupByPlatform(sorted, '')
       }
@@ -500,7 +515,7 @@
             sub,
           }
         })
-        .sort((a, b) => b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN'))
+        .sort((a, b) => b.entries.length - a.entries.length || compareZh(a.label, b.label))
     }
 
     function folderBrandFor(key, label) {
@@ -556,7 +571,7 @@
       return [...map.values()].sort((a, b) => {
         if (a.key === 'b:other') return 1
         if (b.key === 'b:other') return -1
-        return b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN')
+        return b.entries.length - a.entries.length || compareZh(a.label, b.label)
       })
     }
 
@@ -591,7 +606,7 @@
             sub,
           }
         })
-        .sort((a, b) => b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN'))
+        .sort((a, b) => b.entries.length - a.entries.length || compareZh(a.label, b.label))
     }
 
     function buildFolderSections(folder) {
@@ -602,13 +617,19 @@
         if (!groups.has(platform)) groups.set(platform, [])
         groups.get(platform).push(entry)
       }
+      const byRouterThenName = (a, b) => {
+        const ra = isRouterEntry(a) ? 1 : 0
+        const rb = isRouterEntry(b) ? 1 : 0
+        if (ra !== rb) return ra - rb
+        return compareZh(textOf(a.model.name), textOf(b.model.name))
+      }
       if (groups.size <= 1) {
         const rawOnly = [...groups.keys()][0]
         const only = rawOnly && !GENERIC_VENDOR_NAME.test(rawOnly) ? rawOnly : ''
         const title = only && only !== folder.label
           ? `${folder.label} · ${only} · ${folder.entries.length} 款`
           : `${folder.label} · ${folder.entries.length} 款`
-        const list = [...folder.entries].sort((a, b) => (a.classification.platformName.localeCompare(b.classification.platformName, 'zh-CN')) || textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN'))
+        const list = [...folder.entries].sort((a, b) => (compareZh(a.classification.platformName, b.classification.platformName)) || byRouterThenName(a, b))
         return [{ key: `folder:${folder.key}`, title, entries: list }]
       }
       return [...groups.entries()].map(([platform, list]) => {
@@ -616,7 +637,7 @@
         return {
           key: `folder:${folder.key}:${platform}`,
           title: clean && platform !== folder.label ? `${platform} · ${list.length} 款` : `${folder.label} · ${list.length} 款`,
-          entries: [...list].sort((a, b) => textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN')),
+          entries: [...list].sort(byRouterThenName),
         }
       })
     }
@@ -653,6 +674,11 @@
         account: h(React.Fragment, null,
           h('circle', { cx: 12, cy: 8, r: 3.5 }),
           h('path', { d: 'M5 20c.8-3.4 3.5-5 7-5s6.2 1.6 7 5' })),
+        team: h(React.Fragment, null,
+          h('circle', { cx: 9, cy: 8, r: 2.8 }),
+          h('path', { d: 'M3.5 19c.5-3.1 2.6-4.8 5.5-4.8s5 1.7 5.5 4.8' }),
+          h('path', { d: 'M16 5.8a2.6 2.6 0 0 1 0 4.9' }),
+          h('path', { d: 'M17.4 14.5c2 .5 3.2 2.1 3.6 4.5' })),
         api: h(React.Fragment, null,
           h('path', { d: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14' })),
         vendor: h(React.Fragment, null,

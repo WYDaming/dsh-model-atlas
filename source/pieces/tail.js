@@ -13,6 +13,13 @@
           if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl)
         }, 'dsh-model-atlas: styles')
 
+        let setTeamEnabled = null
+        ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
+          const agentTeams = scope.remote.agentTeams
+          setTeamEnabled = (sessionId, enabled) => agentTeams.setEnabled(sessionId, enabled)
+          scope.effect(() => () => { setTeamEnabled = null }, 'dsh-model-atlas: team service')
+        })
+
         ctx.inject(['slots', 'sessions', 'modelDirectories'], (scope) => {
           const models = scope.modelDirectories
           const sessions = scope.sessions
@@ -37,6 +44,15 @@
                     })
                   }
                   return directory.select(selection)
+                },
+                setTeamMode(enabled) {
+                  if (typeof setTeamEnabled !== 'function') {
+                    return Promise.resolve({
+                      ok: false,
+                      error: { code: 'agent-team/unavailable', message: '智能体团队服务尚未就绪' },
+                    })
+                  }
+                  return setTeamEnabled(sessionId, enabled)
                 },
               }
             },

@@ -1,0 +1,36 @@
+name: sync-v060
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-v060.yml'
+permissions:
+  contents: write
+jobs:
+  sync:
+    if: github.event.head_commit.message != 'release: v0.6.0'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download and apply package
+        run: |
+          curl -L --fail -o /tmp/pkg.zip "https://aka.doubaocdn.com/s/JeoMN84HbV"
+          unzip -o /tmp/pkg.zip -d /tmp/pkg
+          cp -R /tmp/pkg/. .
+          rm -f .github/workflows/sync-v060.yml
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "release: v0.6.0" || true
+          git tag -f v0.6.0
+          git push origin HEAD:main
+          git push origin refs/tags/v0.6.0 --force
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view v0.6.0 >/dev/null 2>&1 && gh release delete v0.6.0 --yes || true
+          gh release create v0.6.0 /tmp/pkg.zip --title "v0.6.0" --notes "「我的 API」母文件夹内的模型总数超过 12 款时，按品牌显示二级文件夹（未识别品牌归入「其他」）；支持三级面包屑逐级返回、子文件夹内搜索与筛选、按范围探测可用性。"

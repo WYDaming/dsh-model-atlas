@@ -372,8 +372,8 @@
 
     const COMPANY_BRANDS = {
       bytedance: { icon: 'doubao', color: '#3B7CFF' },
-      iflytek: { short: '讯', color: '#1E7BFF' },
-      sensetime: { short: '商', color: '#F05A28' },
+      iflytek: { icon: 'iflytek', color: '#1E7BFF' },
+      sensetime: { icon: 'sensenova', color: '#5B2AD8' },
       minimax: { icon: 'minimax', color: '#FF6B35' },
       zhipu: { icon: 'zhipu', color: '#2F6BFF' },
       deepseek: { icon: 'deepseek', color: '#4D6BFE' },
@@ -384,22 +384,29 @@
       tencent: { icon: 'hunyuan', color: '#0EA5E9' },
       nvidia: { icon: 'nvidia', color: '#76B900' },
       openrouter: { icon: 'openrouter', color: '#C8FF00' },
-      flint: { short: 'F', color: '#14B8A6' },
-      kiloauto: { short: 'K', color: '#22C55E' },
-      liquid: { short: 'L', color: '#3B82F6' },
-      particleai: { short: 'P', color: '#8B5CF6' },
-      primeintellect: { short: 'PI', color: '#6366F1' },
-      reflection: { short: 'R', color: '#EC4899' },
-      scaledown: { short: 'SD', color: '#F59E0B' },
-      stealth: { short: 'S', color: '#475569' },
-      upstage: { short: 'U', color: '#0D9488' },
+      flint: { icon: 'recursive', color: '#14B8A6' },
+      kiloauto: { icon: 'kilocode', color: '#22C55E' },
+      liquid: { icon: 'liquid', color: '#3B82F6' },
+      particleai: { icon: 'particle', color: '#8B5CF6' },
+      primeintellect: { icon: 'primeintellect', color: '#6366F1' },
+      reflection: { icon: 'reflection', color: '#1E3207' },
+      scaledown: { icon: 'scaledown', color: '#1D9BF0' },
+      stealth: { icon: 'stealth', color: '#475569' },
+      upstage: { icon: 'upstage', color: '#805DFA' },
+      muse: { icon: 'meta', color: '#0082FB' },
       unattributed: { short: '未', color: '#8E8E93' },
     }
     const COMPANY_FALLBACK_COLORS = ['#4D6BFE', '#0EA5E9', '#14B8A6', '#F59E0B', '#8B5CF6', '#EC4899', '#F05A28', '#22C55E']
 
     function companyBrand(key, label) {
       const id = lower(key).replace(/^[vx]:/, '')
+      const normalized = normalizeBrandKey(id)
       if (COMPANY_BRANDS[id]) return COMPANY_BRANDS[id]
+      if (COMPANY_BRANDS[normalized]) return COMPANY_BRANDS[normalized]
+      let hash = 0
+      for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0
+      const color = COMPANY_FALLBACK_COLORS[hash % COMPANY_FALLBACK_COLORS.length]
+      if (normalized && Object.prototype.hasOwnProperty.call(BRAND_ICONS, normalized)) return { icon: normalized, color }
       const name = textOf(label).trim()
       const words = name.split(/\s+/).filter(Boolean)
       const short = /^[A-Za-z0-9]/.test(name) && words.length > 1
@@ -407,9 +414,7 @@
         : /^[A-Za-z0-9]/.test(name)
           ? name.slice(0, 2).toUpperCase()
           : name.slice(0, 1) || 'M'
-      let hash = 0
-      for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0
-      return { short, color: COMPANY_FALLBACK_COLORS[hash % COMPANY_FALLBACK_COLORS.length] }
+      return { short, color }
     }
 
     function humanizeVendorKey(raw) {

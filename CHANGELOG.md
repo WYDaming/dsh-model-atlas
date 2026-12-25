@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- 为模型厂商、账号渠道和 API 提供商补齐品牌标识：讯飞、商汤、Kilo Code、Liquid、Particle AI、Prime Intellect、Reflection、ScaleDown、Upstage、Flint（Recursive）等不再使用字母占位图。
+- 扩充常见 API 提供商的内置图标：SiliconCloud、Cline、Ollama、LM Studio、Azure AI、Vertex AI、Bedrock、Cerebras、SambaNova、Fireworks、Together、DeepInfra、Novita、Chutes、Nebius、Hyperbolic、Lambda、Cohere、Perplexity、百度、ModelScope、Replicate、Hugging Face、Cloudflare、GitHub Copilot、vLLM、New API、Open WebUI、Poe、百川、零一万物、Arcee、Parasail、Featherless、Poolside、Windsurf、火山引擎等。
+- 公司文件夹与 API 文件夹统一从品牌别名表自动匹配图标；Stealth 这类匿名代号使用中性隐身标识，Our Free Model 使用专属 ∞ 标识，不再显示单字母占位块。
+
 ## 0.5.0
 
 - 来源分类支持自适应文件夹：DeepSeek 账号、EAC 账号、账号渠道、我的 API、模型厂商按原始模型总数切换，≥ 15 款显示文件夹网格，< 15 款平铺成一列。

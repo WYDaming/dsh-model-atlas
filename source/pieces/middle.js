@@ -10,6 +10,10 @@
       { key: 'vendor', label: '模型厂商', icon: 'vendor' },
     ]
 
+    /** Source directories that switch to folders once their raw model count reaches the threshold. */
+    const ADAPTIVE_FOLDER_SECTIONS = ['deepseek', 'eac', 'account', 'api', 'vendor']
+    const ADAPTIVE_FOLDER_THRESHOLD = 15
+
     function readStorage(key, fallback) {
       try {
         const raw = window.localStorage.getItem(key)
@@ -291,6 +295,19 @@
       return [...map.values()]
     }
 
+    function sortFlatEntries(list) {
+      return [...list].sort((a, b) => {
+        const pa = (a.classification && a.classification.platformName) || ''
+        const pb = (b.classification && b.classification.platformName) || ''
+        return pa.localeCompare(pb, 'zh-CN') || textOf(a.model.name).localeCompare(textOf(b.model.name), 'zh-CN')
+      })
+    }
+
+    function buildFlatSection(nav, list) {
+      const sorted = sortFlatEntries(list)
+      return sorted.length ? [{ key: `flat:${nav}`, title: `${sectionLabel(nav)} · ${sorted.length} 款`, entries: sorted }] : []
+    }
+
     function buildSections(nav, query, entries, favKeys, recentKeys) {
       let list = entries
       if (query) list = list.filter(e => matchesQuery(e, query))
@@ -329,13 +346,7 @@
       }
 
       const scoped = list.filter(e => e.classification.section === nav)
-      if (nav === 'deepseek' || nav === 'eac') {
-        return scoped.length ? [{ key: nav, title: sectionLabel(nav), entries: scoped }] : []
-      }
-      if (nav === 'api') {
-        const sorted = [...scoped].sort((a, b) => a.classification.platformName.localeCompare(b.classification.platformName, 'zh-CN'))
-        return sorted.length ? [{ key: 'api-flat', title: `我的 API · ${sorted.length} 款`, entries: sorted }] : []
-      }
+      if (ADAPTIVE_FOLDER_SECTIONS.includes(nav)) return buildFlatSection(nav, scoped)
       return groupByPlatform(scoped, '')
     }
 
@@ -479,6 +490,48 @@
             entries: folder.entries,
             platformCount: folder.platforms.size,
             vendorCount: folder.vendors.size,
+            sub,
+          }
+        })
+        .sort((a, b) => b.entries.length - a.entries.length || a.label.localeCompare(b.label, 'zh-CN'))
+    }
+
+    function folderBrandFor(key, label) {
+      const hay = lower(`${key} ${label}`)
+      for (const [re, ruleKey] of COMPANY_RULES) {
+        if (re.test(hay)) return companyBrand(ruleKey, label)
+      }
+      return companyBrand(key, label)
+    }
+
+    function buildPlatformFolders(entries, section) {
+      const map = new Map()
+      for (const entry of entries) {
+        if (entry.classification.section !== section) continue
+        const c = entry.classification || {}
+        const key = String(c.platformKey || lower(entry.providerId || entry.groupName || 'unknown'))
+        const label = c.platformName || entry.groupName || sectionLabel(section) || '未命名渠道'
+        let folder = map.get(key)
+        if (!folder) {
+          folder = { key: `p:${section}:${key}`, label, brand: folderBrandFor(key, label), entries: [], groups: new Set() }
+          map.set(key, folder)
+        }
+        folder.entries.push(entry)
+        if (entry.groupName) folder.groups.add(entry.groupName)
+      }
+      return [...map.values()]
+        .map(folder => {
+          const groups = [...folder.groups]
+          let sub = ''
+          if (groups.length > 1) sub = `${groups.length} 个渠道`
+          else if (groups.length === 1 && groups[0] !== folder.label) sub = groups[0]
+          return {
+            key: folder.key,
+            label: folder.label,
+            brand: folder.brand,
+            entries: folder.entries,
+            platformCount: 1,
+            vendorCount: 0,
             sub,
           }
         })

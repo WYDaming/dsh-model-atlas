@@ -973,10 +973,19 @@
         return c
       }, [entries, favorites, recent, entryMap])
 
-      const folderTab = nav === 'account' || nav === 'vendor'
+      const adaptiveSection = ADAPTIVE_FOLDER_SECTIONS.includes(nav)
       const activeFilterKeys = FILTER_DEFS.filter(def => !!filters[def.key]).map(def => def.key)
       const anyFilter = activeFilterKeys.length > 0
-      const folders = useMemo(() => (folderTab ? buildCompanyFolders(entries, nav) : []), [folderTab, entries, nav])
+      const sectionEntries = useMemo(
+        () => (adaptiveSection ? entries.filter(entry => entry.classification.section === nav) : []),
+        [adaptiveSection, entries, nav],
+      )
+      const adaptiveFolders = adaptiveSection && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD
+      const folders = useMemo(() => {
+        if (!adaptiveFolders) return []
+        if (nav === 'account' || nav === 'vendor') return buildCompanyFolders(entries, nav)
+        return buildPlatformFolders(entries, nav)
+      }, [adaptiveFolders, entries, nav])
       const probingSet = useMemo(() => {
         const set = new Set()
         if (probeJob?.state === 'running') {
@@ -1004,8 +1013,8 @@
         return { known, available, total: (list || []).length }
       }
       const probeRunning = probeJob?.state === 'running'
-      const activeFolder = folderTab && folder ? folders.find(f => f.key === folder) || null : null
-      const folderGrid = folderTab && !activeFolder && !query && !anyFilter
+      const activeFolder = adaptiveFolders && folder ? folders.find(f => f.key === folder) || null : null
+      const folderGrid = adaptiveFolders && !activeFolder && !query && !anyFilter
       const filterEntries = (list) => {
         if (!anyFilter) return list
         return list.filter(entry => {
@@ -1016,13 +1025,13 @@
       }
       const displayedSections = useMemo(() => {
         if (folderGrid) return []
-        if (folderTab && activeFolder) {
+        if (activeFolder) {
           if (!query && !anyFilter) return buildFolderSections(activeFolder)
           if (searchAll) return buildSections('all', query, filterEntries(entries), favorites, recent)
           return buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
         }
         return buildSections(nav, query, filterEntries(entries), favorites, recent)
-      }, [folderGrid, folderTab, activeFolder, searchAll, nav, query, filters, entries, favorites, recent, entryMetrics, probeViews])
+      }, [folderGrid, activeFolder, searchAll, nav, query, filters, entries, favorites, recent, entryMetrics, probeViews])
       const flatEntries = useMemo(() => displayedSections.reduce((all, section) => all.concat(section.entries), []), [displayedSections])
       const probeTargetEntries = useMemo(() => {
         if (folderGrid) return folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
@@ -1224,7 +1233,7 @@
               setFilters({})
               return
             }
-            if (folderTab && activeFolder) {
+            if (activeFolder) {
               setFolder(null)
               setSearchAll(false)
               return
@@ -1239,7 +1248,7 @@
           document.removeEventListener('mousedown', onDown)
           document.removeEventListener('keydown', onKey)
         }
-      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query, anyFilter, folderTab, activeFolder])
+      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query, anyFilter, activeFolder])
 
       useEffect(() => {
         setKbIndex(0)
@@ -1578,12 +1587,12 @@
           return
         }
         if (dock || detailEntry || advisorOpen || compareOpen) return
-        if (folderTab && activeFolder && inInput && !query && key === 'ArrowLeft') {
+        if (activeFolder && inInput && !query && key === 'ArrowLeft') {
           event.preventDefault()
           returnToFolders()
           return
         }
-        if (key === 'Backspace' && inInput && !query && folderTab && activeFolder) {
+        if (key === 'Backspace' && inInput && !query && activeFolder) {
           event.preventDefault()
           returnToFolders()
           return
@@ -1682,6 +1691,16 @@
           : folderGrid
             ? `对当前分类下全部 ${probeTargetEntries.length} 款模型（跨所有文件夹）发送最小请求探测可用性；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
             : `对当前列表全部 ${probeTargetEntries.length} 款模型发送最小请求探测可用性（优先未检测/已过期）；会消耗少量额度，结果缓存 3–10 分钟 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
+      const folderTip = nav === 'account'
+        ? '按所属公司整理账号渠道，点开查看该账号支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+        : nav === 'vendor'
+          ? '按厂商公司整理，点开查看该厂商的模型 · 点「探测」可一次探测当前分类下全部模型'
+          : nav === 'api'
+            ? '按接入的 API 整理，点开查看该 API 支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+            : nav === 'deepseek'
+              ? '按渠道整理 DeepSeek 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+              : '按渠道整理 EAC 账号模型，点开查看该渠道支持的模型 · 点「探测」可一次探测当前分类下全部模型'
+      const navLabel = sectionLabel(nav)
 
       return h('div', { ref: rootRef, className: 'dsmc-root' },
         h('button', {
@@ -1897,7 +1916,7 @@
                         ? (folders.length === 0
                           ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
                           : h('div', { key: 'folder-grid', className: 'dsmc-folder-pane' },
-                            h('div', { className: 'dsmc-folder-tip' }, nav === 'account' ? '按所属公司整理账号渠道，点开查看该账号支持的模型 · 点「探测」可一次探测当前分类下全部模型' : '按厂商公司整理，点开查看该厂商的模型 · 点「探测」可一次探测当前分类下全部模型'),
+                            h('div', { className: 'dsmc-folder-tip' }, folderTip),
                             h('div', { className: 'dsmc-folders' },
                               folders.map((folderItem, folderIndex) => {
                                 const stats = probeStatsFor(folderItem.entries)
@@ -1937,7 +1956,7 @@
                                 },
                               },
                                 h(Icon, { name: 'back', size: 13 }),
-                                h('span', null, nav === 'account' ? '账号渠道' : '模型厂商'),
+                                h('span', null, navLabel),
                               ),
                               h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
                               (query || anyFilter)
@@ -1969,7 +1988,7 @@
                           displayedSections.length === 0
                             ? h('div', { className: 'dsmc-empty' },
                               query
-                                ? (folderTab && activeFolder && !searchAll ? `「${activeFolder.label}」里没有匹配的模型` : '没有匹配的模型')
+                                ? (activeFolder && !searchAll ? `「${activeFolder.label}」里没有匹配的模型` : '没有匹配的模型')
                                 : anyFilter
                                   ? (filters.available && Object.keys(probeHealth).length === 0
                                     ? '先点上方「探测」检测当前列表，再筛选可用模型'
@@ -2061,7 +2080,7 @@
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '↑↓'), '选择'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Enter'), '使用'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Ctrl K'), '搜索'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), folderGrid || (folderTab && activeFolder) ? '返回上一级' : '关闭'),
+                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), folderGrid || activeFolder ? '返回上一级' : '关闭'),
                 ),
               ),
           ),

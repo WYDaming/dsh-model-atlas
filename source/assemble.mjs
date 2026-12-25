@@ -40,6 +40,7 @@ const debugHook = `
         classifyEntry,
         companyOf,
         buildCompanyFolders,
+        buildPlatformFolders,
         buildFolderSections,
         buildSections,
         ScoreBadge,

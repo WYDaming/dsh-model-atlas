@@ -1,0 +1,122 @@
+name: Release v0.10.0 (temp)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v0100.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-v0100
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 0.10.0
+      TAG: v0.10.0
+      ZIP_URL: https://aka.doubaocdn.com/s/fy5kLlEqpc
+      ZIP_SHA256: 3cdab143b79c73ada8322d14ebbf565f0d8bbc3eb9c9de0e8d727cf33dfd8a94
+      CLIENT_SHA256: 19ed09cb46d405f692a4c99af7661e3f9273950785cc1cda818a2f1641358477
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Download and verify release bundle
+        shell: bash
+        run: |
+            set -euo pipefail
+            WORK="$RUNNER_TEMP/dsmc-release"
+            rm -rf "$WORK"
+            mkdir -p "$WORK/incoming"
+            curl -fL --retry 4 --retry-delay 3 -A "Mozilla/5.0" -o "$WORK/bundle.zip" "$ZIP_URL"
+            echo "$ZIP_SHA256  $WORK/bundle.zip" | sha256sum -c -
+            python3 - "$WORK" <<'PY'
+            import sys, zipfile
+            work = sys.argv[1]
+            with zipfile.ZipFile(work + '/bundle.zip') as z:
+                names = z.namelist()
+                assert len(names) == 23, names
+                for n in names:
+                    assert not n.startswith('/') and '..' not in n.split('/'), n
+                z.extractall(work + '/incoming')
+            PY
+            cp -rf "$WORK/incoming/." .
+            node -e "const p=require('./package.json'); if(p.name!=='dsh-model-atlas'||p.version!=='0.10.0') throw new Error('bad package.json')"
+            grep -q "name: 'dsh-model-atlas'" cordis.patch.yml
+            ! grep -q "@local" cordis.patch.yml
+            node --check client.js
+            node --check index.js
+
+      - name: Verify source rebuild matches client.js byte-for-byte
+        shell: bash
+        run: |
+            set -euo pipefail
+            node source/assemble.mjs
+            echo "$CLIENT_SHA256  client.js" | sha256sum -c -
+
+      - name: Commit and push v0.10.0 to main and tag
+        shell: bash
+        run: |
+            set -euo pipefail
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            if ! git diff --cached --quiet; then
+              git commit -m "release: v0.10.0 [skip ci]"
+            fi
+            git push origin HEAD:main
+            if ! git rev-parse -q --verify refs/tags/v0.10.0 >/dev/null; then
+              git tag -a v0.10.0 -m "v0.10.0"
+            fi
+            git push origin refs/tags/v0.10.0
+
+      - name: Create GitHub Release and upload zip asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+            set -euo pipefail
+            WORK="$RUNNER_TEMP/dsmc-release"
+            cat > "$WORK/release-notes.md" <<'EOF'
+            ## dsh-model-atlas v0.10.0
+
+            本版新增**可选 Swarm 编排联动**与**固定外框高度**，并把切换过渡与点击手感全面打磨为轻量、顺滑的苹果式弹簧动效。
+
+            - **可选 Swarm 编排联动（需本机装有 dsh-swarm-orchestrator）**：左栏「模型厂商」下方新增「Swarm 编排」，可直接修改角色分工预设、模型与思考强度、回退链、并发及运行时参数；点「使用 Swarm」像选模型一样直接关窗生效，左下角触发器变为紫色 Swarm，随后在输入框正常打字回车即自动以当前预设启动 Swarm 编排（不弹思考深度选择、不经过普通 LLM 对话）。与「智能体团队协作」互斥、会话独立记忆、随时一键退出；未安装 Swarm 插件时该页显示为空态，不影响模型选择。全程零后台轮询。
+            - **外框固定高度不再上下跳**：菜单外框宽高统一固定为「我的 API」尺寸（标准窗口 742×482，超矮屏幕自适应收缩），切换分类、搜索无结果、详情、对比、Swarm 时窗口位置与大小完全不变。
+            - **原生交叉淡化 + 会话内缓存**：进出 Swarm 采用原生 View Transition 交叉淡化（只淡化右侧主区，侧栏与外框不动）；同一次开菜单内切回 Swarm 首帧即完整面板、0 网络请求，未保存草稿保留；首次加载用同结构骨架屏替代小字加载提示。
+            - **轻量苹果弹簧手感（纯 CSS GPU 变换）**：菜单柔和超调弹出并在结束后归零变换（文字不虚），侧栏按钮 60ms 快压慢弹（松手回弹越过 1.0 微超调）、选中轻弹回位、模型行小图标弹性放大（无高光、无发光）；经典分段推理强度保持原版 0.08s 即时手感不变。
+            - **轻量与省 Token 红线保持**：压力实测长任务（>50ms）为 0，静止后运行中动画为 0、网络请求为 0；探测只测未过期/未检测模型、进度查询走本机内存接口（0 Token），关菜单即停。系统开启「减少动态效果」时自动关闭新增动效。
+            EOF
+            cp "$WORK/bundle.zip" "$WORK/dsh-model-atlas-v0.10.0.zip"
+            if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$TAG" "$WORK/dsh-model-atlas-v0.10.0.zip" --repo "$GITHUB_REPOSITORY" --clobber
+              gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes-file "$WORK/release-notes.md"
+            else
+              gh release create "$TAG" "$WORK/dsh-model-atlas-v0.10.0.zip" --repo "$GITHUB_REPOSITORY" --target main --title "$TAG" --notes-file "$WORK/release-notes.md"
+            fi
+
+      - name: Remove temporary release workflow
+        shell: bash
+        run: |
+            set -euo pipefail
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if [ -f .github/workflows/release-v0100.yml ]; then
+              git rm .github/workflows/release-v0100.yml
+              git commit -m "chore: remove temporary v0.10.0 release workflow [skip ci]"
+              git push origin HEAD:main
+            fi

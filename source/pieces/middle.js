@@ -8,6 +8,7 @@
       { key: 'account', label: '账号渠道', icon: 'account' },
       { key: 'api', label: '我的 API', icon: 'api' },
       { key: 'vendor', label: '模型厂商', icon: 'vendor' },
+      { key: 'swarm', label: 'Swarm 编排', icon: 'swarm' },
     ]
 
     /** Source directories switch to folders once their model count exceeds 12 (i.e. >= 13). */
@@ -684,6 +685,12 @@
         vendor: h(React.Fragment, null,
           h('path', { d: 'M4 8l8-4 8 4-8 4-8-4z' }),
           h('path', { d: 'M4 12l8 4 8-4M4 16l8 4 8-4' })),
+        swarm: h(React.Fragment, null,
+          h('circle', { cx: 12, cy: 12, r: 2.5 }),
+          h('circle', { cx: 5, cy: 5.5, r: 2 }),
+          h('circle', { cx: 19, cy: 5.5, r: 2 }),
+          h('circle', { cx: 12, cy: 20, r: 2 }),
+          h('path', { d: 'M6.8 7.3L10.3 10.2M17.2 7.3l-3.5 2.9M12 14.5V18' })),
         chevron: h('path', { d: 'M6 9l6 6 6-6' }),
         search: h(React.Fragment, null,
           h('circle', { cx: 11, cy: 11, r: 6.5 }),

@@ -8,6 +8,7 @@ const prefix = read('pieces/prefix.js').replace(/\s+$/, '') + '\n'
 const data = read('pieces/data.js').replace('__BASELINE_JSON__', baseline).replace(/\s+$/, '') + '\n'
 const family = read('pieces/family.js').replace(/\s+$/, '') + '\n'
 const middle = read('pieces/middle.js').replace(/\s+$/, '') + '\n'
+const swarm = read('pieces/swarm.js').replace(/\s+$/, '') + '\n'
 const components = read('pieces/components.js').replace(/\s+$/, '') + '\n'
 const cssBase = read('pieces/css.js').replace(/\s+$/, '')
 const cssExtra = read('pieces/css-extra.css').replace(/\s+$/, '')
@@ -53,6 +54,16 @@ const debugHook = `
         Icon,
         BrandMark,
         AtlasModelSelect,
+        SWARM_BRIDGE,
+        SwarmPanel,
+        SwarmModelPicker,
+        resetSwarmPanelCache,
+        getSwarmPanelCache,
+        runSwarmNavTransition,
+        buildDutyTablePayload,
+        canonicalDutyTable,
+        parseRuntimeInputs,
+        cleanCustomRoleId,
       }
     }
 
@@ -62,7 +73,7 @@ if (!tail.includes('    return {\n      inject: [\'slots\'],')) {
 }
 tail = tail.replace('    return {\n      inject: [\'slots\'],', debugHook + '    return {\n      inject: [\'slots\'],')
 
-const out = [prefix, data, family, middle, components, css, '', tail].join('\n')
+const out = [prefix, data, family, middle, swarm, components, css, '', tail].join('\n')
 const target = new URL('../client.js', dir)
 writeFileSync(target, out)
 console.log('assembled client.js bytes', Buffer.byteLength(out), 'lines', out.split('\n').length)

@@ -2582,6 +2582,7 @@ window.__ModuleLoader__.load({
       { key: 'account', label: '账号渠道', icon: 'account' },
       { key: 'api', label: '我的 API', icon: 'api' },
       { key: 'vendor', label: '模型厂商', icon: 'vendor' },
+      { key: 'swarm', label: 'Swarm 编排', icon: 'swarm' },
     ]
 
     /** Source directories switch to folders once their model count exceeds 12 (i.e. >= 13). */
@@ -3258,6 +3259,12 @@ window.__ModuleLoader__.load({
         vendor: h(React.Fragment, null,
           h('path', { d: 'M4 8l8-4 8 4-8 4-8-4z' }),
           h('path', { d: 'M4 12l8 4 8-4M4 16l8 4 8-4' })),
+        swarm: h(React.Fragment, null,
+          h('circle', { cx: 12, cy: 12, r: 2.5 }),
+          h('circle', { cx: 5, cy: 5.5, r: 2 }),
+          h('circle', { cx: 19, cy: 5.5, r: 2 }),
+          h('circle', { cx: 12, cy: 20, r: 2 }),
+          h('path', { d: 'M6.8 7.3L10.3 10.2M17.2 7.3l-3.5 2.9M12 14.5V18' })),
         chevron: h('path', { d: 'M6 9l6 6 6-6' }),
         search: h(React.Fragment, null,
           h('circle', { cx: 11, cy: 11, r: 6.5 }),
@@ -3330,6 +3337,1518 @@ window.__ModuleLoader__.load({
         },
         'aria-hidden': true,
       }, short.toUpperCase())
+    }
+
+    // ============================================================================
+    // Swarm Orchestrator integration (local, zero polling, zero extra Token probes)
+    // ============================================================================
+
+    const SWARM_SESSION_KEY = 'dsh-model-atlas:swarm-armed-sessions:v1'
+    const SWARM_PRESETS_KEY = 'dsh-model-atlas:swarm-presets:v1'
+    const SWARM_SERVICE_NAME = 'dsh-swarm-orchestrator'
+    const SWARM_BUILTIN_ROLES = ['architect', 'builder', 'reviewer', 'integrator']
+    const SWARM_ROLE_CN = {
+      architect: '架构师',
+      builder: '构建者',
+      reviewer: '评审者',
+      integrator: '集成者',
+    }
+    const SWARM_ROLE_KEYS = [
+      'id', 'label', 'description', 'provider', 'model', 'maxTokens', 'reasoningEffort',
+      'effortFallbacks', 'toolFilter', 'maxConcurrent', 'spawnTimeoutSeconds', 'fallbacks', 'persona', 'agentPreset',
+    ]
+    const SWARM_EFFORTS = [
+      { value: '', label: '继承 / 默认' },
+      { value: 'minimal', label: 'minimal' },
+      { value: 'low', label: 'low' },
+      { value: 'medium', label: 'medium' },
+      { value: 'high', label: 'high' },
+      { value: 'max', label: 'max' },
+    ]
+    const SWARM_RUNTIME_FIELDS = [
+      { key: 'maxConcurrent', label: '单批最大并发任务', min: 1, max: 64, def: 50, step: 1 },
+      { key: 'maxTotalConcurrentAgents', label: '全局最大并发子代理', min: 1, max: 128, def: 100, step: 1 },
+      { key: 'spawnStaggerMs', label: '启动错峰间隔 (ms)', min: 0, max: 60000, def: 750, step: 250 },
+      { key: 'retryBackoffBaseMs', label: '重试基础退避 (ms)', min: 0, max: 120000, def: 5000, step: 1000 },
+      { key: 'circuitBreakerThreshold', label: '熔断触发失败次数', min: 0, max: 10, def: 3, step: 1 },
+      { key: 'circuitBreakerCooldownMs', label: '熔断冷却时长 (ms)', min: 1000, max: 600000, def: 60000, step: 5000 },
+      { key: 'nudgeAfterMinutes', label: '无进展催促阈值 (分)', min: 0, max: 240, def: 20, step: 5 },
+      { key: 'staleTimeoutSeconds', label: '无进展判死超时 (秒)', min: 60, max: 86400, def: 14400, step: 600 },
+      { key: 'spawnTimeoutSeconds', label: '启动硬超时 (秒)', min: 0, max: 86400, def: 3600, step: 300 },
+      { key: 'maxRetries', label: '单任务最大重试', min: 0, max: 5, def: 2, step: 1 },
+      { key: 'reviewLoops', label: '评审打回最大轮数', min: 0, max: 5, def: 3, step: 1 },
+      { key: 'evidenceTimeoutMs', label: '证据命令超时 (ms)', min: 1000, max: 600000, def: 120000, step: 1000 },
+    ]
+
+    function swarmCleanText(value, max) {
+      return String(value == null ? '' : value).replace(/\u0000/g, '').slice(0, max)
+    }
+
+    function clonePlain(value) {
+      try { return JSON.parse(JSON.stringify(value)) } catch { return null }
+    }
+
+    function canonicalDutyTable(table) {
+      if (!table || typeof table !== 'object') return ''
+      const roles = {}
+      const keys = Object.keys(table.roles || {}).sort()
+      for (const id of keys) {
+        const r = table.roles[id] || {}
+        const clean = {}
+        for (const k of [...SWARM_ROLE_KEYS].sort()) {
+          if (r[k] !== undefined) clean[k] = r[k]
+        }
+        roles[id] = clean
+      }
+      const out = {
+        version: 1,
+        roles,
+        override: table.override && table.override.enabled === true
+          ? { enabled: true, ...(table.override.note ? { note: String(table.override.note) } : {}) }
+          : { enabled: false },
+      }
+      return JSON.stringify(out)
+    }
+
+    function serializeSwarmRole(id, raw) {
+      const src = raw && typeof raw === 'object' ? raw : {}
+      const out = {}
+      out.id = id
+      out.label = swarmCleanText(src.label, 256).trim() || id
+      out.description = swarmCleanText(src.description, 4096)
+      const provider = swarmCleanText(src.provider, 256).trim()
+      const model = swarmCleanText(src.model, 256).trim()
+      if (provider && model) {
+        out.provider = provider
+        out.model = model
+      }
+      if (typeof src.reasoningEffort === 'string' && src.reasoningEffort.trim()) {
+        out.reasoningEffort = swarmCleanText(src.reasoningEffort.trim(), 64)
+      }
+      const fallbacks = []
+      const list = Array.isArray(src.fallbacks) ? src.fallbacks : []
+      for (const f of list.slice(0, 16)) {
+        if (!f || typeof f !== 'object') continue
+        const fp = swarmCleanText(f.provider, 256).trim()
+        const fm = swarmCleanText(f.model, 256).trim()
+        if (!fp || !fm) continue
+        const item = { provider: fp, model: fm }
+        if (typeof f.reasoningEffort === 'string' && f.reasoningEffort) {
+          item.reasoningEffort = swarmCleanText(f.reasoningEffort, 64)
+        }
+        fallbacks.push(item)
+      }
+      out.fallbacks = fallbacks
+      if (typeof src.persona === 'string' && src.persona.trim()) {
+        out.persona = swarmCleanText(src.persona, 32768)
+      }
+      // Preserve untouched advanced fields already validated by Swarm.
+      if (src.agentPreset !== undefined && String(src.agentPreset).trim()) {
+        out.agentPreset = swarmCleanText(src.agentPreset, 128).trim()
+      }
+      if (src.maxTokens !== undefined && Number.isSafeInteger(src.maxTokens) && src.maxTokens >= 1 && src.maxTokens <= 262144) {
+        out.maxTokens = src.maxTokens
+      }
+      if (src.maxConcurrent !== undefined && src.maxConcurrent !== null && src.maxConcurrent !== '') {
+        const n = Number(src.maxConcurrent)
+        if (Number.isSafeInteger(n) && n >= 1 && n <= 64) out.maxConcurrent = n
+      }
+      if (src.spawnTimeoutSeconds !== undefined && src.spawnTimeoutSeconds !== null && src.spawnTimeoutSeconds !== '') {
+        const n = Number(src.spawnTimeoutSeconds)
+        if (Number.isSafeInteger(n) && n >= 0 && n <= 86400) out.spawnTimeoutSeconds = n
+      }
+      if (Array.isArray(src.effortFallbacks) && src.effortFallbacks.length > 0) {
+        out.effortFallbacks = src.effortFallbacks.slice(0, 16).map(x => String(x))
+      }
+      if (src.toolFilter && typeof src.toolFilter === 'object') {
+        const tf = {}
+        if (Array.isArray(src.toolFilter.deny) && src.toolFilter.deny.length > 0) tf.deny = [...src.toolFilter.deny]
+        if (Array.isArray(src.toolFilter.allow) && src.toolFilter.allow.length > 0) tf.allow = [...src.toolFilter.allow]
+        if (tf.deny || tf.allow) out.toolFilter = tf
+      }
+      // Keep only whitelist keys in strict order.
+      const finalObj = {}
+      for (const k of SWARM_ROLE_KEYS) {
+        if (out[k] !== undefined) finalObj[k] = out[k]
+      }
+      return finalObj
+    }
+
+    function buildDutyTablePayload(rolesDraft, locked, note) {
+      const roles = {}
+      for (const id of Object.keys(rolesDraft || {})) {
+        roles[id] = serializeSwarmRole(id, rolesDraft[id])
+      }
+      const override = {
+        enabled: locked === true,
+        at: Date.now(),
+        setBy: 'model-atlas',
+      }
+      const cleanNote = swarmCleanText(note || '', 4096).trim()
+      if (cleanNote) override.note = cleanNote
+      return {
+        version: 1,
+        updatedAt: Date.now(),
+        roles,
+        override,
+      }
+    }
+
+    function cleanCustomRoleId(input) {
+      return String(input || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').replace(/^[-_]+/, '').slice(0, 128)
+    }
+
+    function runtimeDraftFrom(boardRuntime, diskOverrides) {
+      const overrides = diskOverrides && typeof diskOverrides === 'object' ? diskOverrides : {}
+      const eff = boardRuntime && typeof boardRuntime === 'object' ? boardRuntime : {}
+      const draft = {}
+      for (const f of SWARM_RUNTIME_FIELDS) {
+        const v = overrides[f.key] !== undefined ? overrides[f.key] : (eff[f.key] !== undefined ? eff[f.key] : f.def)
+        draft[f.key] = String(v)
+      }
+      return draft
+    }
+
+    function parseRuntimeInputs(draft) {
+      const clean = {}
+      for (const f of SWARM_RUNTIME_FIELDS) {
+        const raw = String(draft?.[f.key] == null ? '' : draft[f.key]).trim()
+        if (raw === '') continue
+        const n = Number(raw)
+        if (!Number.isSafeInteger(n) || n < f.min || n > f.max) {
+          throw new Error(`${f.label} 必须是 ${f.min} 到 ${f.max} 之间的整数`)
+        }
+        clean[f.key] = n
+      }
+      return clean
+    }
+
+    function localRelativePath(rel) {
+      try { return new URL(rel, document.baseURI).pathname } catch { return '/' + rel }
+    }
+
+    async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
+      const controller = new AbortController()
+      const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+      try {
+        const res = await fetch(url, { ...options, signal: controller.signal })
+        let json = null
+        try { json = await res.json() } catch { json = null }
+        return { status: res.status, ok: res.ok, json }
+      } finally {
+        window.clearTimeout(timer)
+      }
+    }
+
+    async function checkSwarmHealth() {
+      try {
+        const r = await fetchJsonWithTimeout(localRelativePath('swarm/health'), { headers: { accept: 'application/json' } }, 8000)
+        if (r.status === 404) return { installed: false, healthy: false, error: '' }
+        const service = r.json && r.json.service
+        if (r.status === 200 && r.json && r.json.ok === true && service === SWARM_SERVICE_NAME) {
+          return { installed: true, healthy: true, version: r.json.version || '', error: '' }
+        }
+        if (service === SWARM_SERVICE_NAME || (r.json && typeof r.json.error === 'string')) {
+          return {
+            installed: true,
+            healthy: false,
+            version: r.json?.version || '',
+            error: r.json?.error || `Swarm 服务返回 HTTP ${r.status}`,
+          }
+        }
+        return { installed: false, healthy: false, error: '' }
+      } catch (err) {
+        return { installed: false, healthy: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+
+    async function fetchSwarmBoard() {
+      const r = await fetchJsonWithTimeout(localRelativePath('swarm/board'), { headers: { accept: 'application/json' } }, 12000)
+      if (r.status === 404) return { ok: false, status: 404, error: 'Swarm 接口不存在' }
+      if (r.status === 200 && r.json && r.json.service === SWARM_SERVICE_NAME) {
+        return { ok: true, board: r.json }
+      }
+      const msg = r.json?.error || `读取 Swarm 分工表失败（HTTP ${r.status}）`
+      return { ok: false, status: r.status, error: msg }
+    }
+
+    async function postSwarmAction(body) {
+      const r = await fetchJsonWithTimeout(localRelativePath('swarm/action'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }, 20000)
+      if (r.json && r.json.ok === true && r.ok) return r.json
+      throw new Error(r.json?.error || `Swarm 保存失败（HTTP ${r.status}）`)
+    }
+
+    async function fetchSwarmDiskOverrides() {
+      try {
+        const r = await fetchJsonWithTimeout(localRelativePath('dsh-model-atlas/swarm-runtime'), { headers: { accept: 'application/json' } }, 6000)
+        if (r.status === 200 && r.json && r.json.ok === true) {
+          return { overrides: r.json.overrides || {}, available: true, error: r.json.error || '' }
+        }
+        return { overrides: {}, available: false, error: '' }
+      } catch {
+        return { overrides: {}, available: false, error: '' }
+      }
+    }
+
+    function readSwarmPresetLib() {
+      try {
+        const raw = window.localStorage.getItem(SWARM_PRESETS_KEY)
+        if (!raw) return { activeId: '', presets: [] }
+        const parsed = JSON.parse(raw)
+        if (!parsed || !Array.isArray(parsed.presets)) return { activeId: '', presets: [] }
+        const presets = parsed.presets.filter(p => p && typeof p.id === 'string' && p.table && p.table.roles && typeof p.table.roles === 'object')
+        const activeId = presets.some(p => p.id === parsed.activeId) ? parsed.activeId : (presets[0]?.id || '')
+        return { activeId, presets }
+      } catch {
+        return { activeId: '', presets: [] }
+      }
+    }
+
+    function writeSwarmPresetLib(lib) {
+      try {
+        window.localStorage.setItem(SWARM_PRESETS_KEY, JSON.stringify({ activeId: lib.activeId || '', presets: lib.presets || [] }))
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    function newPresetId() {
+      return 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
+    }
+
+    // --------------------------------------------------------------------------
+    // Shared runtime bridge: armed sessions, hidden submit rerouting, service IO
+    // --------------------------------------------------------------------------
+
+    const SWARM_BRIDGE = (() => {
+      const armed = new Set()
+      const pending = new Map()
+      const wrappedShells = new Map() // shell -> origSubmit
+      const listeners = new Set()
+      const cleanupFns = []
+      let inputHub = null
+      let remoteCommands = null
+      let agentTeamsSvc = null
+      let sessionsSvc = null
+      let rootCtx = null
+      let attached = false
+
+      try {
+        const raw = window.sessionStorage.getItem(SWARM_SESSION_KEY)
+        if (raw) {
+          const arr = JSON.parse(raw)
+          if (Array.isArray(arr)) for (const id of arr) if (typeof id === 'string' && id) armed.add(id)
+        }
+      } catch { /* sessionStorage optional */ }
+
+      const persistArmed = () => {
+        try { window.sessionStorage.setItem(SWARM_SESSION_KEY, JSON.stringify([...armed])) } catch { /* ignore */ }
+      }
+      const notify = () => {
+        for (const fn of [...listeners]) {
+          try { fn() } catch { /* ignore */ }
+        }
+      }
+
+      const readSnap = (shell) => {
+        try {
+          if (shell?.state && typeof shell.state.getSnapshot === 'function') return shell.state.getSnapshot()
+          return shell?.snapshot || null
+        } catch {
+          return null
+        }
+      }
+
+      const safeNotify = (shell, level, text) => {
+        try {
+          if (typeof shell?.notify === 'function') { shell.notify(level, text); return }
+          if (typeof shell?.actions?.notify === 'function') { shell.actions.notify(level, text); return }
+        } catch { /* ignore */ }
+      }
+
+      const executeCommand = async (sessionId, line) => {
+        if (!remoteCommands || typeof remoteCommands.execute !== 'function') {
+          throw new Error('Swarm 启动通道尚未就绪（remote.commands 不可用），请稍后再试')
+        }
+        return remoteCommands.execute(sessionId, line, [])
+      }
+
+      const handleSubmit = (shell, sessionId, origSubmit, args) => {
+        if (!sessionId || !armed.has(sessionId)) return origSubmit.apply(shell, args)
+        // Rapid double-Enter while a Swarm dispatch is in flight: never fall through to LLM.
+        if (pending.has(sessionId)) return undefined
+
+        const snap = readSnap(shell)
+        const draft = String(snap?.draft ?? '')
+        const trimmed = draft.trim()
+        const phase = snap?.phase
+        const allowEmpty = args && args[2] === true
+
+        // Preserve native command lines, claimed commands, frozen phases and retry gestures.
+        if (allowEmpty || trimmed === '' || (phase !== undefined && phase !== 'plain') || trimmed.startsWith('/')) {
+          return origSubmit.apply(shell, args)
+        }
+
+        const atts = Array.isArray(snap?.attachmentIds) ? snap.attachmentIds : []
+        if (atts.length > 0) {
+          safeNotify(shell, 'info', 'Swarm 模式暂不发送图片/附件，请先移除附件（点左下角 Swarm 按钮选普通模型即可退出）')
+          return undefined
+        }
+
+        const rev = snap?.draftRev
+        const line = '/swarm ' + trimmed
+        pending.set(sessionId, true)
+        Promise.resolve()
+          .then(() => executeCommand(sessionId, line))
+          .then(
+            (res) => {
+              if (!res || res.ok !== true) {
+                const msg = res?.error?.message || (typeof res?.error === 'string' ? res.error : '') || 'Swarm 启动失败'
+                safeNotify(shell, 'error', String(msg).slice(0, 300))
+                return
+              }
+              const result = res.value?.result
+              if (result && result.kind === 'error') {
+                safeNotify(shell, 'error', String(result.text || 'Swarm 未能启动').slice(0, 300))
+                return
+              }
+              try {
+                const after = readSnap(shell)
+                if (after && after.draftRev === rev && (after.phase === undefined || after.phase === 'plain') && typeof shell.setDraft === 'function') {
+                  shell.setDraft('')
+                  try { shell.actions?.persistDraft?.() } catch { /* ignore */ }
+                  try { shell.persistCurrentDraft?.() } catch { /* ignore */ }
+                }
+              } catch { /* clearing draft failure must never break dispatch */ }
+              const text = result && typeof result.text === 'string' ? result.text.replace(/\s+/g, ' ').trim() : ''
+              safeNotify(shell, 'info', text ? text.slice(0, 120) : '已交给 Swarm 编排')
+            },
+            (err) => {
+              const msg = err instanceof Error ? err.message : String(err)
+              safeNotify(shell, 'error', `Swarm 启动失败：${String(msg).slice(0, 240)}`)
+            },
+          )
+          .finally(() => {
+            pending.delete(sessionId)
+          })
+        return undefined
+      }
+
+      const wrapShell = (sessionId, shell) => {
+        if (!shell || typeof shell.submit !== 'function') return shell
+        if (wrappedShells.has(shell)) return shell
+        const origSubmit = shell.submit
+        try {
+          Object.defineProperty(shell, 'submit', {
+            configurable: true,
+            writable: true,
+            enumerable: false,
+            value: function (...args) {
+              return handleSubmit(this || shell, sessionId, origSubmit, args)
+            },
+          })
+          wrappedShells.set(shell, origSubmit)
+        } catch { /* non-configurable host object: skip rather than break */ }
+        return shell
+      }
+
+      const ensureSessionShell = (sessionId) => {
+        if (!inputHub || !sessionId) return null
+        try {
+          let shell = null
+          if (typeof inputHub.shell === 'function') {
+            shell = inputHub.shell(sessionId)
+          } else if (sessionsSvc && typeof sessionsSvc.binding === 'function' && typeof inputHub.shellFor === 'function') {
+            const b = sessionsSvc.binding(sessionId)
+            if (b) shell = inputHub.shellFor(b)
+          }
+          return wrapShell(sessionId, shell)
+        } catch {
+          return null
+        }
+      }
+
+      const installHubHook = (hub) => {
+        if (!hub || inputHub === hub) return
+        uninstallHubHook()
+        inputHub = hub
+        if (typeof hub.shellFor === 'function') {
+          const origShellFor = hub.shellFor
+          const boundOrig = origShellFor.bind(hub)
+          try {
+            hub.shellFor = function (binding) {
+              const shell = boundOrig(binding)
+              return wrapShell(binding && binding.sessionId ? binding.sessionId : '', shell)
+            }
+            cleanupFns.push(() => {
+              try { hub.shellFor = origShellFor } catch { /* ignore */ }
+            })
+          } catch { /* ignore */ }
+        } else if (typeof hub.shell === 'function') {
+          const origShell = hub.shell
+          hub.shell = function (id) { return wrapShell(id, origShell.call(hub, id)) }
+          cleanupFns.push(() => {
+            try { hub.shell = origShell } catch { /* ignore */ }
+          })
+        }
+        // Wrap shells of already-armed sessions (e.g. after page reload).
+        for (const id of [...armed]) ensureSessionShell(id)
+      }
+
+      function uninstallHubHook() {
+        while (cleanupFns.length > 0) {
+          const fn = cleanupFns.pop()
+          try { fn() } catch { /* ignore */ }
+        }
+        for (const [shell, orig] of [...wrappedShells.entries()]) {
+          try { Object.defineProperty(shell, 'submit', { configurable: true, writable: true, value: orig }) } catch { /* ignore */ }
+        }
+        wrappedShells.clear()
+        inputHub = null
+      }
+
+      return {
+        isArmed(sessionId) {
+          return !!sessionId && armed.has(sessionId)
+        },
+        isPending(sessionId) {
+          return pending.has(sessionId)
+        },
+        subscribe(fn) {
+          listeners.add(fn)
+          return () => { listeners.delete(fn) }
+        },
+        attach(ctx) {
+          if (attached || !ctx || typeof ctx.inject !== 'function') return
+          attached = true
+          rootCtx = ctx
+
+          ctx.inject(['conversation'], (scope) => {
+            const conv = scope.conversation || (typeof scope.get === 'function' ? scope.get('conversation') : null)
+            const hub = conv?.input
+            if (hub) {
+              installHubHook(hub)
+              scope.effect(() => () => {
+                uninstallHubHook()
+                inputHub = null
+              }, 'dsh-model-atlas: swarm input hub')
+            }
+          })
+
+          ctx.inject(['remote.commands'], (scope) => {
+            const cmds = scope['remote.commands'] || (scope.remote && scope.remote.commands) || (typeof scope.get === 'function' ? scope.get('remote.commands') : null)
+            remoteCommands = cmds || null
+            scope.effect(() => () => {
+              remoteCommands = null
+            }, 'dsh-model-atlas: swarm remote.commands')
+          })
+
+          ctx.inject(['remote.agentTeams'], (scope) => {
+            const at = scope['remote.agentTeams'] || (scope.remote && scope.remote.agentTeams) || (typeof scope.get === 'function' ? scope.get('remote.agentTeams') : null)
+            agentTeamsSvc = at || null
+            scope.effect(() => () => {
+              agentTeamsSvc = null
+            }, 'dsh-model-atlas: swarm agentTeams')
+          })
+
+          ctx.inject(['sessions'], (scope) => {
+            sessionsSvc = scope.sessions || (typeof scope.get === 'function' ? scope.get('sessions') : null)
+            scope.effect(() => () => { sessionsSvc = null }, 'dsh-model-atlas: swarm sessions')
+          })
+        },
+        setConversationRef(conv, cmds, agentTeams, sessions) {
+          // Used by unit tests / preview harness to wire the exact same bridge logic.
+          if (cmds !== undefined) remoteCommands = cmds
+          if (agentTeams !== undefined) agentTeamsSvc = agentTeams
+          if (sessions !== undefined) sessionsSvc = sessions
+          if (conv?.input) installHubHook(conv.input)
+          return () => uninstallHubHook()
+        },
+        arm(sessionId) {
+          if (!sessionId) return
+          ensureSessionShell(sessionId)
+          if (!armed.has(sessionId)) {
+            armed.add(sessionId)
+            persistArmed()
+            notify()
+          }
+        },
+        disarm(sessionId) {
+          if (!sessionId) return
+          pending.delete(sessionId)
+          if (armed.delete(sessionId)) {
+            persistArmed()
+            notify()
+          }
+        },
+        focusComposer(sessionId) {
+          const shell = ensureSessionShell(sessionId)
+          try { shell?.focus?.() } catch { /* ignore */ }
+        },
+        notifySession(sessionId, level, text) {
+          const shell = ensureSessionShell(sessionId)
+          if (shell) safeNotify(shell, level, text)
+        },
+        async setTeamEnabled(sessionId, enabled) {
+          if (!agentTeamsSvc || typeof agentTeamsSvc.setEnabled !== 'function') {
+            throw new Error('智能体团队协作服务尚未就绪')
+          }
+          const res = await agentTeamsSvc.setEnabled(sessionId, enabled)
+          if (res && res.ok === false) throw new Error(res.error?.message || '切换智能体团队协作失败')
+          return res
+        },
+        openNativeBoard(sessionId) {
+          const tryActivateStore = () => {
+            try {
+              const uiConv = (rootCtx && typeof rootCtx.get === 'function' ? rootCtx.get('uiConversation') : null) || rootCtx?.uiConversation
+              const b = uiConv?.binding?.(sessionId)
+              if (b && typeof b.activate === 'function') b.activate('swarm')
+            } catch { /* optional */ }
+          }
+          const tryClickTab = () => {
+            try {
+              const tabs = document.querySelectorAll('[data-conversation-tabs] [role="tab"]')
+              for (const el of tabs) {
+                if (el.textContent && el.textContent.trim() === 'Swarm') {
+                  el.click()
+                  return true
+                }
+              }
+            } catch { /* ignore */ }
+            return false
+          }
+          setTimeout(() => {
+            const clicked = tryClickTab()
+            if (!clicked) tryActivateStore()
+          }, 40)
+        },
+        __debug: { handleSubmit, wrapShell, buildDutyTablePayload, canonicalDutyTable, parseRuntimeInputs },
+      }
+    })()
+
+    const SWARM_SAFE_ROLE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
+    const SWARM_RESERVED_IDS = new Set(['__proto__', 'constructor', 'prototype'])
+
+    function roleDraftsFromSource(source) {
+      const out = {}
+      if (!source || typeof source !== 'object') return out
+      for (const [id, raw] of Object.entries(source)) {
+        const c = clonePlain(raw) || {}
+        c.id = id
+        c.label = typeof c.label === 'string' && c.label ? c.label : id
+        c.description = typeof c.description === 'string' ? c.description : ''
+        c.fallbacks = Array.isArray(c.fallbacks) ? c.fallbacks.map(f => ({ ...f })) : []
+        out[id] = c
+      }
+      return out
+    }
+
+    function entryProviderId(e) {
+      return String(e?.providerId || e?.provider || e?.groupId || '')
+    }
+
+    function SwarmModelPicker({ title, entries, current, allowInherit = true, onSelect, onClose }) {
+      const [q, setQ] = useState('')
+      const inputRef = useRef(null)
+      const hasPinned = !!(current && current.provider && current.model)
+      const filtered = useMemo(() => {
+        const tokens = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
+        const list = entries || []
+        if (tokens.length === 0) return list.slice(0, 80)
+        const out = []
+        for (const e of list) {
+          const hay = `${e.model?.name || ''} ${e.model?.id || ''} ${entryProviderId(e)} ${e.groupName || ''}`.toLowerCase()
+          if (tokens.every(t => hay.includes(t))) {
+            out.push(e)
+            if (out.length >= 80) break
+          }
+        }
+        return out
+      }, [entries, q])
+      const currentFound = useMemo(() => {
+        if (!hasPinned) return false
+        return (entries || []).some(e => entryProviderId(e) === current.provider && e.model?.id === current.model)
+      }, [entries, current?.provider, current?.model, hasPinned])
+
+      return h('div', {
+        className: 'dsmc-swarm-picker-overlay',
+        role: 'dialog',
+        'aria-modal': 'true',
+        onMouseDown: (ev) => { if (ev.target === ev.currentTarget) onClose() },
+        onKeyDownCapture: (ev) => {
+          if (ev.key === 'Escape') {
+            ev.preventDefault()
+            ev.stopPropagation()
+            ev.nativeEvent?.stopImmediatePropagation?.()
+            onClose()
+            return
+          }
+          if (ev.key === 'Enter' && ev.target === inputRef.current && filtered[0]) {
+            ev.preventDefault()
+            ev.stopPropagation()
+            onSelect(filtered[0])
+          }
+        },
+      },
+        h('div', { className: 'dsmc-swarm-picker' },
+          h('div', { className: 'dsmc-swarm-picker-head' },
+            h('div', { className: 'dsmc-swarm-picker-title' }, title || '选择模型'),
+            h('button', { type: 'button', className: 'dsmc-swarm-icon-btn', onClick: onClose, title: '关闭', 'aria-label': '关闭选择模型' },
+              h(Icon, { name: 'close', size: 14 }))),
+          h('div', { className: 'dsmc-swarm-picker-search' },
+            h(Icon, { name: 'search', size: 14, className: 'dsmc-search-icon' }),
+            h('input', {
+              ref: inputRef,
+              autoFocus: true,
+              className: 'dsmc-swarm-input',
+              value: q,
+              placeholder: '搜索模型名称、模型 ID 或渠道…',
+              onChange: (ev) => setQ(ev.target.value),
+            })),
+          h('div', { className: 'dsmc-swarm-picker-list' },
+            allowInherit ? h('button', {
+              type: 'button',
+              className: 'dsmc-swarm-picker-row' + (!hasPinned ? ' is-selected' : ''),
+              onClick: () => onSelect(null),
+            },
+              h('span', { className: 'dsmc-swarm-fallback-mark' }, '∞'),
+              h('span', { className: 'dsmc-swarm-picker-main' },
+                h('span', { className: 'dsmc-swarm-picker-name' }, '跟随全局默认（继承）'),
+                h('span', { className: 'dsmc-swarm-picker-sub' }, '不指定渠道和模型，使用 Swarm 全局默认模型')),
+              !hasPinned ? h(Icon, { name: 'check', size: 15, className: 'dsmc-swarm-accent-icon' }) : null,
+            ) : null,
+            hasPinned && !currentFound ? h('div', { className: 'dsmc-swarm-picker-keep' },
+              h(Icon, { name: 'info', size: 13 }),
+              h('span', null, `当前为 ${current.provider} / ${current.model}（不在目录中，保留原值；点下方可更换）`)) : null,
+            filtered.map((e) => {
+              const pid = entryProviderId(e)
+              const mid = e.model?.id || ''
+              const selected = hasPinned && current.provider === pid && current.model === mid
+              return h('button', {
+                key: e.key || `${pid}:${mid}`,
+                type: 'button',
+                className: 'dsmc-swarm-picker-row' + (selected ? ' is-selected' : ''),
+                onClick: () => onSelect(e),
+              },
+                h(BrandMark, { entry: e, size: 24 }),
+                h('span', { className: 'dsmc-swarm-picker-main' },
+                  h('span', { className: 'dsmc-swarm-picker-name' }, e.model?.name || mid),
+                  h('span', { className: 'dsmc-swarm-picker-sub' }, `${pid} / ${mid}`)),
+                selected ? h(Icon, { name: 'check', size: 15, className: 'dsmc-swarm-accent-icon' }) : null,
+              )
+            }),
+            filtered.length === 0 ? h('div', { className: 'dsmc-empty' }, '没有匹配的模型') : null),
+        ),
+      )
+    }
+
+    function SwarmRoleCard({ roleId, role, entries, roleMap, onPatch, onRemove }) {
+      const [personaOpen, setPersonaOpen] = useState(false)
+      const [pickerMode, setPickerMode] = useState(null) // null | 'primary' | 'fallback'
+      const isBuiltin = SWARM_BUILTIN_ROLES.includes(roleId)
+      const primaryPinned = !!(role.provider && role.model)
+      const primaryEntry = primaryPinned ? roleMap.get(`${role.provider}\n${role.model}`) : null
+      const fallbacks = Array.isArray(role.fallbacks) ? role.fallbacks : []
+      const efforts = SWARM_EFFORTS.some(x => x.value === (role.reasoningEffort || ''))
+        ? SWARM_EFFORTS
+        : [...SWARM_EFFORTS, { value: role.reasoningEffort, label: role.reasoningEffort }]
+
+      const moveFallback = (index, delta) => {
+        const target = index + delta
+        if (target < 0 || target >= fallbacks.length) return
+        const next = [...fallbacks]
+        const tmp = next[index]
+        next[index] = next[target]
+        next[target] = tmp
+        onPatch({ fallbacks: next })
+      }
+
+      return h('div', { className: 'dsmc-swarm-role', 'data-role-id': roleId },
+        h('div', { className: 'dsmc-swarm-role-head' },
+          h('div', { className: 'dsmc-swarm-role-title' },
+            h('span', { className: 'dsmc-swarm-role-name' }, isBuiltin && SWARM_ROLE_CN[roleId] ? (role.label && role.label !== SWARM_ROLE_CN[roleId] ? `${SWARM_ROLE_CN[roleId]} · ${role.label}` : SWARM_ROLE_CN[roleId]) : (role.label || roleId)),
+            h('code', { className: 'dsmc-swarm-mono-tag' }, roleId)),
+          onRemove ? h('button', {
+            type: 'button',
+            className: 'dsmc-swarm-link-btn is-danger',
+            onClick: onRemove,
+            title: '从草稿中移除该自定义角色（保存后生效）',
+          }, '删除') : null),
+        h('div', { className: 'dsmc-swarm-field' },
+          h('div', { className: 'dsmc-swarm-field-label' },
+            h('span', null, '主模型'),
+            primaryPinned ? h('button', {
+              type: 'button',
+              className: 'dsmc-swarm-link-btn',
+              onClick: () => onPatch({ provider: undefined, model: undefined }),
+            }, '改为继承') : h('span', { className: 'dsmc-swarm-field-hint' }, '留空用 Swarm 全局默认')),
+          h('button', {
+            type: 'button',
+            className: 'dsmc-swarm-model-btn' + (primaryPinned ? '' : ' is-inherit'),
+            onClick: () => setPickerMode('primary'),
+            'data-picker-open': `${roleId}:primary`,
+          },
+            primaryPinned
+              ? (primaryEntry
+                ? h(BrandMark, { entry: primaryEntry, size: 26 })
+                : h('span', { className: 'dsmc-swarm-fallback-mark' }, swarmCleanText(role.model, 4).slice(0, 1).toUpperCase() || 'M'))
+              : h('span', { className: 'dsmc-swarm-fallback-mark' }, '∞'),
+            h('span', { className: 'dsmc-swarm-model-btn-text' },
+              h('span', { className: 'dsmc-swarm-model-btn-name' }, primaryPinned ? (primaryEntry?.model?.name || role.model) : '跟随全局默认（继承）'),
+              primaryPinned ? h('span', { className: 'dsmc-swarm-model-btn-sub' }, `${role.provider} / ${role.model}`) : null),
+            h(Icon, { name: 'chevron', size: 13, className: 'dsmc-chevron' }))),
+        h('div', { className: 'dsmc-swarm-grid2' },
+          h('div', { className: 'dsmc-swarm-field' },
+            h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '思考强度')),
+            h('select', {
+              className: 'dsmc-swarm-select',
+              value: role.reasoningEffort || '',
+              onChange: (ev) => onPatch({ reasoningEffort: ev.target.value || undefined }),
+              'data-field': `${roleId}:effort`,
+            }, efforts.map(o => h('option', { key: o.value || '__inherit__', value: o.value }, o.label)))),
+          h('div', { className: 'dsmc-swarm-field' },
+            h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '角色并发上限'), h('span', { className: 'dsmc-swarm-field-hint' }, '1–64')),
+            h('input', {
+              type: 'number',
+              min: 1,
+              max: 64,
+              step: 1,
+              className: 'dsmc-swarm-input',
+              placeholder: '留空继承全局',
+              value: role.maxConcurrent ?? '',
+              onChange: (ev) => {
+                const raw = ev.target.value
+                if (raw === '') { onPatch({ maxConcurrent: undefined }); return }
+                const n = Number(raw)
+                onPatch({ maxConcurrent: Number.isFinite(n) ? Math.trunc(n) : undefined })
+              },
+              'data-field': `${roleId}:maxConcurrent`,
+            }))),
+        h('div', { className: 'dsmc-swarm-field dsmc-swarm-fb-field' },
+          h('div', { className: 'dsmc-swarm-field-label' },
+            h('span', null, '回退链 ', h('span', { className: 'dsmc-swarm-field-hint' }, `${fallbacks.length}/16 · 失败按序切换`)),
+            h('button', {
+              type: 'button',
+              className: 'dsmc-swarm-add-btn-inline',
+              disabled: fallbacks.length >= 16,
+              onClick: () => setPickerMode('fallback'),
+              'data-add-fallback': roleId,
+            }, '+ 添加回退'))),
+        fallbacks.length > 0 ? h('div', { className: 'dsmc-swarm-fb-list' },
+          fallbacks.map((f, i) => {
+            const fEntry = roleMap.get(`${f.provider}\n${f.model}`)
+            return h('div', { key: `${f.provider}:${f.model}:${i}`, className: 'dsmc-swarm-fb-item' },
+              h('span', { className: 'dsmc-swarm-fb-idx' }, String(i + 1)),
+              fEntry ? h(BrandMark, { entry: fEntry, size: 20 }) : h('span', { className: 'dsmc-swarm-fallback-mark is-sm' }, swarmCleanText(f.model, 4).slice(0, 1).toUpperCase()),
+              h('span', { className: 'dsmc-swarm-fb-text' },
+                h('span', { className: 'dsmc-swarm-fb-name' }, f.model),
+                h('span', { className: 'dsmc-swarm-fb-prov' }, `${f.provider}${f.reasoningEffort ? ' · ' + f.reasoningEffort : ''}`)),
+              h('button', { type: 'button', className: 'dsmc-swarm-mini-btn', disabled: i === 0, title: '上移', onClick: () => moveFallback(i, -1) }, '↑'),
+              h('button', { type: 'button', className: 'dsmc-swarm-mini-btn', disabled: i === fallbacks.length - 1, title: '下移', onClick: () => moveFallback(i, 1) }, '↓'),
+              h('button', {
+                type: 'button',
+                className: 'dsmc-swarm-mini-btn',
+                title: '移除回退',
+                onClick: () => onPatch({ fallbacks: fallbacks.filter((_, idx) => idx !== i) }),
+              }, '×'))
+          })) : null,
+        h('div', { className: 'dsmc-swarm-persona' },
+          h('button', {
+            type: 'button',
+            className: 'dsmc-swarm-persona-toggle',
+            'aria-expanded': personaOpen,
+            onClick: () => setPersonaOpen(v => !v),
+          },
+            h(Icon, { name: 'chevron', size: 13, className: 'dsmc-chevron' + (personaOpen ? ' is-open' : '') }),
+            h('span', null, '人设、显示名与职责说明'),
+            role.persona ? h('span', { className: 'dsmc-swarm-field-hint' }, '已自定义人设') : null),
+          personaOpen ? h('div', { className: 'dsmc-swarm-persona-body' },
+            h('div', { className: 'dsmc-swarm-grid2' },
+              h('div', { className: 'dsmc-swarm-field' },
+                h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '显示名称')),
+                h('input', {
+                  type: 'text', maxLength: 256, className: 'dsmc-swarm-input', value: role.label || '',
+                  onChange: (ev) => onPatch({ label: ev.target.value }),
+                })),
+              h('div', { className: 'dsmc-swarm-field' },
+                h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '职责简述')),
+                h('input', {
+                  type: 'text', maxLength: 4096, className: 'dsmc-swarm-input', value: role.description || '', placeholder: '简短描述这个角色的职责',
+                  onChange: (ev) => onPatch({ description: ev.target.value }),
+                }))),
+            h('div', { className: 'dsmc-swarm-field' },
+              h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '人设提示词 (persona)'), h('span', { className: 'dsmc-swarm-field-hint' }, '留空用默认')),
+              h('textarea', {
+                rows: 3, maxLength: 32768, className: 'dsmc-swarm-textarea', value: role.persona || '',
+                placeholder: '自定义系统人设提示（高级，通常保持默认即可）',
+                onChange: (ev) => onPatch({ persona: ev.target.value || undefined }),
+              }))) : null),
+        pickerMode ? h(SwarmModelPicker, {
+          title: pickerMode === 'primary' ? `选择「${role.label || roleId}」主模型` : `为「${role.label || roleId}」添加回退模型`,
+          entries,
+          current: pickerMode === 'primary' ? { provider: role.provider, model: role.model } : undefined,
+          allowInherit: pickerMode === 'primary',
+          onClose: () => setPickerMode(null),
+          onSelect: (entry) => {
+            if (pickerMode === 'primary') {
+              if (!entry) onPatch({ provider: undefined, model: undefined })
+              else onPatch({ provider: entryProviderId(entry), model: entry.model.id })
+            } else if (entry) {
+              onPatch({ fallbacks: [...fallbacks, { provider: entryProviderId(entry), model: entry.model.id }] })
+            }
+            setPickerMode(null)
+          },
+        }) : null,
+      )
+    }
+
+    // Session cache for Swarm panel: survives leaving/re-entering the Swarm tab inside the same
+    // open menu (zero refetch, zero spinner, unsaved draft preserved). Cleared on every menu open
+    // so closing & reopening the picker always reads the latest Swarm configuration.
+    let swarmPanelCache = null
+    function resetSwarmPanelCache() { swarmPanelCache = null }
+    function getSwarmPanelCache() { return swarmPanelCache }
+
+    // Scheme D crossfade via native View Transitions, scoped to .dsmc-main-col only.
+    let swarmVtScopeCount = 0
+    function runSwarmNavTransition(applyChange, targetSwarm) {
+      if (typeof document === 'undefined' || typeof document.startViewTransition !== 'function') {
+        applyChange()
+        return null
+      }
+      let cleaned = false
+      const cleanScope = () => {
+        if (cleaned) return
+        cleaned = true
+        window.clearTimeout(safetyTimer)
+        swarmVtScopeCount = Math.max(0, swarmVtScopeCount - 1)
+        if (swarmVtScopeCount === 0) document.documentElement.classList.remove('dsmc-vt-scope')
+      }
+      swarmVtScopeCount += 1
+      document.documentElement.classList.add('dsmc-vt-scope')
+      const safetyTimer = window.setTimeout(cleanScope, 1500)
+      const flushSync = (ReactDOM && typeof ReactDOM.flushSync === 'function')
+        ? (fn) => ReactDOM.flushSync(fn)
+        : (fn) => fn()
+      let vt = null
+      try {
+        vt = document.startViewTransition(() => {
+          flushSync(() => applyChange())
+          if (!targetSwarm) return undefined
+          // On first uncached entry, hold old snapshot until Swarm data is ready (or timeout),
+          // so the crossfade dissolves straight into the real panel without a skeleton flash.
+          // Never await requestAnimationFrame here (paused during VT DOM update callback).
+          return (async () => {
+            const t0 = performance.now()
+            while (performance.now() - t0 < 650) {
+              const host = document.querySelector('.dsmc-swarm-content')
+              if (host && host.getClientRects().length > 0) {
+                if (host.querySelector('.dsmc-swarm-panel.is-ready') || host.querySelector('.dsmc-swarm-missing, .dsmc-swarm-state-error')) break
+              }
+              await new Promise(r => window.setTimeout(r, 12))
+            }
+          })()
+        })
+        if (vt && vt.finished && typeof vt.finished.then === 'function') {
+          vt.finished.then(cleanScope, cleanScope)
+          if (vt.ready && typeof vt.ready.catch === 'function') vt.ready.catch(() => {})
+          if (vt.updateCallbackDone && typeof vt.updateCallbackDone.catch === 'function') vt.updateCallbackDone.catch(() => {})
+        } else {
+          cleanScope()
+        }
+      } catch (_) {
+        try { applyChange() } catch (__) {}
+        cleanScope()
+      }
+      return vt
+    }
+
+    function SwarmPanel({ sessionId, entries, useProjection, setTeamMode, onClosePanel }) {
+      const cached = getSwarmPanelCache()
+      const [view, setView] = useState(() => (cached ? cached.view : { phase: 'loading', version: '', error: '' }))
+      const [board, setBoard] = useState(() => (cached ? cached.board : null))
+      const [serverLocked, setServerLocked] = useState(() => (cached ? cached.serverLocked : false))
+      const [rolesDraft, setRolesDraft] = useState(() => (cached ? cached.rolesDraft : {}))
+      const [lockIntent, setLockIntent] = useState(() => (cached ? cached.lockIntent : false))
+      const lockNoteRef = useRef(cached ? cached.lockNote || '' : '')
+      const [dirty, setDirty] = useState(() => (cached ? cached.dirty : false))
+      const [presetLib, setPresetLib] = useState(() => (cached ? cached.presetLib : readSwarmPresetLib()))
+      const [draftPresetId, setDraftPresetId] = useState(() => (cached ? cached.draftPresetId || '' : ''))
+      const [presetForm, setPresetForm] = useState(() => (cached ? cached.presetForm || null : null))
+      const [pendingSwitchId, setPendingSwitchId] = useState('')
+      const [newRoleId, setNewRoleId] = useState(() => (cached ? cached.newRoleId || '' : ''))
+      const [runtimeOpen, setRuntimeOpen] = useState(() => (cached ? !!cached.runtimeOpen : false))
+      const [runtimeDraft, setRuntimeDraft] = useState(() => (cached ? cached.runtimeDraft : {}))
+      const [runtimeWarn, setRuntimeWarn] = useState(() => (cached ? cached.runtimeWarn || '' : ''))
+      const [runtimeError, setRuntimeError] = useState('')
+      const [busy, setBusy] = useState('')
+      const [toast, setToast] = useState('')
+      const [panelError, setPanelError] = useState('')
+
+      const swarmArmed = useSyncExternalStore(
+        (cb) => SWARM_BRIDGE.subscribe(cb),
+        () => !!(sessionId && SWARM_BRIDGE.isArmed(sessionId)),
+        () => false,
+      )
+      const teamProjection = typeof useProjection === 'function' ? useProjection('agentTeam') : undefined
+      const teamOn = !!(teamProjection && teamProjection.enabled)
+
+      const roleMap = useMemo(() => {
+        const m = new Map()
+        for (const e of entries || []) {
+          const pid = entryProviderId(e)
+          const mid = e.model?.id
+          if (pid && mid) {
+            const k = `${pid}\n${mid}`
+            if (!m.has(k)) m.set(k, e)
+          }
+        }
+        return m
+      }, [entries])
+
+      useEffect(() => {
+        if (!toast) return undefined
+        const t = window.setTimeout(() => setToast(''), 4200)
+        return () => window.clearTimeout(t)
+      }, [toast])
+
+      const draftTable = useMemo(
+        () => buildDutyTablePayload(rolesDraft, serverLocked ? false : lockIntent === true, lockNoteRef.current || ''),
+        [rolesDraft, lockIntent, serverLocked],
+      )
+
+      const loadAll = async () => {
+        setBusy('load')
+        setPanelError('')
+        try {
+          const health = await checkSwarmHealth()
+          if (!health.installed) {
+            setView({ phase: 'missing', version: '', error: '' })
+            return
+          }
+          if (!health.healthy) {
+            setView({ phase: 'error', version: health.version || '', error: health.error || 'Swarm 服务暂不可用' })
+            return
+          }
+          const [bRes, rtRes] = await Promise.all([fetchSwarmBoard(), fetchSwarmDiskOverrides()])
+          if (!bRes.ok) {
+            if (bRes.status === 404) { setView({ phase: 'missing', version: '', error: '' }); return }
+            setView({ phase: 'error', version: health.version || '', error: bRes.error })
+            return
+          }
+          const b = bRes.board
+          let lib = readSwarmPresetLib()
+          if (lib.presets.length === 0) {
+            const first = {
+              id: newPresetId(),
+              name: '默认编排',
+              table: buildDutyTablePayload(b.roles || {}, b.override?.enabled === true, b.override?.note || ''),
+              updatedAt: Date.now(),
+            }
+            lib = { activeId: first.id, presets: [first] }
+            writeSwarmPresetLib(lib)
+          }
+          const active = lib.presets.find(p => p.id === lib.activeId) || lib.presets[0]
+          const fromPreset = active && active.table?.roles
+          const sourceRoles = fromPreset ? active.table.roles : (b.roles || {})
+          const sLocked = b.override?.enabled === true
+          const targetLock = fromPreset ? (active.table.override?.enabled === true) : sLocked
+          const note = fromPreset ? (active.table.override?.note || '') : (b.override?.note || '')
+          lockNoteRef.current = note
+
+          setBoard(b)
+          setView({ phase: 'ready', version: b.version || health.version || '', error: '' })
+          setServerLocked(sLocked)
+          setRolesDraft(roleDraftsFromSource(sourceRoles))
+          setLockIntent(targetLock)
+          setPresetLib(lib)
+          setDraftPresetId(active ? active.id : '')
+          setDirty(false)
+          setPendingSwitchId('')
+          setPresetForm(null)
+          setRuntimeDraft(runtimeDraftFrom(b.runtime, rtRes.overrides))
+          setRuntimeWarn(rtRes.available
+            ? (rtRes.error ? `读取本地 runtime.json 提示：${rtRes.error}` : '')
+            : '重启一次 DSH 后可读取本机已保存的全部隐藏覆盖项（当前未显示的 3 项按默认值预填）。')
+          setRuntimeError('')
+        } catch (err) {
+          setView({ phase: 'error', version: '', error: err instanceof Error ? err.message : String(err) })
+        } finally {
+          setBusy('')
+        }
+      }
+
+      useEffect(() => {
+        if (!getSwarmPanelCache()) loadAll()
+        // Only fetch when entering an uncached Swarm panel; never poll.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [])
+
+      // Keep session snapshot in sync after every committed render (hooks stay above early returns).
+      useEffect(() => {
+        if (view.phase !== 'ready') return
+        swarmPanelCache = {
+          view,
+          board,
+          serverLocked,
+          rolesDraft,
+          lockIntent,
+          lockNote: lockNoteRef.current,
+          dirty,
+          presetLib,
+          draftPresetId,
+          presetForm,
+          newRoleId,
+          runtimeOpen,
+          runtimeDraft,
+          runtimeWarn,
+        }
+      })
+
+      const persistLib = (lib) => {
+        setPresetLib(lib)
+        const ok = writeSwarmPresetLib(lib)
+        if (!ok) setPanelError('写入本地预设库失败：浏览器存储空间可能已满')
+      }
+
+      const applyPresetToEditor = (p, lib) => {
+        if (!p) return
+        lockNoteRef.current = p.table?.override?.note || ''
+        setRolesDraft(roleDraftsFromSource(p.table?.roles || {}))
+        setLockIntent(p.table?.override?.enabled === true)
+        setDraftPresetId(p.id)
+        const nextLib = { ...lib, activeId: p.id }
+        persistLib(nextLib)
+        setDirty(false)
+        setPresetForm(null)
+        setPendingSwitchId('')
+        setPanelError('')
+      }
+
+      const requestSwitchPreset = (id) => {
+        if (!id || id === draftPresetId) return
+        if (dirty) { setPendingSwitchId(id); return }
+        const p = presetLib.presets.find(x => x.id === id)
+        if (p) applyPresetToEditor(p, presetLib)
+      }
+
+      const patchRole = (roleId, patch) => {
+        setRolesDraft(prev => ({ ...prev, [roleId]: { ...prev[roleId], ...patch } }))
+        setDirty(true)
+        setPanelError('')
+      }
+
+      const removeCustomRole = (roleId) => {
+        if (SWARM_BUILTIN_ROLES.includes(roleId)) return
+        setRolesDraft(prev => {
+          const next = { ...prev }
+          delete next[roleId]
+          return next
+        })
+        setDirty(true)
+        setToast(`已从草稿移除角色「${roleId}」，保存并应用后生效`)
+      }
+
+      const addCustomRole = () => {
+        const raw = newRoleId.trim()
+        const id = cleanCustomRoleId(raw)
+        if (!id || !SWARM_SAFE_ROLE_ID.test(id) || SWARM_RESERVED_IDS.has(id)) {
+          setPanelError('自定义角色 ID 需以字母或数字开头，只能包含字母、数字、- 或 _')
+          return
+        }
+        if (Object.prototype.hasOwnProperty.call(rolesDraft, id)) {
+          setPanelError(`角色「${id}」已存在`)
+          return
+        }
+        setRolesDraft(prev => ({
+          ...prev,
+          [id]: { id, label: id, description: '', fallbacks: [] },
+        }))
+        setNewRoleId('')
+        setDirty(true)
+        setPanelError('')
+        setToast(`已添加角色「${id}」，请为它选择主模型并保存`)
+      }
+
+      const resetDraftToServer = () => {
+        if (!board) return
+        lockNoteRef.current = board.override?.note || ''
+        setRolesDraft(roleDraftsFromSource(board.roles || {}))
+        setLockIntent(board.override?.enabled === true)
+        setDirty(false)
+        setPanelError('')
+      }
+
+      const savePresetAndApply = async () => {
+        if (!board || busy === 'save') return false
+        setBusy('save')
+        setPanelError('')
+        try {
+          const effectiveLock = serverLocked ? false : lockIntent === true
+          const tableForServer = buildDutyTablePayload(rolesDraft, effectiveLock, lockNoteRef.current || '')
+          const tableForPreset = buildDutyTablePayload(rolesDraft, lockIntent === true, lockNoteRef.current || '')
+
+          // Always upsert into a concrete preset so the preset library mirrors what is applied.
+          let lib = presetLib
+          let targetId = draftPresetId || lib.activeId
+          let target = lib.presets.find(p => p.id === targetId)
+          if (!target) {
+            target = { id: newPresetId(), name: `编排 ${lib.presets.length + 1}`, table: tableForPreset, updatedAt: Date.now() }
+            targetId = target.id
+            lib = { activeId: targetId, presets: [...lib.presets, target] }
+          } else {
+            lib = {
+              ...lib,
+              activeId: targetId,
+              presets: lib.presets.map(p => p.id === targetId ? { ...p, table: tableForPreset, updatedAt: Date.now() } : p),
+            }
+          }
+          persistLib(lib)
+          setDraftPresetId(targetId)
+
+          const res = await postSwarmAction({ action: 'set-duty-table', table: tableForServer })
+          const saved = res.table || tableForServer
+          const nextServerLocked = saved.override?.enabled === true
+          setBoard(prev => prev ? { ...prev, roles: saved.roles || tableForServer.roles, override: saved.override } : prev)
+          setServerLocked(nextServerLocked)
+          setRolesDraft(roleDraftsFromSource(saved.roles || tableForServer.roles))
+          if (serverLocked && !nextServerLocked) setLockIntent(false)
+          setDirty(false)
+          setToast(serverLocked && !nextServerLocked ? '已解除锁定、保存当前预设并应用到 Swarm' : '已保存当前预设并应用到 Swarm')
+          return true
+        } catch (err) {
+          setPanelError(err instanceof Error ? err.message : String(err))
+          return false
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const saveRuntime = async () => {
+        if (busy === 'runtime') return
+        setRuntimeError('')
+        let clean
+        try {
+          clean = parseRuntimeInputs(runtimeDraft)
+        } catch (err) {
+          setRuntimeError(err instanceof Error ? err.message : String(err))
+          return
+        }
+        setBusy('runtime')
+        try {
+          await postSwarmAction({ action: 'set-runtime', runtime: clean })
+          setToast('已保存 12 项运行时参数')
+          const bRes = await fetchSwarmBoard()
+          if (bRes.ok) setBoard(prev => prev ? { ...prev, ...bRes.board, roles: prev.roles, override: prev.override } : prev)
+        } catch (err) {
+          setRuntimeError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const submitPresetForm = () => {
+        const mode = presetForm?.mode
+        const val = String(presetForm?.value || '').trim()
+        if (mode === 'rename') {
+          const targetId = presetForm.id
+          const nextName = val || presetLib.presets.find(p => p.id === targetId)?.name || '未命名预设'
+          persistLib({
+            ...presetLib,
+            presets: presetLib.presets.map(p => p.id === targetId ? { ...p, name: nextName.slice(0, 60) } : p),
+          })
+          setPresetForm(null)
+          setToast(`已重命名为「${nextName.slice(0, 60)}」`)
+          return
+        }
+        const name = (val || `预设 ${presetLib.presets.length + 1}`).slice(0, 60)
+        const tableForPreset = buildDutyTablePayload(rolesDraft, lockIntent === true, lockNoteRef.current || '')
+        const p = { id: newPresetId(), name, table: tableForPreset, updatedAt: Date.now() }
+        const lib = { activeId: p.id, presets: [...presetLib.presets, p] }
+        applyPresetToEditor(p, lib)
+        setToast(mode === 'create' ? `已新建预设「${name}」（尚未应用到 Swarm，点上方按钮启用）` : `已另存为预设「${name}」`)
+      }
+
+      const deleteActivePreset = () => {
+        const id = draftPresetId || presetLib.activeId
+        const list = presetLib.presets
+        if (list.length <= 1) {
+          setToast('至少保留一套预设（可直接修改或重命名这套预设）')
+          return
+        }
+        const remaining = list.filter(p => p.id !== id)
+        const nextLib = { activeId: remaining[0].id, presets: remaining }
+        applyPresetToEditor(remaining[0], nextLib)
+        setToast('已删除所选预设')
+      }
+
+      const handleUseSwarm = async () => {
+        if (busy || !sessionId) return
+        setBusy('arm')
+        setPanelError('')
+        let switchedTeam = false
+        try {
+          const serverPayload = buildDutyTablePayload(board?.roles || {}, board?.override?.enabled === true, board?.override?.note || '')
+          const needWrite = dirty || canonicalDutyTable(draftTable) !== canonicalDutyTable(serverPayload)
+          if (needWrite) {
+            setBusy('')
+            const ok = await savePresetAndApply()
+            if (!ok) { setBusy(''); return }
+          }
+          if (teamOn) {
+            if (typeof setTeamMode === 'function') {
+              const r = await setTeamMode(false)
+              if (r && r.ok === false) throw new Error(r.error?.message || '关闭失败')
+            } else {
+              await SWARM_BRIDGE.setTeamEnabled(sessionId, false)
+            }
+            switchedTeam = true
+          }
+          SWARM_BRIDGE.arm(sessionId)
+          onClosePanel?.()
+          window.setTimeout(() => {
+            SWARM_BRIDGE.focusComposer(sessionId)
+            SWARM_BRIDGE.notifySession(
+              sessionId,
+              'info',
+              switchedTeam
+                ? '已关闭智能体团队协作，切换为 Swarm：直接输入目标并回车启动'
+                : 'Swarm 已就绪：直接输入目标回车启动（点左下角 Swarm 选普通模型即可退出）',
+            )
+          }, 80)
+        } catch (err) {
+          setPanelError(err instanceof Error ? err.message : String(err))
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const handleExitSwarm = () => {
+        SWARM_BRIDGE.disarm(sessionId)
+        setToast('已退出 Swarm，本窗口输入框将恢复发送给普通模型')
+      }
+
+      if (view.phase === 'missing') {
+        return h('div', { className: 'dsmc-swarm-panel' },
+          h('div', { className: 'dsmc-swarm-missing' }, '未检测到 Swarm 插件'))
+      }
+      if (view.phase === 'error') {
+        return h('div', { className: 'dsmc-swarm-panel' },
+          h('div', { className: 'dsmc-swarm-state-error' },
+            h('div', { className: 'dsmc-swarm-error-title' }, 'Swarm 插件暂时不可用'),
+            h('div', { className: 'dsmc-swarm-error-text' }, view.error || '未知错误'),
+            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn', onClick: () => loadAll(), disabled: busy === 'load' },
+              busy === 'load' ? '正在重试…' : '重试')))
+      }
+      if (view.phase === 'loading') {
+        const skBar = (w, hPx, extraClass) => h('div', { className: 'dsmc-sk-bar' + (extraClass ? ' ' + extraClass : ''), style: { width: w, height: hPx + 'px' } })
+        return h('div', { className: 'dsmc-swarm-panel is-skeleton', 'aria-busy': 'true', 'aria-label': '正在加载 Swarm 面板骨架' },
+          h('div', { className: 'dsmc-swarm-hero' },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 } },
+              h('div', null, skBar('210px', 16), h('div', { style: { height: 8 } }), skBar('270px', 11)),
+              skBar('96px', 30, 'is-pill'),
+            ),
+          ),
+          h('div', { className: 'dsmc-swarm-section' },
+            skBar('64px', 13),
+            h('div', { style: { display: 'flex', gap: 6, marginTop: 10 } }, skBar('96px', 28, 'is-pill'), skBar('120px', 28, 'is-pill'), skBar('88px', 28, 'is-pill')),
+          ),
+          h('div', { className: 'dsmc-swarm-section' },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, skBar('72px', 13), skBar('56px', 26, 'is-pill')),
+            h('div', { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 9 } },
+              [0, 1, 2, 3].map((i) => h('div', { key: i, className: 'dsmc-swarm-role', style: { opacity: String(1 - i * 0.15) } },
+                h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } }, skBar('52px', 15), skBar('120px', 12), skBar('68px', 16, 'is-pill')),
+                h('div', { style: { marginTop: 12 } }, skBar('160px', 10)),
+                h('div', { style: { marginTop: 7 } }, skBar('230px', 28, 'is-pill')),
+              )),
+            ),
+          ),
+        )
+      }
+
+      const roleIds = [
+        ...SWARM_BUILTIN_ROLES.filter(id => Object.prototype.hasOwnProperty.call(rolesDraft, id)),
+        ...Object.keys(rolesDraft).filter(id => !SWARM_BUILTIN_ROLES.includes(id)),
+      ]
+      const activePresetObj = presetLib.presets.find(p => p.id === draftPresetId) || presetLib.presets.find(p => p.id === presetLib.activeId)
+
+      return h('div', { className: 'dsmc-swarm-panel is-ready', 'data-swarm-ready': '1' },
+        // Top action hero
+        h('div', { className: 'dsmc-swarm-hero' },
+          h('div', { className: 'dsmc-swarm-hero-info' },
+            h('div', { className: 'dsmc-swarm-hero-title' },
+              h('span', { className: 'dsmc-swarm-status-dot' + (swarmArmed ? ' is-on' : '') }),
+              h('span', { className: 'dsmc-swarm-title-text' }, swarmArmed ? 'Swarm 运行中' : 'Swarm 多智能体编排'),
+              view.version ? h('span', { className: 'dsmc-swarm-version' }, `v${view.version}`) : null),
+            h('div', { className: 'dsmc-swarm-hero-sub' }, swarmArmed
+              ? '关闭本窗口后，在输入框正常打字回车即自动启动 Swarm；换回普通模型即可退出。'
+              : '点「使用 Swarm」后关闭本窗口，在输入框正常打字回车即启动（默认用当前预设，不弹选择框）。')),
+          h('div', { className: 'dsmc-swarm-hero-actions' },
+            h('button', {
+              type: 'button',
+              className: 'dsmc-swarm-board-link',
+              onClick: () => {
+                onClosePanel?.()
+                SWARM_BRIDGE.openNativeBoard(sessionId)
+              },
+              title: '关闭本窗口并打开聊天页原生的 Swarm 看板标签',
+            }, '原版看板'),
+            swarmArmed
+              ? h('button', { type: 'button', className: 'dsmc-swarm-primary-btn is-exit', onClick: handleExitSwarm, 'data-swarm-exit': '1' }, '退出 Swarm · 恢复普通模型')
+              : h('button', { type: 'button', className: 'dsmc-swarm-primary-btn', onClick: handleUseSwarm, disabled: !!busy, 'data-swarm-use': '1' }, busy === 'arm' ? '正在启用…' : '使用 Swarm'))),
+
+        toast ? h('div', { className: 'dsmc-swarm-toast', role: 'status' }, toast) : null,
+        panelError ? h('div', { className: 'dsmc-error dsmc-swarm-panel-error', role: 'alert' }, panelError) : null,
+
+        // Preset bar
+        h('div', { className: 'dsmc-swarm-section' },
+          h('div', { className: 'dsmc-swarm-section-head is-preset' },
+            h('span', { className: 'dsmc-swarm-section-title' }, '预设编排'),
+            h('div', { className: 'dsmc-swarm-preset-tools' },
+              h('select', {
+                className: 'dsmc-swarm-select dsmc-swarm-preset-select',
+                value: draftPresetId || activePresetObj?.id || '',
+                onChange: (ev) => requestSwitchPreset(ev.target.value),
+                'data-preset-select': '1',
+              }, presetLib.presets.map(p => h('option', { key: p.id, value: p.id }, p.name))),
+              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPresetForm({ mode: 'create', value: '' }), title: '以当前面板配置新建一套预设' }, '新建'),
+              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPresetForm({ mode: 'saveAs', value: (activePresetObj?.name || '预设') + ' 副本' }) }, '另存为'),
+              h('button', {
+                type: 'button', className: 'dsmc-swarm-secondary-btn is-sm',
+                onClick: () => setPresetForm({ mode: 'rename', id: draftPresetId || activePresetObj?.id, value: activePresetObj?.name || '' }),
+              }, '重命名'),
+              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: deleteActivePreset }, '删除'))),
+
+          presetForm ? h('div', { className: 'dsmc-swarm-inline-form' },
+            h('input', {
+              type: 'text',
+              maxLength: 60,
+              autoFocus: true,
+              className: 'dsmc-swarm-input',
+              placeholder: presetForm.mode === 'rename' ? '输入新名称' : '预设名称，如：免费省钱 / 旗舰高质量',
+              value: presetForm.value,
+              onChange: (ev) => setPresetForm({ ...presetForm, value: ev.target.value }),
+              onKeyDown: (ev) => {
+                ev.stopPropagation()
+                if (ev.key === 'Enter') { ev.preventDefault(); submitPresetForm() }
+                if (ev.key === 'Escape') { ev.preventDefault(); setPresetForm(null) }
+              },
+            }),
+            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: submitPresetForm }, '确定'),
+            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPresetForm(null) }, '取消')) : null,
+
+          pendingSwitchId ? h('div', { className: 'dsmc-swarm-inline-confirm' },
+            h('span', null, '当前有未保存修改，切换预设将丢弃这些修改。'),
+            h('div', { className: 'dsmc-swarm-inline-form-actions' },
+              h('button', {
+                type: 'button', className: 'dsmc-swarm-secondary-btn is-sm',
+                onClick: () => {
+                  const p = presetLib.presets.find(x => x.id === pendingSwitchId)
+                  if (p) applyPresetToEditor(p, presetLib)
+                },
+              }, '放弃修改并切换'),
+              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPendingSwitchId('') }, '取消'))) : null,
+
+          h('div', { className: 'dsmc-swarm-lock-row' },
+            h('label', { className: 'dsmc-swarm-check-label' },
+              h('input', {
+                type: 'checkbox',
+                checked: serverLocked ? false : lockIntent,
+                disabled: serverLocked,
+                onChange: (ev) => { setLockIntent(ev.target.checked); setDirty(true) },
+                'data-lock-checkbox': '1',
+              }),
+              h('span', null, '锁定此分工表（override）')),
+            serverLocked
+              ? h('span', { className: 'dsmc-swarm-lock-warn' }, '当前已锁定：按 Swarm 原版规则，点保存会自动先解锁再写入。')
+              : h('span', { className: 'dsmc-swarm-field-hint' }, '勾选后锁定表不可被直接覆盖，需先解锁'))),
+
+        // Roles
+        h('div', { className: 'dsmc-swarm-section' },
+          h('div', { className: 'dsmc-swarm-section-head' },
+            h('div', { className: 'dsmc-swarm-section-title-wrap' },
+              h('span', { className: 'dsmc-swarm-section-title' }, `角色分工（${roleIds.length}）`),
+              dirty ? h('span', { className: 'dsmc-swarm-dirty-badge' }, '有未保存修改') : null),
+            h('div', { className: 'dsmc-swarm-preset-tools' },
+              dirty ? h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: resetDraftToServer }, '还原生效配置') : null,
+              h('button', {
+                type: 'button',
+                className: 'dsmc-swarm-secondary-btn is-primary-ghost',
+                onClick: savePresetAndApply,
+                disabled: !!busy,
+                'data-save-apply': '1',
+              }, busy === 'save' ? '正在保存…' : (serverLocked ? '解锁、保存并应用' : '保存预设并应用')))),
+
+          roleIds.map(id => h(SwarmRoleCard, {
+            key: id,
+            roleId: id,
+            role: rolesDraft[id],
+            entries,
+            roleMap,
+            onPatch: (patch) => patchRole(id, patch),
+            onRemove: SWARM_BUILTIN_ROLES.includes(id) ? null : () => removeCustomRole(id),
+          })),
+
+          h('div', { className: 'dsmc-swarm-add-role' },
+            h('input', {
+              type: 'text',
+              maxLength: 128,
+              className: 'dsmc-swarm-input',
+              placeholder: '新增自定义角色 ID（如 writer、debugger）',
+              value: newRoleId,
+              onChange: (ev) => setNewRoleId(ev.target.value),
+              onKeyDown: (ev) => {
+                ev.stopPropagation()
+                if (ev.key === 'Enter') { ev.preventDefault(); addCustomRole() }
+              },
+            }),
+            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: addCustomRole, 'data-add-role': '1' }, '添加角色'))),
+
+        // Runtime parameters
+        h('div', { className: 'dsmc-swarm-section' },
+          h('div', { className: 'dsmc-swarm-section-head' },
+            h('button', {
+              type: 'button',
+              className: 'dsmc-swarm-collapse-toggle',
+              'aria-expanded': runtimeOpen,
+              onClick: () => setRuntimeOpen(v => !v),
+              'data-runtime-toggle': '1',
+            },
+              h(Icon, { name: 'chevron', size: 14, className: 'dsmc-chevron' + (runtimeOpen ? ' is-open' : '') }),
+              h('span', { className: 'dsmc-swarm-section-title' }, '运行时参数（并发 / 重试 / 超时 12 项）')),
+            runtimeOpen ? h('button', {
+              type: 'button',
+              className: 'dsmc-swarm-secondary-btn is-primary-ghost',
+              onClick: saveRuntime,
+              disabled: !!busy,
+              'data-save-runtime': '1',
+            }, busy === 'runtime' ? '保存中…' : '保存运行时参数') : null),
+          runtimeOpen ? h('div', { className: 'dsmc-swarm-runtime-body' },
+            runtimeError ? h('div', { className: 'dsmc-error' }, runtimeError) : null,
+            h('div', { className: 'dsmc-swarm-grid2' },
+              SWARM_RUNTIME_FIELDS.map(f => h('div', { key: f.key, className: 'dsmc-swarm-field' },
+                h('div', { className: 'dsmc-swarm-field-label' },
+                  h('span', null, f.label),
+                  h('span', { className: 'dsmc-swarm-field-hint' }, `默认 ${f.def}`)),
+                h('input', {
+                  type: 'number',
+                  min: f.min,
+                  max: f.max,
+                  step: f.step,
+                  className: 'dsmc-swarm-input',
+                  value: runtimeDraft[f.key] ?? '',
+                  onChange: (ev) => setRuntimeDraft(prev => ({ ...prev, [f.key]: ev.target.value })),
+                  'data-runtime-key': f.key,
+                }),
+                h('div', { className: 'dsmc-swarm-field-range' }, `范围 ${f.min} – ${f.max}（留空恢复默认）`)))),
+            runtimeWarn ? h('div', { className: 'dsmc-swarm-runtime-note' }, runtimeWarn) : null) : null,
+        ),
+      )
     }
 
 /* ---------- Rendering: rows, detail, advisor, compare, picker ---------- */
@@ -4536,6 +6055,12 @@ window.__ModuleLoader__.load({
         () => directory.getSnapshot(),
       )
       const bench = useSyncExternalStore(subscribeBench, getBenchSnapshot)
+      const sessionId = props.sessionId || ''
+      const swarmArmed = useSyncExternalStore(
+        fn => SWARM_BRIDGE.subscribe(fn),
+        () => !!(sessionId && SWARM_BRIDGE.isArmed(sessionId)),
+        () => false,
+      )
 
       const [open, setOpen] = useState(false)
       const [catalogReady, setCatalogReady] = useState(false)
@@ -4865,6 +6390,7 @@ window.__ModuleLoader__.load({
         probeJobRef.current = null
         setProbeJob(null)
         setProbeScopeKeys([])
+        resetSwarmPanelCache()
         setOpen(false)
         setDetailKey(null)
         setAdvisorOpen(false)
@@ -5202,6 +6728,8 @@ window.__ModuleLoader__.load({
         tipTargetRef.current = null
         setTipValue(null)
         setCatalogReady(true)
+        resetSwarmPanelCache()
+        if (sessionId && SWARM_BRIDGE.isArmed(sessionId)) setNav('all')
         updatePosition()
         setOpen(true)
         loadProbeState()
@@ -5289,6 +6817,7 @@ window.__ModuleLoader__.load({
             const level = (targetReasoning?.efforts || []).find(x => String(x.id) === String(reasoningEffort))
             rememberEffort(entry.key, reasoningEffort, level?.name, false)
           }
+          if (sessionId && SWARM_BRIDGE.isArmed(sessionId)) SWARM_BRIDGE.disarm(sessionId)
           pushRecent(entry.key)
           closePanel()
         } catch (error) {
@@ -5363,14 +6892,29 @@ window.__ModuleLoader__.load({
 
       const visibleNav = NAV_ITEMS.filter(item => {
         if (item.type === 'separator') return true
-        if (item.key === 'all') return true
+        if (item.key === 'all' || item.key === 'swarm') return true
         return (counts[item.key] || 0) > 0
       })
+      const isSwarmNav = nav === 'swarm'
 
+      // Fixed outer menu geometry: matches 「我的 API」 height (460px content / 482px outer box on desktop).
+      // Small windows clamp by exact outer pixel room (keeping 12px viewport margin and 8px trigger gap),
+      // accounting for the 22px content-box padding+border chrome so menu never pokes above screen top.
+      const fixedOuterAvail = pos
+        ? (pos.bottom !== undefined
+          ? (window.innerHeight - pos.bottom) - 12
+          : window.innerHeight - pos.top - 12)
+        : 560
+      const fixedMenuContentH = Math.max(180, Math.min(460, fixedOuterAvail - 22, pos ? pos.maxHeight : 460))
       const menuStyle = pos ? {
         right: pos.right,
         width: pos.width,
-        maxHeight: pos.maxHeight,
+        transformOrigin: pos.bottom !== undefined ? 'bottom right' : 'top right',
+        height: fixedMenuContentH,
+        minHeight: fixedMenuContentH,
+        maxHeight: fixedMenuContentH,
+        '--dsmc-fixed-detail-w': (pos.width + 20) + 'px',
+        '--dsmc-fixed-detail-h': (fixedMenuContentH + 20) + 'px',
         ...(pos.bottom !== undefined ? { bottom: pos.bottom } : {}),
         ...(pos.top !== undefined ? { top: pos.top } : {}),
       } : { visibility: 'hidden' }
@@ -5442,9 +6986,15 @@ window.__ModuleLoader__.load({
         setTipValue(null)
       }
 
-      const selectNav = (key) => {
-        if (key === nav && !folder && !brandFolder) return
+      const applyNavChange = (key) => {
         saveScroll()
+        if (key === 'swarm' || nav === 'swarm') {
+          setFilters({})
+          setFiltersOpen(false)
+          setDetailKey(null)
+          setCompareOpen(false)
+          setAdvisorOpen(false)
+        }
         setNav(key)
         setQuery('')
         setFolder(null)
@@ -5454,6 +7004,16 @@ window.__ModuleLoader__.load({
         setAdvisorOpen(false)
         setKbIndex(0)
         setTipValue(null)
+      }
+
+      const selectNav = (key) => {
+        if (key === nav && !folder && !brandFolder) return
+        // Scheme D crossfade applies only to entering or leaving Swarm; other category switches keep native behavior.
+        if (key === 'swarm' || nav === 'swarm') {
+          runSwarmNavTransition(() => applyNavChange(key), key === 'swarm')
+          return
+        }
+        applyNavChange(key)
       }
 
       const setViewModeForNav = (targetNav, mode) => {
@@ -5497,6 +7057,7 @@ window.__ModuleLoader__.load({
           }
           return
         }
+        if (isSwarmNav) return
         if (key === '/' && !typing) {
           event.preventDefault()
           focusSearch()
@@ -5656,25 +7217,29 @@ window.__ModuleLoader__.load({
         h('button', {
           ref: triggerRef,
           type: 'button',
-          className: `dsmc-trigger${triggerHealthDot ? ' has-health-warn' : ''}`,
+          className: `dsmc-trigger${swarmArmed ? ' is-swarm-active' : triggerHealthDot ? ' has-health-warn' : ''}`,
           disabled: locked,
-          title: triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle,
+          title: swarmArmed
+            ? 'Swarm 多智能体编排已启用：在输入框直接打字回车启动；点我选择普通模型即可退出'
+            : (triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle),
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           onClick: () => open ? closePanel() : openMenu(),
         },
           h('span', { className: 'dsmc-trigger-mark' },
-            currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
-            triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
+            swarmArmed
+              ? h(Icon, { name: 'swarm', size: 16 })
+              : currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
+            !swarmArmed && triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
           ),
-          h('span', { className: 'dsmc-trigger-name' }, triggerName),
-          triggerEffort ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
+          h('span', { className: 'dsmc-trigger-name' }, swarmArmed ? 'Swarm' : triggerName),
+          triggerEffort && !swarmArmed ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
           h(Icon, { name: 'chevron', size: 13, className: `dsmc-chevron${open ? ' is-open' : ''}` }),
         ),
         open && ReactDOM.createPortal(
           h('div', {
             ref: menuRef,
-            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}`,
+            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}${isSwarmNav ? ' is-swarm' : ''}`,
             style: menuStyle,
             role: 'dialog',
             onKeyDown: handleMenuKeyDown,
@@ -5682,7 +7247,7 @@ window.__ModuleLoader__.load({
             onMouseLeave: handleMenuMouseLeave,
             onFocus: handleMenuMouseOver,
             onBlur: () => setTipValue(null),
-            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : '分类模型选择器',
+            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : isSwarmNav ? 'Swarm 编排设置' : '分类模型选择器',
           },
             detailEntry
               ? h(React.Fragment, null,
@@ -5722,7 +7287,7 @@ window.__ModuleLoader__.load({
                   }),
                 )
               : h(React.Fragment, null,
-                h('div', { className: 'dsmc-search' },
+                !isSwarmNav ? h('div', { className: 'dsmc-search' },
                   h(Icon, { name: 'search', size: 15, className: 'dsmc-search-icon' }),
                   h('input', {
                     ref: searchRef,
@@ -5785,8 +7350,8 @@ window.__ModuleLoader__.load({
                       : h(Icon, { name: 'probe', size: 13 }),
                     h('span', { className: 'dsmc-probe-btn-text' }, probeRunning ? `检测中 ${probeJob.done}/${probeJob.total}` : '探测'),
                   ),
-                ),
-                filtersOpen
+                ) : null,
+                !isSwarmNav && filtersOpen
                   ? h('div', { className: 'dsmc-filter-panel' },
                     h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
                       FILTER_DEFS.map(def => h('button', {
@@ -5831,7 +7396,7 @@ window.__ModuleLoader__.load({
                     }),
                   )
                   : null,
-                bench.status === 'error' && !filtersOpen
+                !isSwarmNav && bench.status === 'error' && !filtersOpen
                   ? h('button', {
                     type: 'button',
                     className: 'dsmc-bench-alert',
@@ -5842,8 +7407,8 @@ window.__ModuleLoader__.load({
                     h('span', null, `榜单暂未更新，使用${bench.liveAt ? '上次数据' : '内置基线'} · 点击重试`),
                   )
                   : null,
-                errorNode,
-                noticeNode,
+                !isSwarmNav ? errorNode : null,
+                !isSwarmNav ? noticeNode : null,
                 h('div', { className: 'dsmc-body' },
                   h('nav', { className: 'dsmc-nav', 'aria-label': '模型分类' },
                     visibleNav.map((item, index) => item.type === 'separator'
@@ -5856,10 +7421,20 @@ window.__ModuleLoader__.load({
                       },
                         h(Icon, { name: item.icon, size: 15 }),
                         h('span', { className: 'dsmc-nav-label' }, item.label),
-                        h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0),
+                        item.key !== 'swarm' ? h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0) : null,
                       )),
                   ),
                   h('div', { className: 'dsmc-main-col' },
+                    isSwarmNav
+                      ? h('div', { ref: contentRef, className: 'dsmc-content dsmc-swarm-content' },
+                        h(SwarmPanel, {
+                          sessionId,
+                          entries,
+                          useProjection: props.useProjection,
+                          setTeamMode: props.setTeamMode,
+                          onClosePanel: closePanel,
+                        }))
+                      : h(React.Fragment, null,
                     showRecentBar
                       ? h('div', { className: 'dsmc-recent-bar', role: 'group', 'aria-label': '最近使用' },
                         h('span', { className: 'dsmc-recent-label' }, '最近'),
@@ -6039,9 +7614,10 @@ window.__ModuleLoader__.load({
                             ),
                         ),
                     ),
+                      ),
                   ),
                 ),
-                compareItems.length > 0
+                !isSwarmNav && compareItems.length > 0
                   ? h('div', { className: 'dsmc-compare-tray' },
                     h('div', { className: 'dsmc-tray-chips' },
                       compareItems.map(({ entry }) => h('span', { key: entry.key, className: 'dsmc-tray-chip' },
@@ -6081,7 +7657,7 @@ window.__ModuleLoader__.load({
                     ),
                   )
                   : null,
-                h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
+                !isSwarmNav ? h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
                   effortChoices.length > 0 && currentEntry
                     ? h(React.Fragment, null,
                       h('span', { className: 'dsmc-footer-label' }, '推理强度'),
@@ -6095,14 +7671,14 @@ window.__ModuleLoader__.load({
                     )
                     : null,
                   teamOrbNode,
-                ),
-                h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
+                ) : null,
+                !isSwarmNav ? h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '↑↓'), '选择'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Enter'), '使用'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '→'), '详情'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Alt M'), '唤起'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), '关闭'),
-                ),
+                ) : null,
               ),
           ),
           document.body,
@@ -7082,6 +8658,314 @@ body[data-ds-dark-theme] .dsmc-footer-label{color:rgba(235,238,248,.66);}
 body[data-ds-dark-theme] .dsmc-filter-chip{color:rgba(235,238,248,.8);}
 body[data-ds-dark-theme] .dsmc-folder-name{color:#f3f4f8;}
 body[data-ds-dark-theme] .dsmc-folder-tip,body[data-ds-dark-theme] .dsmc-view-bar-text{color:rgba(235,238,248,.55);}
+/* Swarm 编排联动（无高光 / 无发光 / 纯实色高对比） */
+.dsmc-trigger.is-swarm-active{color:#6a55e0;font-weight:600;background:rgba(109,90,230,.09);}
+.dsmc-trigger.is-swarm-active:hover:not(:disabled){color:#5944d6;background:rgba(109,90,230,.15);}
+.dsmc-trigger.is-swarm-active .dsmc-trigger-mark{color:#6a55e0;}
+.dsmc-swarm-content{overflow-y:auto;}
+.dsmc-swarm-panel{display:flex;flex-direction:column;gap:10px;padding:2px 4px 6px 2px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1d1d1f);}
+.dsmc-swarm-missing{padding:26px 10px;color:rgba(60,60,67,.46);font-size:12.5px;line-height:20px;}
+body[data-ds-dark-theme] .dsmc-swarm-missing{color:rgba(235,238,248,.45);}
+.dsmc-swarm-loading{display:flex;align-items:center;gap:8px;padding:30px 10px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-size:12.5px;}
+.dsmc-swarm-state-error{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:18px 12px;border:.5px solid rgba(220,70,70,.22);border-radius:12px;background:rgba(220,70,70,.05);}
+.dsmc-swarm-error-title{font-size:13px;font-weight:650;color:#d94848;}
+.dsmc-swarm-error-text{font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));word-break:break-word;}
+.dsmc-swarm-hero{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 13px;border:.5px solid rgba(15,23,42,.1);border-radius:13px;background:#ffffff;}
+body[data-ds-dark-theme] .dsmc-swarm-hero{border-color:rgba(255,255,255,.1);background:#26262d;}
+.dsmc-swarm-hero-info{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px;}
+.dsmc-swarm-hero-title{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:650;color:#1f2330;}
+body[data-ds-dark-theme] .dsmc-swarm-hero-title{color:#f2f3f8;}
+.dsmc-swarm-status-dot{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:#2fb56d;}
+.dsmc-swarm-status-dot.is-on{background:#6d5ae6;}
+.dsmc-swarm-version{font-size:10.5px;font-weight:500;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
+.dsmc-swarm-hero-sub{font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));word-break:break-word;}
+body[data-ds-dark-theme] .dsmc-swarm-hero-sub{color:rgba(235,238,248,.66);}
+.dsmc-swarm-hero-actions{flex:0 0 auto;display:flex;align-items:center;gap:9px;}
+.dsmc-swarm-board-link{padding:5px 4px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));font-family:inherit;font-size:12px;cursor:pointer;border-radius:6px;white-space:nowrap;}
+.dsmc-swarm-board-link:hover{color:#6a55e0;text-decoration:underline;}
+.dsmc-swarm-primary-btn{height:34px;padding:0 15px;border:0;border-radius:9px;background:#6d5ae6;color:#fff;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .1s linear;}
+.dsmc-swarm-primary-btn:hover:not(:disabled){background:#5d49db;}
+.dsmc-swarm-primary-btn:disabled{opacity:.6;cursor:default;}
+.dsmc-swarm-primary-btn.is-exit{background:rgba(109,90,230,.12);color:#5d49db;box-shadow:inset 0 0 0 1px rgba(109,90,230,.42);}
+.dsmc-swarm-primary-btn.is-exit:hover{background:rgba(109,90,230,.19);}
+body[data-ds-dark-theme] .dsmc-swarm-primary-btn.is-exit{background:#3a335f;color:#d9d1ff;box-shadow:inset 0 0 0 1px rgba(155,140,255,.38);}
+body[data-ds-dark-theme] .dsmc-swarm-primary-btn.is-exit:hover{background:#463e72;}
+.dsmc-swarm-toast{padding:7px 11px;border-radius:9px;background:rgba(109,90,230,.1);color:#5a46d8;font-size:11.5px;line-height:16px;}
+body[data-ds-dark-theme] .dsmc-swarm-toast{background:#312b52;color:#cbbfff;}
+.dsmc-swarm-panel-error{margin:0;}
+.dsmc-swarm-section{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border:.5px solid rgba(15,23,42,.1);border-radius:13px;background:#fafbfe;}
+body[data-ds-dark-theme] .dsmc-swarm-section{border-color:rgba(255,255,255,.1);background:#1f1f25;}
+.dsmc-swarm-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.dsmc-swarm-section-title-wrap{display:inline-flex;align-items:center;gap:7px;}
+.dsmc-swarm-section-title{font-size:12.5px;font-weight:650;color:#232734;}
+body[data-ds-dark-theme] .dsmc-swarm-section-title{color:#eef0f7;}
+.dsmc-swarm-dirty-badge{padding:1px 7px;border-radius:999px;background:rgba(218,142,30,.14);color:#a56812;font-size:10.5px;font-weight:600;line-height:16px;}
+body[data-ds-dark-theme] .dsmc-swarm-dirty-badge{background:rgba(230,164,48,.16);color:#f2bc5c;}
+.dsmc-swarm-section-head.is-preset{flex-wrap:nowrap;}
+.dsmc-swarm-preset-tools{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;min-width:0;}
+.dsmc-swarm-preset-select{flex:0 1 138px;width:138px;min-width:90px;max-width:150px;height:26px;font-size:11.5px;}
+.dsmc-swarm-secondary-btn{height:30px;padding:0 11px;border:.5px solid rgba(15,23,42,.14);border-radius:8px;background:#fff;color:#262a38;font-family:inherit;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;}
+.dsmc-swarm-secondary-btn:hover:not(:disabled){background:#f3f2ff;border-color:rgba(109,90,230,.35);color:#5d49db;}
+.dsmc-swarm-secondary-btn:disabled{opacity:.55;cursor:default;}
+.dsmc-swarm-secondary-btn.is-sm{height:26px;padding:0 8px;font-size:11.5px;border-radius:7px;}
+.dsmc-swarm-secondary-btn.is-primary-ghost{border-color:rgba(109,90,230,.4);background:rgba(109,90,230,.07);color:#5d49db;font-weight:600;}
+.dsmc-swarm-secondary-btn.is-primary-ghost:hover:not(:disabled){background:rgba(109,90,230,.14);}
+body[data-ds-dark-theme] .dsmc-swarm-secondary-btn{border-color:rgba(255,255,255,.14);background:#2d2d35;color:#eceef6;}
+body[data-ds-dark-theme] .dsmc-swarm-secondary-btn:hover:not(:disabled){background:#383447;border-color:rgba(155,140,255,.4);color:#d7ceff;}
+body[data-ds-dark-theme] .dsmc-swarm-secondary-btn.is-primary-ghost{background:#332c55;border-color:rgba(155,140,255,.38);color:#d6cdff;}
+body[data-ds-dark-theme] .dsmc-swarm-secondary-btn.is-primary-ghost:hover:not(:disabled){background:#40396a;}
+.dsmc-swarm-input,.dsmc-swarm-select,.dsmc-swarm-textarea{width:100%;min-width:0;height:32px;padding:0 9px;border:.5px solid rgba(15,23,42,.14);border-radius:8px;background:#fff;color:#20242f;font-family:inherit;font-size:12px;line-height:30px;outline:none;box-sizing:border-box;transition:border-color .12s linear;}
+.dsmc-swarm-textarea{height:auto;min-height:68px;padding:7px 9px;line-height:17px;resize:vertical;}
+.dsmc-swarm-input:focus,.dsmc-swarm-select:focus,.dsmc-swarm-textarea:focus{border-color:#6d5ae6;}
+.dsmc-swarm-input:disabled,.dsmc-swarm-select:disabled{opacity:.55;}
+body[data-ds-dark-theme] .dsmc-swarm-input,body[data-ds-dark-theme] .dsmc-swarm-select,body[data-ds-dark-theme] .dsmc-swarm-textarea{background:#2b2b33;border-color:rgba(255,255,255,.15);color:#f2f3f8;}
+body[data-ds-dark-theme] .dsmc-swarm-input:focus,body[data-ds-dark-theme] .dsmc-swarm-select:focus,body[data-ds-dark-theme] .dsmc-swarm-textarea:focus{border-color:#9b8cff;}
+.dsmc-swarm-inline-form{display:flex;align-items:center;gap:6px;}
+.dsmc-swarm-inline-form .dsmc-swarm-input{flex:1 1 auto;}
+.dsmc-swarm-inline-confirm{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(218,142,30,.1);color:#8d5b10;font-size:11.5px;}
+body[data-ds-dark-theme] .dsmc-swarm-inline-confirm{background:rgba(230,164,48,.12);color:#f0c070;}
+.dsmc-swarm-inline-form-actions{display:inline-flex;gap:5px;flex:0 0 auto;}
+.dsmc-swarm-lock-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11.5px;}
+.dsmc-swarm-check-label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#252938;user-select:none;}
+body[data-ds-dark-theme] .dsmc-swarm-check-label{color:#e6e8f2;}
+.dsmc-swarm-check-label input{margin:0;accent-color:#6d5ae6;}
+.dsmc-swarm-lock-warn{color:#b07514;font-size:11.5px;}
+body[data-ds-dark-theme] .dsmc-swarm-lock-warn{color:#f0b95b;}
+.dsmc-swarm-field-hint{font-size:10.5px;font-weight:400;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
+body[data-ds-dark-theme] .dsmc-swarm-field-hint{color:rgba(235,238,248,.48);}
+.dsmc-swarm-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+.dsmc-swarm-field{display:flex;flex-direction:column;gap:4px;min-width:0;}
+.dsmc-swarm-field-label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;font-weight:550;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.78));}
+body[data-ds-dark-theme] .dsmc-swarm-field-label{color:rgba(235,238,248,.78);}
+.dsmc-swarm-field-range{font-size:10px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));}
+body[data-ds-dark-theme] .dsmc-swarm-field-range{color:rgba(235,238,248,.42);}
+.dsmc-swarm-model-btn{display:flex;align-items:center;gap:8px;width:100%;min-width:0;height:42px;padding:0 9px;border:.5px solid rgba(15,23,42,.14);border-radius:9px;background:#fff;color:#20242f;font-family:inherit;text-align:left;cursor:pointer;}
+.dsmc-swarm-model-btn:hover{border-color:rgba(109,90,230,.5);background:#faf9ff;}
+.dsmc-swarm-model-btn.is-inherit{color:rgba(60,60,67,.58);}
+body[data-ds-dark-theme] .dsmc-swarm-model-btn{background:#2b2b33;border-color:rgba(255,255,255,.15);color:#f2f3f8;}
+body[data-ds-dark-theme] .dsmc-swarm-model-btn:hover{border-color:rgba(155,140,255,.5);background:#31303d;}
+body[data-ds-dark-theme] .dsmc-swarm-model-btn.is-inherit{color:rgba(235,238,248,.55);}
+.dsmc-swarm-model-btn-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;}
+.dsmc-swarm-model-btn-name{font-size:12px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dsmc-swarm-model-btn-sub{font-size:10px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body[data-ds-dark-theme] .dsmc-swarm-model-btn-sub{color:rgba(235,238,248,.48);}
+.dsmc-swarm-fallback-mark{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;background:rgba(109,90,230,.1);color:#6a55e0;font-size:12px;font-weight:600;}
+.dsmc-swarm-fallback-mark.is-sm{width:20px;height:20px;font-size:10px;border-radius:5px;}
+.dsmc-swarm-add-btn{height:32px;border:.5px dashed rgba(109,90,230,.4);border-radius:8px;background:rgba(109,90,230,.04);color:#5d49db;font-family:inherit;font-size:11.5px;font-weight:550;cursor:pointer;}
+.dsmc-swarm-add-btn:hover:not(:disabled){background:rgba(109,90,230,.1);}
+.dsmc-swarm-add-btn:disabled{opacity:.5;cursor:default;}
+.dsmc-swarm-add-btn-inline{height:24px;padding:0 9px;border:.5px dashed rgba(109,90,230,.42);border-radius:6px;background:transparent;color:#5d49db;font-family:inherit;font-size:11px;font-weight:550;cursor:pointer;white-space:nowrap;}
+.dsmc-swarm-add-btn-inline:hover:not(:disabled){background:rgba(109,90,230,.08);border-style:solid;}
+.dsmc-swarm-add-btn-inline:disabled{opacity:.45;cursor:default;}
+body[data-ds-dark-theme] .dsmc-swarm-add-btn-inline{border-color:rgba(155,140,255,.38);color:#cbbfff;}
+body[data-ds-dark-theme] .dsmc-swarm-add-btn-inline:hover:not(:disabled){background:rgba(155,140,255,.12);}
+.dsmc-swarm-fb-field{gap:6px;}
+.dsmc-swarm-fb-item{padding:5px 8px;background:rgba(15,23,42,.035);border:.5px solid rgba(15,23,42,.05);}
+body[data-ds-dark-theme] .dsmc-swarm-add-btn{border-color:rgba(155,140,255,.35);background:rgba(155,140,255,.06);color:#cbbfff;}
+.dsmc-swarm-role{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border:.5px solid rgba(15,23,42,.1);border-radius:11px;background:#ffffff;}
+body[data-ds-dark-theme] .dsmc-swarm-role{background:#282830;border-color:rgba(255,255,255,.11);}
+.dsmc-swarm-role-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.dsmc-swarm-role-title{display:inline-flex;align-items:center;gap:7px;min-width:0;}
+.dsmc-swarm-role-name{font-size:12.5px;font-weight:650;color:#1e2230;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body[data-ds-dark-theme] .dsmc-swarm-role-name{color:#f2f3f8;}
+.dsmc-swarm-mono-tag{font-size:10px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));background:rgba(60,60,67,.06);padding:0 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
+body[data-ds-dark-theme] .dsmc-swarm-mono-tag{background:rgba(255,255,255,.08);color:rgba(235,238,248,.58);}
+.dsmc-swarm-link-btn{padding:0;border:0;background:transparent;color:#5d49db;font-family:inherit;font-size:11px;cursor:pointer;}
+.dsmc-swarm-link-btn:hover{text-decoration:underline;}
+.dsmc-swarm-link-btn.is-danger{color:#d94848;}
+.dsmc-swarm-fb-list{display:flex;flex-direction:column;gap:4px;}
+.dsmc-swarm-fb-item{display:flex;align-items:center;gap:7px;padding:4px 7px;border-radius:7px;background:rgba(60,60,67,.045);}
+body[data-ds-dark-theme] .dsmc-swarm-fb-item{background:rgba(255,255,255,.05);}
+.dsmc-swarm-fb-idx{width:14px;font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-variant-numeric:tabular-nums;}
+.dsmc-swarm-fb-text{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:6px;overflow:hidden;}
+.dsmc-swarm-fb-name{font-size:11.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#252938;}
+body[data-ds-dark-theme] .dsmc-swarm-fb-name{color:#eef0f7;}
+.dsmc-swarm-fb-prov{font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body[data-ds-dark-theme] .dsmc-swarm-fb-prov{color:rgba(235,238,248,.5);}
+.dsmc-swarm-mini-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));font-size:12px;line-height:1;cursor:pointer;}
+.dsmc-swarm-mini-btn:hover:not(:disabled){background:rgba(109,90,230,.12);color:#5d49db;}
+.dsmc-swarm-mini-btn:disabled{opacity:.3;cursor:default;}
+.dsmc-swarm-persona{border-top:.5px solid rgba(15,23,42,.06);padding-top:6px;}
+body[data-ds-dark-theme] .dsmc-swarm-persona{border-top-color:rgba(255,255,255,.07);}
+.dsmc-swarm-persona-toggle{display:flex;align-items:center;gap:5px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11.5px;cursor:pointer;}
+.dsmc-chevron.is-open{transform:rotate(180deg);}
+.dsmc-swarm-persona-body{display:flex;flex-direction:column;gap:8px;padding-top:8px;}
+.dsmc-swarm-add-role{display:flex;align-items:center;gap:7px;margin-top:2px;}
+.dsmc-swarm-add-role .dsmc-swarm-input{flex:1 1 auto;height:30px;font-size:11.5px;}
+.dsmc-swarm-collapse-toggle{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;font-family:inherit;cursor:pointer;}
+.dsmc-swarm-runtime-body{display:flex;flex-direction:column;gap:9px;padding-top:4px;}
+.dsmc-swarm-runtime-note{font-size:11px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));line-height:16px;}
+body[data-ds-dark-theme] .dsmc-swarm-runtime-note{color:rgba(235,238,248,.5);}
+/* Model picker overlay: opaque card, zero blur for performance */
+.dsmc-swarm-picker-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,18,28,.3);box-sizing:border-box;}
+.dsmc-swarm-picker{display:flex;flex-direction:column;width:min(540px,94vw);max-height:min(72vh,560px);border:.5px solid rgba(15,23,42,.14);border-radius:14px;background:#ffffff;color:#1e2230;box-shadow:0 12px 36px -10px rgba(15,23,42,.28);overflow:hidden;}
+body[data-ds-dark-theme] .dsmc-swarm-picker{background:#232329;border-color:rgba(255,255,255,.14);color:#f2f3f8;box-shadow:0 12px 40px -10px rgba(0,0,0,.7);}
+.dsmc-swarm-picker-head{display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border-bottom:.5px solid rgba(15,23,42,.08);}
+body[data-ds-dark-theme] .dsmc-swarm-picker-head{border-bottom-color:rgba(255,255,255,.09);}
+.dsmc-swarm-picker-title{font-size:13px;font-weight:650;}
+.dsmc-swarm-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;opacity:.65;}
+.dsmc-swarm-icon-btn:hover{background:rgba(109,90,230,.1);opacity:1;}
+.dsmc-swarm-picker-search{display:flex;align-items:center;gap:7px;margin:10px 12px 6px;padding:0 9px;height:34px;border:.5px solid rgba(15,23,42,.14);border-radius:9px;background:rgba(248,248,251,1);}
+body[data-ds-dark-theme] .dsmc-swarm-picker-search{background:#2b2b33;border-color:rgba(255,255,255,.14);}
+.dsmc-swarm-picker-search .dsmc-swarm-input{border:0;background:transparent;padding:0;height:32px;line-height:32px;}
+.dsmc-swarm-picker-list{flex:1 1 auto;overflow-y:auto;padding:4px 8px 10px;display:flex;flex-direction:column;gap:2px;}
+.dsmc-swarm-picker-row{display:flex;align-items:center;gap:9px;width:100%;padding:7px 8px;border:0;border-radius:9px;background:transparent;color:inherit;font-family:inherit;text-align:left;cursor:pointer;}
+.dsmc-swarm-picker-row:hover{background:rgba(109,90,230,.08);}
+.dsmc-swarm-picker-row.is-selected{background:rgba(109,90,230,.12);}
+.dsmc-swarm-picker-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;}
+.dsmc-swarm-picker-name{font-size:12.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.dsmc-swarm-picker-sub{font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body[data-ds-dark-theme] .dsmc-swarm-picker-sub{color:rgba(235,238,248,.5);}
+.dsmc-swarm-accent-icon{color:#6d5ae6;}
+.dsmc-swarm-picker-keep{display:flex;align-items:center;gap:6px;margin:3px 4px 5px;padding:6px 8px;border-radius:8px;background:rgba(218,142,30,.09);color:#8c5c12;font-size:11px;line-height:16px;}
+body[data-ds-dark-theme] .dsmc-swarm-picker-keep{background:rgba(230,164,48,.12);color:#efc270;}
+body[data-ds-dark-theme] .dsmc-swarm-link-btn{color:#a999ff;}
+body[data-ds-dark-theme] .dsmc-swarm-link-btn:hover{color:#c5b8ff;text-decoration:none;}
+body[data-ds-dark-theme] .dsmc-swarm-fb-item{border-color:rgba(255,255,255,.05);}
+
+.dsmc-swarm-title-text{white-space:nowrap;}
+.dsmc-swarm-version{white-space:nowrap;flex-shrink:0;}
+
+/* ===== Swarm panel skeleton & Scheme D crossfade (View Transitions) ===== */
+.dsmc-sk-bar {
+  background: rgba(100, 116, 145, .11);
+  border-radius: 6px;
+}
+.dsmc-sk-bar.is-pill { border-radius: 999px; }
+body[data-ds-dark-theme] .dsmc-sk-bar { background: rgba(255, 255, 255, .075); }
+
+.dsmc-vt-scope { view-transition-name: none; }
+.dsmc-vt-scope .dsmc-main-col { view-transition-name: dsmc-main; }
+.dsmc-vt-scope::view-transition-group(dsmc-main) { animation-duration: 170ms; }
+.dsmc-vt-scope::view-transition-image-pair(dsmc-main) { isolation: isolate; }
+.dsmc-vt-scope::view-transition-old(dsmc-main) {
+  mix-blend-mode: normal;
+  animation: dsmcSwarmVtOut 115ms ease-out both;
+}
+.dsmc-vt-scope::view-transition-new(dsmc-main) {
+  mix-blend-mode: normal;
+  animation: dsmcSwarmVtIn 165ms cubic-bezier(.2, 0, 0, 1) both;
+}
+@keyframes dsmcSwarmVtOut { from { opacity: 1; } to { opacity: 0; } }
+@keyframes dsmcSwarmVtIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dsmc-vt-scope::view-transition-old(dsmc-main),
+  .dsmc-vt-scope::view-transition-new(dsmc-main),
+  .dsmc-vt-scope::view-transition-group(dsmc-main) { animation-duration: 1ms; }
+}
+/* Fixed outer height across all categories/states (matches 「我的 API」 460px content height);
+   detail & compare have padding:0 under content-box sizing, compensated via CSS vars so outer rect never jumps. */
+.dsmc-menu.is-detail,
+.dsmc-menu.is-compare {
+  width: var(--dsmc-fixed-detail-w, 740px) !important;
+  height: var(--dsmc-fixed-detail-h, 480px) !important;
+  min-height: var(--dsmc-fixed-detail-h, 480px) !important;
+  max-height: var(--dsmc-fixed-detail-h, 480px) !important;
+}
+
+/* ===== Apple-style lightweight spring & silk motion (pure CSS compositor transforms, zero JS loops) ===== */
+@keyframes dsmcAppleMenuIn {
+  0% { opacity: 0; transform: translateY(16px) scale(.94); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  30% { opacity: 1; }
+  64% { opacity: 1; transform: translateY(-1.5px) scale(1.009); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+.dsmc-menu:not(.is-dock) {
+  animation: dsmcAppleMenuIn .32s cubic-bezier(.22, 1, .36, 1) backwards !important;
+}
+
+/* Sidebar categories: 60ms quick press to .92, iOS spring release overshooting past 1, plus selection pop */
+.dsmc-nav-item {
+  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background-color .15s ease, color .15s ease, border-color .15s ease !important;
+}
+.dsmc-nav-item:hover:not(.is-active) { transform: translateX(2px); }
+.dsmc-nav-item:active {
+  transform: scale(.92) !important;
+  transition-duration: .06s, .06s, .06s, .06s !important;
+}
+.dsmc-nav-item.is-active { animation: dsmcNavSpringPop .26s cubic-bezier(.22, 1, .36, 1); }
+@keyframes dsmcNavSpringPop {
+  0% { transform: scale(.9); animation-timing-function: cubic-bezier(.2, .9, .3, 1); }
+  58% { transform: scale(1.036); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
+  100% { transform: scale(1); }
+}
+
+/* Model rows: gentle lift press; brand icon springs (no glow/shadow); zero row entrance stagger */
+.dsmc-row { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1) !important; }
+.dsmc-row:hover { transform: translateY(-1px); }
+.dsmc-row:active {
+  transform: scale(.985) !important;
+  transition-duration: .06s !important;
+}
+.dsmc-row .dsmc-brand { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1) !important; }
+.dsmc-row:hover .dsmc-brand { transform: scale(1.12) !important; box-shadow: none !important; }
+
+/* Trigger pill & TeamOrb */
+.dsmc-trigger { transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background-color .15s ease !important; }
+.dsmc-trigger:active:not(:disabled) {
+  transform: scale(.95) !important;
+  transition-duration: .06s, .06s !important;
+}
+.dsmc-team-orb { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), background-color .1s ease !important; }
+.dsmc-team-orb:active:not(:disabled) {
+  transform: scale(.86) !important;
+  transition-duration: .06s, .06s !important;
+}
+
+/* Folder cards */
+.dsmc-folder-card { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), border-color .15s ease !important; }
+.dsmc-folder-card:active:not(:disabled) {
+  transform: scale(.97) !important;
+  transition-duration: .06s, .06s !important;
+}
+
+/* Detail & compare pane entrance: silk ease, fill backwards so transform resets to none */
+.dsmc-detail,
+.dsmc-compare { animation: dsmcPaneSilkIn .2s cubic-bezier(.22, 1, .36, 1) backwards !important; }
+@keyframes dsmcPaneSilkIn {
+  from { opacity: 0; transform: translateX(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Swarm panel buttons: unified tactile press & iOS spring release */
+.dsmc-swarm-primary-btn,
+.dsmc-swarm-secondary-btn,
+.dsmc-swarm-mini-btn,
+.dsmc-swarm-add-btn-inline,
+.dsmc-swarm-icon-btn,
+.dsmc-swarm-model-btn {
+  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background-color .14s ease, border-color .14s ease, color .14s ease !important;
+}
+.dsmc-swarm-primary-btn:active:not(:disabled),
+.dsmc-swarm-secondary-btn:active:not(:disabled),
+.dsmc-swarm-mini-btn:active:not(:disabled),
+.dsmc-swarm-add-btn-inline:active:not(:disabled) {
+  transform: scale(.93) !important;
+  transition-duration: .06s, .06s, .06s, .06s !important;
+}
+.dsmc-swarm-icon-btn:active:not(:disabled) {
+  transform: scale(.88) !important;
+  transition-duration: .06s, .06s, .06s, .06s !important;
+}
+.dsmc-swarm-model-btn:active:not(:disabled) {
+  transform: scale(.985) !important;
+  transition-duration: .06s, .06s, .06s, .06s !important;
+}
+
+/* Scheme D crossfade: silk easing on incoming panel, duration unchanged */
+.dsmc-vt-scope::view-transition-new(dsmc-main) {
+  animation: dsmcSwarmVtIn 165ms cubic-bezier(.22, 1, .36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dsmc-menu:not(.is-dock),
+  .dsmc-nav-item.is-active,
+  .dsmc-detail,
+  .dsmc-compare { animation: none !important; }
+  .dsmc-nav-item, .dsmc-row, .dsmc-row .dsmc-brand, .dsmc-trigger, .dsmc-team-orb, .dsmc-folder-card,
+  .dsmc-swarm-primary-btn, .dsmc-swarm-secondary-btn, .dsmc-swarm-mini-btn,
+  .dsmc-swarm-add-btn-inline, .dsmc-swarm-icon-btn, .dsmc-swarm-model-btn { transition: none !important; }
+}
 `
 
 
@@ -7122,6 +9006,16 @@ body[data-ds-dark-theme] .dsmc-folder-tip,body[data-ds-dark-theme] .dsmc-view-ba
         Icon,
         BrandMark,
         AtlasModelSelect,
+        SWARM_BRIDGE,
+        SwarmPanel,
+        SwarmModelPicker,
+        resetSwarmPanelCache,
+        getSwarmPanelCache,
+        runSwarmNavTransition,
+        buildDutyTablePayload,
+        canonicalDutyTable,
+        parseRuntimeInputs,
+        cleanCustomRoleId,
       }
     }
 
@@ -7140,6 +9034,8 @@ body[data-ds-dark-theme] .dsmc-folder-tip,body[data-ds-dark-theme] .dsmc-view-ba
           if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl)
         }, 'dsh-model-atlas: styles')
 
+        try { SWARM_BRIDGE.attach(ctx) } catch (err) { console.warn('[dsh-model-atlas] swarm bridge skipped:', err) }
+
         let setTeamEnabled = null
         ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
           const agentTeams = scope.remote.agentTeams
@@ -7157,6 +9053,7 @@ body[data-ds-dark-theme] .dsmc-folder-tip,body[data-ds-dark-theme] .dsmc-view-ba
               const directory = models.directoryFor(sessionId)
               const available = sessions.subagentAddress(sessionId) === undefined
               return {
+                sessionId,
                 available,
                 directory: directory.store,
                 load() {

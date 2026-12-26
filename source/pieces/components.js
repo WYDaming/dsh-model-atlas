@@ -1202,6 +1202,12 @@
         () => directory.getSnapshot(),
       )
       const bench = useSyncExternalStore(subscribeBench, getBenchSnapshot)
+      const sessionId = props.sessionId || ''
+      const swarmArmed = useSyncExternalStore(
+        fn => SWARM_BRIDGE.subscribe(fn),
+        () => !!(sessionId && SWARM_BRIDGE.isArmed(sessionId)),
+        () => false,
+      )
 
       const [open, setOpen] = useState(false)
       const [catalogReady, setCatalogReady] = useState(false)
@@ -1531,6 +1537,7 @@
         probeJobRef.current = null
         setProbeJob(null)
         setProbeScopeKeys([])
+        resetSwarmPanelCache()
         setOpen(false)
         setDetailKey(null)
         setAdvisorOpen(false)
@@ -1868,6 +1875,8 @@
         tipTargetRef.current = null
         setTipValue(null)
         setCatalogReady(true)
+        resetSwarmPanelCache()
+        if (sessionId && SWARM_BRIDGE.isArmed(sessionId)) setNav('all')
         updatePosition()
         setOpen(true)
         loadProbeState()
@@ -1955,6 +1964,7 @@
             const level = (targetReasoning?.efforts || []).find(x => String(x.id) === String(reasoningEffort))
             rememberEffort(entry.key, reasoningEffort, level?.name, false)
           }
+          if (sessionId && SWARM_BRIDGE.isArmed(sessionId)) SWARM_BRIDGE.disarm(sessionId)
           pushRecent(entry.key)
           closePanel()
         } catch (error) {
@@ -2029,14 +2039,29 @@
 
       const visibleNav = NAV_ITEMS.filter(item => {
         if (item.type === 'separator') return true
-        if (item.key === 'all') return true
+        if (item.key === 'all' || item.key === 'swarm') return true
         return (counts[item.key] || 0) > 0
       })
+      const isSwarmNav = nav === 'swarm'
 
+      // Fixed outer menu geometry: matches 「我的 API」 height (460px content / 482px outer box on desktop).
+      // Small windows clamp by exact outer pixel room (keeping 12px viewport margin and 8px trigger gap),
+      // accounting for the 22px content-box padding+border chrome so menu never pokes above screen top.
+      const fixedOuterAvail = pos
+        ? (pos.bottom !== undefined
+          ? (window.innerHeight - pos.bottom) - 12
+          : window.innerHeight - pos.top - 12)
+        : 560
+      const fixedMenuContentH = Math.max(180, Math.min(460, fixedOuterAvail - 22, pos ? pos.maxHeight : 460))
       const menuStyle = pos ? {
         right: pos.right,
         width: pos.width,
-        maxHeight: pos.maxHeight,
+        transformOrigin: pos.bottom !== undefined ? 'bottom right' : 'top right',
+        height: fixedMenuContentH,
+        minHeight: fixedMenuContentH,
+        maxHeight: fixedMenuContentH,
+        '--dsmc-fixed-detail-w': (pos.width + 20) + 'px',
+        '--dsmc-fixed-detail-h': (fixedMenuContentH + 20) + 'px',
         ...(pos.bottom !== undefined ? { bottom: pos.bottom } : {}),
         ...(pos.top !== undefined ? { top: pos.top } : {}),
       } : { visibility: 'hidden' }
@@ -2108,9 +2133,15 @@
         setTipValue(null)
       }
 
-      const selectNav = (key) => {
-        if (key === nav && !folder && !brandFolder) return
+      const applyNavChange = (key) => {
         saveScroll()
+        if (key === 'swarm' || nav === 'swarm') {
+          setFilters({})
+          setFiltersOpen(false)
+          setDetailKey(null)
+          setCompareOpen(false)
+          setAdvisorOpen(false)
+        }
         setNav(key)
         setQuery('')
         setFolder(null)
@@ -2120,6 +2151,16 @@
         setAdvisorOpen(false)
         setKbIndex(0)
         setTipValue(null)
+      }
+
+      const selectNav = (key) => {
+        if (key === nav && !folder && !brandFolder) return
+        // Scheme D crossfade applies only to entering or leaving Swarm; other category switches keep native behavior.
+        if (key === 'swarm' || nav === 'swarm') {
+          runSwarmNavTransition(() => applyNavChange(key), key === 'swarm')
+          return
+        }
+        applyNavChange(key)
       }
 
       const setViewModeForNav = (targetNav, mode) => {
@@ -2163,6 +2204,7 @@
           }
           return
         }
+        if (isSwarmNav) return
         if (key === '/' && !typing) {
           event.preventDefault()
           focusSearch()
@@ -2322,25 +2364,29 @@
         h('button', {
           ref: triggerRef,
           type: 'button',
-          className: `dsmc-trigger${triggerHealthDot ? ' has-health-warn' : ''}`,
+          className: `dsmc-trigger${swarmArmed ? ' is-swarm-active' : triggerHealthDot ? ' has-health-warn' : ''}`,
           disabled: locked,
-          title: triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle,
+          title: swarmArmed
+            ? 'Swarm 多智能体编排已启用：在输入框直接打字回车启动；点我选择普通模型即可退出'
+            : (triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle),
           'aria-haspopup': 'menu',
           'aria-expanded': open,
           onClick: () => open ? closePanel() : openMenu(),
         },
           h('span', { className: 'dsmc-trigger-mark' },
-            currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
-            triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
+            swarmArmed
+              ? h(Icon, { name: 'swarm', size: 16 })
+              : currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
+            !swarmArmed && triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
           ),
-          h('span', { className: 'dsmc-trigger-name' }, triggerName),
-          triggerEffort ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
+          h('span', { className: 'dsmc-trigger-name' }, swarmArmed ? 'Swarm' : triggerName),
+          triggerEffort && !swarmArmed ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
           h(Icon, { name: 'chevron', size: 13, className: `dsmc-chevron${open ? ' is-open' : ''}` }),
         ),
         open && ReactDOM.createPortal(
           h('div', {
             ref: menuRef,
-            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}`,
+            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}${isSwarmNav ? ' is-swarm' : ''}`,
             style: menuStyle,
             role: 'dialog',
             onKeyDown: handleMenuKeyDown,
@@ -2348,7 +2394,7 @@
             onMouseLeave: handleMenuMouseLeave,
             onFocus: handleMenuMouseOver,
             onBlur: () => setTipValue(null),
-            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : '分类模型选择器',
+            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : isSwarmNav ? 'Swarm 编排设置' : '分类模型选择器',
           },
             detailEntry
               ? h(React.Fragment, null,
@@ -2388,7 +2434,7 @@
                   }),
                 )
               : h(React.Fragment, null,
-                h('div', { className: 'dsmc-search' },
+                !isSwarmNav ? h('div', { className: 'dsmc-search' },
                   h(Icon, { name: 'search', size: 15, className: 'dsmc-search-icon' }),
                   h('input', {
                     ref: searchRef,
@@ -2451,8 +2497,8 @@
                       : h(Icon, { name: 'probe', size: 13 }),
                     h('span', { className: 'dsmc-probe-btn-text' }, probeRunning ? `检测中 ${probeJob.done}/${probeJob.total}` : '探测'),
                   ),
-                ),
-                filtersOpen
+                ) : null,
+                !isSwarmNav && filtersOpen
                   ? h('div', { className: 'dsmc-filter-panel' },
                     h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
                       FILTER_DEFS.map(def => h('button', {
@@ -2497,7 +2543,7 @@
                     }),
                   )
                   : null,
-                bench.status === 'error' && !filtersOpen
+                !isSwarmNav && bench.status === 'error' && !filtersOpen
                   ? h('button', {
                     type: 'button',
                     className: 'dsmc-bench-alert',
@@ -2508,8 +2554,8 @@
                     h('span', null, `榜单暂未更新，使用${bench.liveAt ? '上次数据' : '内置基线'} · 点击重试`),
                   )
                   : null,
-                errorNode,
-                noticeNode,
+                !isSwarmNav ? errorNode : null,
+                !isSwarmNav ? noticeNode : null,
                 h('div', { className: 'dsmc-body' },
                   h('nav', { className: 'dsmc-nav', 'aria-label': '模型分类' },
                     visibleNav.map((item, index) => item.type === 'separator'
@@ -2522,10 +2568,20 @@
                       },
                         h(Icon, { name: item.icon, size: 15 }),
                         h('span', { className: 'dsmc-nav-label' }, item.label),
-                        h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0),
+                        item.key !== 'swarm' ? h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0) : null,
                       )),
                   ),
                   h('div', { className: 'dsmc-main-col' },
+                    isSwarmNav
+                      ? h('div', { ref: contentRef, className: 'dsmc-content dsmc-swarm-content' },
+                        h(SwarmPanel, {
+                          sessionId,
+                          entries,
+                          useProjection: props.useProjection,
+                          setTeamMode: props.setTeamMode,
+                          onClosePanel: closePanel,
+                        }))
+                      : h(React.Fragment, null,
                     showRecentBar
                       ? h('div', { className: 'dsmc-recent-bar', role: 'group', 'aria-label': '最近使用' },
                         h('span', { className: 'dsmc-recent-label' }, '最近'),
@@ -2705,9 +2761,10 @@
                             ),
                         ),
                     ),
+                      ),
                   ),
                 ),
-                compareItems.length > 0
+                !isSwarmNav && compareItems.length > 0
                   ? h('div', { className: 'dsmc-compare-tray' },
                     h('div', { className: 'dsmc-tray-chips' },
                       compareItems.map(({ entry }) => h('span', { key: entry.key, className: 'dsmc-tray-chip' },
@@ -2747,7 +2804,7 @@
                     ),
                   )
                   : null,
-                h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
+                !isSwarmNav ? h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
                   effortChoices.length > 0 && currentEntry
                     ? h(React.Fragment, null,
                       h('span', { className: 'dsmc-footer-label' }, '推理强度'),
@@ -2761,14 +2818,14 @@
                     )
                     : null,
                   teamOrbNode,
-                ),
-                h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
+                ) : null,
+                !isSwarmNav ? h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '↑↓'), '选择'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Enter'), '使用'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '→'), '详情'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Alt M'), '唤起'),
                   h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), '关闭'),
-                ),
+                ) : null,
               ),
           ),
           document.body,

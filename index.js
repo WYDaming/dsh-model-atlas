@@ -23,6 +23,22 @@ const DATA_FILE = join(CACHE_DIR, 'leaderboard.json')
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
 const FETCH_TIMEOUT_MS = 20000
 const ROUTE_DATA = '/dsh-model-atlas/data'
+const ROUTE_SWARM_RUNTIME = '/dsh-model-atlas/swarm-runtime'
+const SWARM_RUNTIME_FILE = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'storages', 'swarm', 'runtime.json')
+const SWARM_RUNTIME_KEYS = [
+  'maxConcurrent',
+  'maxTotalConcurrentAgents',
+  'spawnStaggerMs',
+  'retryBackoffBaseMs',
+  'circuitBreakerThreshold',
+  'circuitBreakerCooldownMs',
+  'nudgeAfterMinutes',
+  'staleTimeoutSeconds',
+  'spawnTimeoutSeconds',
+  'maxRetries',
+  'reviewLoops',
+  'evidenceTimeoutMs',
+]
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 function isLoopbackHost(hostname) {
@@ -720,6 +736,35 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
+async function handleSwarmRuntime(req, res) {
+  if (!isTrustedRequest(req)) return sendJson(res, 403, { ok: false, error: 'forbidden' })
+  if (req.method !== 'GET') {
+    res.writeHead(405).end()
+    return
+  }
+  let raw
+  try {
+    raw = await readFile(SWARM_RUNTIME_FILE, 'utf8')
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return sendJson(res, 200, { ok: true, overrides: {} })
+    return sendJson(res, 200, { ok: true, overrides: {}, error: String(error?.message || error) })
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    const overrides = {}
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const key of SWARM_RUNTIME_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(parsed, key) && Number.isSafeInteger(parsed[key])) {
+          overrides[key] = parsed[key]
+        }
+      }
+    }
+    return sendJson(res, 200, { ok: true, overrides })
+  } catch (error) {
+    return sendJson(res, 200, { ok: true, overrides: {}, error: String(error?.message || error) })
+  }
+}
+
 async function handleData(req, res) {
   if (!isTrustedRequest(req)) return sendJson(res, 403, { ok: false, error: 'forbidden' })
   if (req.method !== 'GET') {
@@ -746,6 +791,7 @@ export const internals = {
   startProbeJob,
   handleProbe,
   loadHealthStore,
+  handleSwarmRuntime,
 }
 
 export function apply(ctx) {
@@ -770,6 +816,16 @@ export function apply(ctx) {
       }), 'dsh-model-atlas: probe route')
     } catch (error) {
       console.error('[dsh-model-atlas] probe route skipped:', error)
+    }
+    try {
+      scope.effect(() => scope.webServer.register({
+        name: 'dsh-model-atlas-swarm-runtime',
+        kind: 'exact',
+        path: ROUTE_SWARM_RUNTIME,
+        handler: handleSwarmRuntime,
+      }), 'dsh-model-atlas: swarm runtime route')
+    } catch (error) {
+      console.error('[dsh-model-atlas] swarm runtime route skipped:', error)
     }
   })
 }

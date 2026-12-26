@@ -13,6 +13,8 @@
           if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl)
         }, 'dsh-model-atlas: styles')
 
+        try { SWARM_BRIDGE.attach(ctx) } catch (err) { console.warn('[dsh-model-atlas] swarm bridge skipped:', err) }
+
         let setTeamEnabled = null
         ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
           const agentTeams = scope.remote.agentTeams
@@ -30,6 +32,7 @@
               const directory = models.directoryFor(sessionId)
               const available = sessions.subagentAddress(sessionId) === undefined
               return {
+                sessionId,
                 available,
                 directory: directory.store,
                 load() {

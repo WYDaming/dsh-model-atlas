@@ -1,7 +1,7 @@
 {
   "name": "dsh-model-atlas",
-  "version": "0.9.0",
-  "description": "Minimal, ultra-smooth model picker for DeepSeek Harness: Alt+M global summon, zero-shift interactions, select-and-close with remembered reasoning effort, token-frugal probing (local progress polling, skips fresh results unless Shift), >12 brand/platform folders with manual folder/flat toggle, highlighted real-world usage feel, classic segmented effort & agent-team orb, real brand icons, and leaderboard comparison.",
+  "version": "0.10.0",
+  "description": "Ultra-smooth model picker for DeepSeek Harness with optional local Swarm orchestration integration, fixed-height non-jumping frame, View Transition crossfade, lightweight CSS spring motion, Alt+M summon, token-frugal probing, >12 brand folders, purple usage-feel cards, and classic segmented reasoning effort.",
   "license": "MIT",
   "repository": {
     "type": "git",

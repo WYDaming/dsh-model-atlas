@@ -3,43 +3,21 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 /**
- * Host half of DSH Model Atlas.
+ * Host half of DSH Model Atlas v1.0.0.
  *
- * The renderer runs under `default-src 'self'`, so it cannot call public
- * leaderboards directly. This module registers a same-origin route that
- * fetches, merges and caches public model metadata for the client plugin.
+ * The only job of the host module is availability probing: the renderer runs
+ * under a strict CSP and cannot talk to arbitrary model endpoints itself, so
+ * this module registers one same-origin route:
  *
- * Sources (all keyless):
- *   - openrouter.ai/api/v1/models          modalities, context, list price, AA intelligence index
- *   - 17nas.com LLM leaderboard            AA index, coding score, Arena Elo, speed, price, context
+ *   GET  /dsh-model-atlas/probe            -> cached health + current job state (zero tokens)
+ *   GET  /dsh-model-atlas/probe?job=<id>   -> progress of one probe job (zero tokens)
+ *   POST /dsh-model-atlas/probe {action:'probe', items:[{key,provider,model}]} -> start a job
+ *   POST /dsh-model-atlas/probe {action:'cancel', jobId?}                       -> cancel a job
  *
- * Cache lives in ~/.dsh/cache/dsh-model-atlas/leaderboard.json (24h TTL).
- * Every failure degrades to the previous cache; with no cache at all the
- * client falls back to the snapshot bundled into client.js.
+ * Health records live in ~/.dsh/cache/dsh-model-atlas/health.json.
  */
 
 const CACHE_DIR = join(homedir(), '.dsh', 'cache', 'dsh-model-atlas')
-const DATA_FILE = join(CACHE_DIR, 'leaderboard.json')
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000
-const FETCH_TIMEOUT_MS = 20000
-const ROUTE_DATA = '/dsh-model-atlas/data'
-const ROUTE_SWARM_RUNTIME = '/dsh-model-atlas/swarm-runtime'
-const SWARM_RUNTIME_FILE = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'storages', 'swarm', 'runtime.json')
-const SWARM_RUNTIME_KEYS = [
-  'maxConcurrent',
-  'maxTotalConcurrentAgents',
-  'spawnStaggerMs',
-  'retryBackoffBaseMs',
-  'circuitBreakerThreshold',
-  'circuitBreakerCooldownMs',
-  'nudgeAfterMinutes',
-  'staleTimeoutSeconds',
-  'spawnTimeoutSeconds',
-  'maxRetries',
-  'reviewLoops',
-  'evidenceTimeoutMs',
-]
-const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
 function isLoopbackHost(hostname) {
   return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]'
@@ -78,198 +56,6 @@ async function writeJsonAtomic(file, value) {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
   await writeFile(tmp, JSON.stringify(value))
   await rename(tmp, file)
-}
-
-function round(value, digits = 2) {
-  const factor = 10 ** digits
-  return Math.round(value * factor) / factor
-}
-
-function perMillion(value) {
-  if (value === undefined || value === null || value === '') return null
-  const n = Number(value)
-  return Number.isFinite(n) ? round(n * 1e6, 4) : null
-}
-
-async function fetchWithTimeout(url, headers) {
-  return fetch(url, {
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    headers: { 'user-agent': USER_AGENT, ...headers },
-  })
-}
-
-async function fetchOpenRouter() {
-  const res = await fetchWithTimeout('https://openrouter.ai/api/v1/models', { accept: 'application/json' })
-  if (!res.ok) throw new Error(`openrouter HTTP ${res.status}`)
-  const json = await res.json()
-  const list = Array.isArray(json?.data) ? json.data : []
-  const models = []
-  for (const m of list) {
-    if (!m || typeof m.id !== 'string') continue
-    const arch = m.architecture || {}
-    const pricing = m.pricing || {}
-    const aa = m.benchmarks?.artificial_analysis || {}
-    if (/:batch\b|:tee\b/.test(m.id)) continue
-    models.push({
-      id: m.id,
-      name: typeof m.name === 'string' ? m.name : m.id,
-      created: typeof m.created === 'number' ? m.created : null,
-      ctxK: m.context_length ? Math.round(m.context_length / 1024) : null,
-      in: Array.isArray(arch.input_modalities) ? arch.input_modalities.map(String) : [],
-      out: Array.isArray(arch.output_modalities) ? arch.output_modalities.map(String) : [],
-      priceIn: perMillion(pricing.prompt),
-      priceOut: perMillion(pricing.completion),
-      aa: typeof aa.intelligence_index === 'number' ? aa.intelligence_index : null,
-      openWeight: m.is_open_weight === true,
-    })
-  }
-  if (models.length === 0) throw new Error('openrouter returned no models')
-  return models
-}
-
-function decodeHtml(value) {
-  return String(value)
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&#39;|&#x27;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
-
-function stripTags(html) {
-  return decodeHtml(String(html).replace(/<[^>]+>/g, ' '))
-}
-
-function parseLeaderboard17(html) {
-  const rows = [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)]
-  const out = []
-  for (const match of rows) {
-    const row = match[1]
-    const nameMatch = /<span class="lx-n">([\s\S]*?)<\/span>/i.exec(row)
-    if (!nameMatch) continue
-    const idMatch = /href="\/llm-model\.php\?id=([^"&]+)/i.exec(row)
-    const cell = (cls) => {
-      const m = new RegExp(`<td[^>]*class="[^"]*\\b${cls}\\b[^"]*"[^>]*>([\\s\\S]*?)<\\/td>`, 'i').exec(row)
-      return m ? stripTags(m[1]) : ''
-    }
-    const num = (cls) => {
-      const text = cell(cls)
-      if (!text || /^[–—-]$/.test(text) || /not yet rated/i.test(text)) return null
-      const m = /-?\d+(?:\.\d+)?/.exec(text)
-      return m ? Number(m[0]) : null
-    }
-    const dollar = (cls) => {
-      const m = /\$\s*(\d+(?:\.\d+)?)/.exec(cell(cls))
-      return m ? Number(m[1]) : null
-    }
-    const ctxText = cell('c-cx')
-    const ctxMatch = /(\d+(?:\.\d+)?)\s*([km])/i.exec(ctxText)
-    const ctxK = ctxMatch ? Math.round(Number(ctxMatch[1]) * (ctxMatch[2].toUpperCase() === 'M' ? 1024 : 1)) : null
-    const arenaText = cell('c-ar')
-    out.push({
-      id: idMatch ? decodeURIComponent(idMatch[1]) : '',
-      name: stripTags(nameMatch[1]),
-      vendor: cell('c-m').replace(stripTags(nameMatch[1]), '').replace(/Open weights|Closed|New/gi, '').trim(),
-      arena: /not yet rated/i.test(arenaText) ? null : num('c-ar'),
-      aa: num('c-in'),
-      coding: num('c-co'),
-      priceIn: dollar('c-pi'),
-      priceOut: dollar('c-po'),
-      ttft: num('c-tt'),
-      speed: num('c-sp'),
-      ctxK,
-      released: cell('c-dt'),
-    })
-  }
-  if (out.length === 0) throw new Error('17nas leaderboard parsed 0 rows')
-  return out
-}
-
-const BOARD_VIEWS = ['text', 'open', 'new', 'cheap', 'code']
-
-async function fetchLeaderboardView(view) {
-  const res = await fetchWithTimeout(`https://17nas.com/llm-leaderboard.php?lang=en-US&sort=agent&view=${view}`, {
-    accept: 'text/html,application/xhtml+xml',
-    'accept-language': 'en-US,en;q=0.9',
-  })
-  if (!res.ok) throw new Error(`17nas HTTP ${res.status}`)
-  const html = await res.text()
-  if (!/lx-n/.test(html)) throw new Error('17nas unexpected page')
-  return parseLeaderboard17(html)
-}
-
-/**
- * The default table view only lists the top 30 models ranked by agent score.
- * Fetching the open-weight / new / cheap / code views widens the union to ~60
- * models, which covers nearly every model exposed by DSH providers.
- */
-async function fetchLeaderboard17() {
-  const results = await Promise.allSettled(BOARD_VIEWS.map(fetchLeaderboardView))
-  const merged = []
-  const seen = new Set()
-  for (const result of results) {
-    if (result.status !== 'fulfilled') continue
-    for (const row of result.value) {
-      const key = (row.id || row.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '')
-      if (!key || seen.has(key)) continue
-      seen.add(key)
-      merged.push(row)
-    }
-  }
-  if (merged.length === 0) {
-    const firstError = results.find(r => r.status === 'rejected')
-    throw new Error(firstError ? String(firstError.reason?.message || firstError.reason) : '17nas returned 0 rows')
-  }
-  return merged
-}
-
-let inflight = null
-
-async function loadData(force) {
-  const cached = await readJson(DATA_FILE)
-  const now = Date.now()
-  const cachedAt = cached?.fetchedAt ? Date.parse(cached.fetchedAt) : NaN
-  const fresh = cached && cached.ok && Number.isFinite(cachedAt) && now - cachedAt < CACHE_TTL_MS
-  if (!force && fresh) return { ...cached, stale: false, cache: 'fresh' }
-  if (inflight) return inflight
-  inflight = (async () => {
-    const [orResult, lbResult] = await Promise.allSettled([fetchOpenRouter(), fetchLeaderboard17()])
-    const sources = {}
-    let models = []
-    if (orResult.status === 'fulfilled') {
-      models = orResult.value
-      sources.openrouter = { ok: true, count: models.length }
-    } else {
-      models = Array.isArray(cached?.models) ? cached.models : []
-      sources.openrouter = { ok: false, error: String(orResult.reason?.message || orResult.reason), count: models.length }
-    }
-    let board = []
-    if (lbResult.status === 'fulfilled') {
-      board = lbResult.value
-      sources.leaderboard17 = { ok: true, count: board.length }
-    } else {
-      board = Array.isArray(cached?.board) ? cached.board : []
-      sources.leaderboard17 = { ok: false, error: String(lbResult.reason?.message || lbResult.reason), count: board.length }
-    }
-    const liveOk = orResult.status === 'fulfilled' || lbResult.status === 'fulfilled'
-    if (!liveOk) {
-      if (cached && cached.ok) return { ...cached, stale: true, cache: 'stale', sources }
-      return { ok: false, fetchedAt: null, stale: false, cache: 'none', sources, models: [], board: [] }
-    }
-    const payload = { ok: true, fetchedAt: new Date().toISOString(), sources, models, board }
-    try {
-      await writeJsonAtomic(DATA_FILE, payload)
-    } catch (error) {
-      console.error('[dsh-model-atlas] cache write failed:', error)
-    }
-    return { ...payload, stale: false, cache: 'live' }
-  })().finally(() => {
-    inflight = null
-  })
-  return inflight
 }
 
 /* ---------- Availability probing: account precheck + on-demand minimal request ---------- */
@@ -736,77 +522,19 @@ function sendJson(res, status, body) {
   res.end(JSON.stringify(body))
 }
 
-async function handleSwarmRuntime(req, res) {
-  if (!isTrustedRequest(req)) return sendJson(res, 403, { ok: false, error: 'forbidden' })
-  if (req.method !== 'GET') {
-    res.writeHead(405).end()
-    return
-  }
-  let raw
-  try {
-    raw = await readFile(SWARM_RUNTIME_FILE, 'utf8')
-  } catch (error) {
-    if (error && error.code === 'ENOENT') return sendJson(res, 200, { ok: true, overrides: {} })
-    return sendJson(res, 200, { ok: true, overrides: {}, error: String(error?.message || error) })
-  }
-  try {
-    const parsed = JSON.parse(raw)
-    const overrides = {}
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      for (const key of SWARM_RUNTIME_KEYS) {
-        if (Object.prototype.hasOwnProperty.call(parsed, key) && Number.isSafeInteger(parsed[key])) {
-          overrides[key] = parsed[key]
-        }
-      }
-    }
-    return sendJson(res, 200, { ok: true, overrides })
-  } catch (error) {
-    return sendJson(res, 200, { ok: true, overrides: {}, error: String(error?.message || error) })
-  }
-}
-
-async function handleData(req, res) {
-  if (!isTrustedRequest(req)) return sendJson(res, 403, { ok: false, error: 'forbidden' })
-  if (req.method !== 'GET') {
-    res.writeHead(405).end()
-    return
-  }
-  try {
-    const url = new URL(req.url || '/', 'http://localhost')
-    const payload = await loadData(url.searchParams.get('force') === '1')
-    sendJson(res, 200, payload)
-  } catch (error) {
-    sendJson(res, 500, { ok: false, error: String(error?.message || error) })
-  }
-}
-
 export const internals = {
-  fetchOpenRouter,
-  fetchLeaderboard17,
-  parseLeaderboard17,
-  loadData,
+  isTrustedRequest,
   classifyProbeFailure,
   accountPrecheck,
   probeOne,
   startProbeJob,
   handleProbe,
   loadHealthStore,
-  handleSwarmRuntime,
 }
 
 export function apply(ctx) {
   if (typeof ctx?.inject !== 'function') return
   ctx.inject(['webServer'], (scope) => {
-    try {
-      scope.effect(() => scope.webServer.register({
-        name: 'dsh-model-atlas-data',
-        kind: 'exact',
-        path: ROUTE_DATA,
-        handler: handleData,
-      }), 'dsh-model-atlas: data route')
-    } catch (error) {
-      console.error('[dsh-model-atlas] data route skipped:', error)
-    }
     try {
       scope.effect(() => scope.webServer.register({
         name: 'dsh-model-atlas-probe',
@@ -816,16 +544,6 @@ export function apply(ctx) {
       }), 'dsh-model-atlas: probe route')
     } catch (error) {
       console.error('[dsh-model-atlas] probe route skipped:', error)
-    }
-    try {
-      scope.effect(() => scope.webServer.register({
-        name: 'dsh-model-atlas-swarm-runtime',
-        kind: 'exact',
-        path: ROUTE_SWARM_RUNTIME,
-        handler: handleSwarmRuntime,
-      }), 'dsh-model-atlas: swarm runtime route')
-    } catch (error) {
-      console.error('[dsh-model-atlas] swarm runtime route skipped:', error)
     }
   })
 }

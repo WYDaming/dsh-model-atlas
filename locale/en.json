@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Model Atlas",
-    "description": "Apple-style model picker and atlas: keyboard navigation, search and filters, on-demand availability probing (available/rate-limited/busy/unavailable), adaptive flat list vs. folders by model count (folders at 15+), company folders for account channels and vendors, inline leaderboard scores, per-model profiles, input/output modalities, model advisor, and side-by-side comparison."
+    "title": "Model Atlas Picker",
+    "description": "Lightweight, configurable model picker: grouping and two-level filtering by connection source, model-vendor brand icons, shrink-to-effort stage, pseudo-frosted glass with four levels and pointer-follow reflection, full-coverage motion with per-effect switches and one-click profiles (all / lite / custom / off) for exit, origin, sliding indicators, FLIP shared elements, stagger, view dip, glint, magnet, press and micro feedback, search, favorites and recents, hide unused models, on-demand probing, four animation presets, and a single-screen settings view."
   }
 }

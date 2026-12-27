@@ -1,0 +1,1774 @@
+/* ---------- Team orb (agent teams toggle) ---------- */
+
+    function TeamOrb({ teamProps, locked, popRef, onError, themeAttr, glassAttr, exitMs, magnet, origin, press }) {
+      const teamMode = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('agentTeam') : undefined
+      const modelSelection = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('modelSelection') : undefined
+      const addressedChild = typeof teamProps.useSession === 'function'
+        ? teamProps.useSession(snapshot => !!(snapshot && snapshot.subagent !== null))
+        : false
+      const listedChild = typeof teamProps.useSessions === 'function'
+        ? teamProps.useSessions(list => !!(list && list.byId && list.byId[teamProps.sessionId] && list.byId[teamProps.sessionId].origin === 'subagent'))
+        : false
+      const [pending, setPending] = useState(false)
+      const [confirm, setConfirm] = useState(false)
+      const [confirmPos, setConfirmPos] = useState(null)
+      const btnRef = useRef(null)
+      const lastConfirmPosRef = useRef(null)
+      const orbRafRef = useRef(0)
+      const orbPosRef = useRef(null)
+      if (confirm && confirmPos) lastConfirmPosRef.current = confirmPos
+      useEffect(() => () => {
+        if (orbRafRef.current) window.cancelAnimationFrame(orbRafRef.current)
+      }, [])
+      useEffect(() => {
+        if (magnet !== false) return
+        if (orbRafRef.current) { window.cancelAnimationFrame(orbRafRef.current); orbRafRef.current = 0 }
+        orbPosRef.current = null
+        if (btnRef.current) {
+          btnRef.current.style.setProperty('--ma-mag-x', '0px')
+          btnRef.current.style.setProperty('--ma-mag-y', '0px')
+        }
+      }, [magnet])
+      const [confirmMounted, confirmClosing] = usePresence(confirm && !!confirmPos, exitMs === undefined ? EXIT_MS.silky : exitMs)
+      const teamAvailable = !addressedChild && !listedChild && teamMode !== undefined
+      const teamOn = !!(teamMode && teamMode.enabled)
+
+      const closeConfirm = useCallback(() => {
+        setConfirm(false)
+        setConfirmPos(null)
+      }, [])
+
+      useEffect(() => {
+        if (!confirm) return undefined
+        const onKey = (event) => {
+          if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+          event.preventDefault()
+          event.stopPropagation()
+          if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation()
+          closeConfirm()
+          if (btnRef.current && typeof btnRef.current.focus === 'function') btnRef.current.focus()
+        }
+        window.addEventListener('keydown', onKey, true)
+        return () => window.removeEventListener('keydown', onKey, true)
+      }, [confirm, closeConfirm])
+
+      useEffect(() => {
+        if (confirm && !teamOn) closeConfirm()
+      }, [confirm, teamOn, closeConfirm])
+
+      const applyTeamMode = async (enabled) => {
+        if (pending || locked) return
+        if (typeof teamProps.setTeamMode !== 'function') {
+          onError('团队协作服务未就绪，请稍后重试')
+          return
+        }
+        setPending(true)
+        closeConfirm()
+        onError('')
+        try {
+          const result = await teamProps.setTeamMode(enabled)
+          if (result && result.ok === false) {
+            const reason = result.error && (result.error.message || result.error.code)
+            onError(`团队协作切换失败：${reason || '未知错误'}`)
+          }
+        } catch (error) {
+          onError(`团队协作切换失败：${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+          setPending(false)
+        }
+      }
+
+      if (!teamAvailable) return null
+
+      const handleClick = () => {
+        if (pending || locked || modelSelection === undefined) return
+        onError('')
+        if (teamOn) {
+          if (modelSelection.lastUsed !== null && modelSelection.lastUsed !== undefined) {
+            if (confirm) { closeConfirm(); return }
+            const rect = btnRef.current && typeof btnRef.current.getBoundingClientRect === 'function'
+              ? btnRef.current.getBoundingClientRect()
+              : null
+            setConfirm(true)
+            setConfirmPos(rect ? {
+              left: Math.max(12, Math.min(window.innerWidth - 282, rect.right - 270)),
+              bottom: Math.max(12, window.innerHeight - rect.top + 8),
+            } : { left: 12, bottom: 80 })
+            return
+          }
+          void applyTeamMode(false)
+          return
+        }
+        closeConfirm()
+        void applyTeamMode(true)
+      }
+
+      const confirmShown = confirm ? confirmPos : (confirmMounted ? lastConfirmPosRef.current : null)
+      const handleOrbMove = (event) => {
+        if (magnet === false) return
+        orbPosRef.current = { x: event.clientX, y: event.clientY }
+        if (orbRafRef.current) return
+        orbRafRef.current = window.requestAnimationFrame(() => {
+          orbRafRef.current = 0
+          const el = btnRef.current
+          const p = orbPosRef.current
+          if (!el || !p) return
+          const r = el.getBoundingClientRect()
+          if (!r.width || !r.height) return
+          const dx = Math.max(-1, Math.min(1, (p.x - (r.left + r.width / 2)) / (r.width / 2))) * 4
+          const dy = Math.max(-1, Math.min(1, (p.y - (r.top + r.height / 2)) / (r.height / 2))) * 4
+          el.style.setProperty('--ma-mag-x', dx.toFixed(2) + 'px')
+          el.style.setProperty('--ma-mag-y', dy.toFixed(2) + 'px')
+        })
+      }
+      const handleOrbLeave = () => {
+        if (orbRafRef.current) { window.cancelAnimationFrame(orbRafRef.current); orbRafRef.current = 0 }
+        orbPosRef.current = null
+        const el = btnRef.current
+        if (!el) return
+        el.style.setProperty('--ma-mag-x', '0px')
+        el.style.setProperty('--ma-mag-y', '0px')
+      }
+      if (magnet === false && btnRef.current) {
+        btnRef.current.style.setProperty('--ma-mag-x', '0px')
+        btnRef.current.style.setProperty('--ma-mag-y', '0px')
+      }
+
+      return h(React.Fragment, null,
+        h('button', {
+          ref: btnRef,
+          type: 'button',
+          className: 'ma-team-orb' + (teamOn ? ' is-on' : '') + (pending ? ' is-pending' : ''),
+          disabled: locked || pending || modelSelection === undefined,
+          'aria-pressed': teamOn,
+          'aria-label': `智能体团队协作：${teamOn ? '已开启' : '已关闭'}`,
+          title: modelSelection === undefined
+            ? '正在读取会话状态…'
+            : teamOn
+              ? '智能体团队协作 · 已开启（点击关闭）'
+              : '智能体团队协作 · 已关闭（点击开启）',
+          onPointerMove: handleOrbMove,
+          onPointerLeave: handleOrbLeave,
+          onClick: handleClick,
+        },
+          pending
+            ? h(Spinner, { size: 13 })
+            : h(Icon, { name: 'team', size: 15 })),
+        confirmMounted && confirmShown
+          ? ReactDOM.createPortal(
+            h('div', {
+              ref: popRef,
+              className: 'ma-layer ma-team-pop',
+              'data-ma-theme': themeAttr,
+              'data-ma-glass': glassAttr,
+              'data-ma-closing': confirmClosing ? '1' : undefined,
+              'data-ma-fx-press': press === false ? '0' : undefined,
+              style: { left: confirmShown.left, bottom: confirmShown.bottom, transformOrigin: origin === false ? 'right bottom' : '94% 100%' },
+              role: 'alertdialog',
+              'aria-label': '确认关闭智能体团队协作',
+            },
+              h('div', { className: 'ma-team-pop-title' }, '关闭智能体团队协作？'),
+              h('p', { className: 'ma-team-pop-text' }, '当前会话已经发起过模型请求。关闭后不会删除已有任务、子代理和聊天记录，只是后续不再使用团队模式。'),
+              h('div', { className: 'ma-team-pop-actions' },
+                h('button', { type: 'button', className: 'ma-btn', onClick: closeConfirm }, '取消'),
+                h('button', { type: 'button', className: 'ma-btn is-danger', disabled: pending, onClick: () => { void applyTeamMode(false) } }, '确认关闭'))),
+            document.body,
+          )
+          : null,
+      )
+    }
+
+    /* ---------- Model row (memoized so typing/search only re-renders rows that actually changed) ---------- */
+
+    const ModelRow = React.memo(function ModelRow({
+      entry, selected, kb, fav, busy, busyAny, showTags, showProbe, probeTone, probeDetail, index,
+      choose, toggleFavorite, openRowMenu,
+    }) {
+      const key = entry.key
+      return h('div', {
+        className: 'ma-row' + (selected ? ' is-selected' : '') + (kb ? ' is-kb' : ''),
+        style: { '--ma-i': index },
+        role: 'option',
+        'aria-selected': selected,
+        'data-kb': kb ? '1' : undefined,
+        'data-ma-key': key,
+      },
+        h('button', {
+          type: 'button',
+          className: 'ma-row-main',
+          disabled: busy || busyAny,
+          title: [entry.name, entry.providerName + ' / ' + entry.model.id, entry.model.description].filter(Boolean).join('\n'),
+          onClick: () => choose(entry),
+        },
+          h(BrandMark, { entry, size: 22 }),
+          h('span', { className: 'ma-row-name' }, entry.name),
+          showTags && entry.badge ? h('span', { className: 'ma-tag' + (entry.free ? ' is-free' : '') }, entry.badge) : null,
+          showTags && !entry.badge && entry.ctxK ? h('span', { className: 'ma-tag is-ctx' }, formatCtx(entry.ctxK)) : null,
+          h('span', { className: 'ma-row-grow' }),
+          showProbe ? h('span', { className: 'ma-probe-wrap', title: probeDetail }, h('span', { className: `ma-probe-dot is-${probeTone}` })) : null,
+          busy ? h(Spinner, { size: 14 }) : (selected ? h('span', { className: 'ma-row-check' }, h(Icon, { name: 'check', size: 12 })) : null)),
+        h('button', {
+          type: 'button',
+          className: 'ma-row-act ma-row-star' + (fav ? ' is-on' : ''),
+          'aria-label': fav ? '取消收藏' : '收藏',
+          'aria-pressed': fav,
+          title: fav ? '取消收藏' : '收藏',
+          onClick: (event) => { event.stopPropagation(); toggleFavorite(key) },
+        }, h(Icon, { name: 'star', size: 15 })),
+        h('button', {
+          type: 'button',
+          className: 'ma-row-act ma-row-more',
+          'aria-label': '更多操作',
+          'aria-haspopup': 'menu',
+          title: '更多',
+          onClick: (event) => openRowMenu(event, entry),
+        }, h(Icon, { name: 'more', size: 16 })),
+      )
+    })
+
+    /* ---------- Module-level instance registry + optional Alt+M hotkey ---------- */
+
+    const SELECTOR_INSTANCES = new Set()
+    const HOTKEY_STATE = { enabled: true }
+    let globalHotkeyBound = false
+
+    function ensureGlobalHotkey() {
+      if (globalHotkeyBound || typeof window === 'undefined') return
+      globalHotkeyBound = true
+      window.addEventListener('keydown', (event) => {
+        if (!HOTKEY_STATE.enabled) return
+        if (event.code !== 'KeyM' || !event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return
+        let fallback = null
+        for (const inst of SELECTOR_INSTANCES) {
+          if (!inst || !inst.el || !inst.el.isConnected) continue
+          if (inst.isOpen()) {
+            event.preventDefault()
+            inst.close()
+            return
+          }
+          if (!fallback && inst.el.getClientRects().length > 0) fallback = inst
+        }
+        if (fallback) {
+          event.preventDefault()
+          fallback.open()
+        }
+      })
+    }
+
+    function formatCtx(k) {
+      if (!Number.isFinite(k) || k <= 0) return ''
+      if (k >= 1000000) return `${Math.round(k / 100000) / 10}M`
+      if (k >= 1000) return `${Math.round(k / 1000)}K`
+      return String(k)
+    }
+
+    /* ---------- Main selector component ---------- */
+
+    function AtlasModelSelect(props) {
+      const { locked, available, directory, load, select } = props
+      const state = useSyncExternalStore(
+        fn => directory.subscribe(fn),
+        () => directory.getSnapshot(),
+      )
+      const sessionId = props.sessionId || ''
+
+      const [settings, setSettings] = useState(readSettings)
+      const [open, setOpen] = useState(false)
+      const [view, setView] = useState('list')
+      const [query, setQuery] = useState('')
+      const [tab, setTab] = useState('all')
+      const [sourceFilter, setSourceFilter] = useState('')
+      const [providerMenuOpen, setProviderMenuOpen] = useState(false)
+      const [overrides, setOverrides] = useState(() => readObjectStorage(SOURCE_OVERRIDE_KEY))
+      const [pendingChoice, setPendingChoice] = useState(null)
+      const [stageIndex, setStageIndex] = useState(0)
+      const [onlyAvailable, setOnlyAvailable] = useState(false)
+      const [favorites, setFavorites] = useState(() => readStringList(FAV_KEY))
+      const [recent, setRecent] = useState(() => readStringList(RECENT_KEY))
+      const [hidden, setHidden] = useState(() => readStringList(HIDDEN_KEY))
+      const [effortMap, setEffortMap] = useState(() => readObjectStorage(EFFORT_MAP_KEY))
+      const [effortPref, setEffortPref] = useState(() => readObjectStorage(EFFORT_PREF_KEY))
+      const [health, setHealth] = useState({})
+      const [job, setJob] = useState(null)
+      const [busyKey, setBusyKey] = useState('')
+      const [effortPending, setEffortPending] = useState('')
+      const [error, setError] = useState('')
+      const [toast, setToast] = useState('')
+      const [pos, setPos] = useState(null)
+      const [kbIndex, setKbIndex] = useState(0)
+      const [rowMenu, setRowMenu] = useState(null)
+      const [previewNonce, setPreviewNonce] = useState(0)
+
+      const animOn = settings.animation !== 'off'
+      const fxExit = animOn && settings.fxExit !== false
+      const fxOrigin = animOn && settings.fxOrigin !== false
+      const fxSlide = animOn && settings.fxSlide !== false
+      const fxFlip = animOn && settings.fxFlip !== false
+      const fxStagger = animOn && settings.fxStagger !== false
+      const fxDip = animOn && settings.fxDip !== false
+      const fxGlint = animOn && settings.fxGlint !== false
+      const fxMagnet = animOn && settings.fxMagnet !== false
+      const fxPress = animOn && settings.fxPress !== false
+      const fxMicro = animOn && settings.fxMicro !== false
+      const exitMs = fxExit ? exitMsFor(settings.animation) : 0
+      const [panelMounted, panelClosing] = usePresence(open, exitMs)
+      const [toastMounted, toastClosing] = usePresence(!!toast, exitMs)
+      const [sourcePopMounted, sourcePopClosing] = usePresence(providerMenuOpen && open && view === 'list' && !pendingChoice, exitMs)
+
+      const rootRef = useRef(null)
+      const triggerRef = useRef(null)
+      const panelRef = useRef(null)
+      const searchRef = useRef(null)
+      const listRef = useRef(null)
+      const rowMenuRef = useRef(null)
+      const teamPopRef = useRef(null)
+      const composingRef = useRef(false)
+      const openRef = useRef(false)
+      openRef.current = open
+      const jobRef = useRef(null)
+      jobRef.current = job
+      const toastTimerRef = useRef(0)
+      const effortBusyRef = useRef(false)
+      const actionsRef = useRef({})
+      const lastPanelRef = useRef(null)
+      const lastRowMenuNodeRef = useRef(null)
+      const lastToastRef = useRef('')
+      const flipRef = useRef(null)
+      const glintRafRef = useRef(0)
+      const glintRef = useRef(null)
+      const glintPosRef = useRef({ x: 170, y: 90 })
+
+      const showToast = useCallback((message) => {
+        setToast(message)
+        window.clearTimeout(toastTimerRef.current)
+        toastTimerRef.current = window.setTimeout(() => setToast(''), 2200)
+      }, [])
+
+      /* --- derived model data --- */
+
+      const hiddenSet = useMemo(() => new Set(hidden), [hidden])
+      const entries = useMemo(() => {
+        const out = []
+        for (const group of state.groups || []) {
+          for (const model of group.models || []) {
+            const key = `${group.id}::${model.id}`
+            if (hiddenSet.has(key)) continue
+            const badgeText = textOf(model && model.badge && model.badge.text)
+            const ctxRaw = model && (model.contextWindow || model.contextLength || model.contextTokens)
+            const ctxK = Number.isFinite(ctxRaw) && ctxRaw > 0 ? ctxRaw : null
+            const providerName = group.name || group.id
+            const name = (model && model.name) || model.id
+            const base = {
+              key,
+              providerId: group.id,
+              providerName,
+              model,
+              name,
+              badge: badgeText,
+              free: /免费|限免|free/i.test(badgeText),
+              ctxK,
+            }
+            const autoSource = classifySource({ providerId: group.id, providerName, modelName: name, modelId: model && model.id })
+            const override = overrides[key]
+            const manual = SOURCE_IDS.includes(override)
+            base.autoSource = autoSource
+            base.override = manual ? override : ''
+            base.source = manual ? override : autoSource
+            base.vendor = detectVendor(base)
+            base.search = lower([model.name, model.id, model.description, providerName, badgeText, SOURCE_LABELS[base.source]].filter(Boolean).join(' '))
+            out.push(base)
+          }
+        }
+        return out
+      }, [state, hiddenSet, overrides])
+      const entryMap = useMemo(() => new Map(entries.map(e => [e.key, e])), [entries])
+      const rowMenuEntry = rowMenu ? (entryMap.get(rowMenu.key) || null) : null
+      const rowMenuVisible = !!(rowMenu && rowMenuEntry)
+      const [rowMenuMounted, rowMenuClosing] = usePresence(rowMenuVisible, exitMs)
+      const currentKey = state.current ? `${state.current.provider}::${state.current.model}` : ''
+      const stageMode = !!pendingChoice
+
+      const rawCurrent = useMemo(() => {
+        const cur = state.current
+        if (!cur) return null
+        for (const group of state.groups || []) {
+          if (group.id !== cur.provider) continue
+          for (const model of group.models || []) {
+            if (String(model.id) === String(cur.model)) {
+              const providerName = group.name || group.id
+              const name = model.name || model.id
+              const base = { key: `${group.id}::${model.id}`, providerId: group.id, providerName, model, name }
+              base.autoSource = classifySource({ providerId: group.id, providerName, modelName: name, modelId: model.id })
+              const override = overrides[base.key]
+              base.override = SOURCE_IDS.includes(override) ? override : ''
+              base.source = base.override || base.autoSource
+              base.vendor = detectVendor(base)
+              return base
+            }
+          }
+        }
+        return null
+      }, [state, overrides])
+      const currentReasoning = rawCurrent ? rawCurrent.model.reasoning : null
+      const effortChoices = useMemo(() => {
+        if (!currentReasoning || !Array.isArray(currentReasoning.efforts)) return []
+        return currentReasoning.efforts.map(level => ({ id: String(level.id), name: textOf(level.name) || String(level.id) }))
+      }, [currentReasoning])
+      const effectiveEffort = state.current && state.current.reasoningEffort !== undefined && state.current.reasoningEffort !== null
+        ? state.current.reasoningEffort
+        : (currentReasoning && currentReasoning.defaultEffort)
+
+      /* --- probe state helpers --- */
+
+      const probingKeySet = useMemo(() => {
+        if (!job || job.state !== 'running') return null
+        const set = new Set()
+        for (const key of job.keys || []) {
+          const record = health[key]
+          if (!record || (Number(record.at) || 0) < (job.startedAt || 0)) set.add(key)
+        }
+        return set
+      }, [job, health])
+
+      const effectiveStateOf = useCallback((key) => {
+        if (probingKeySet && probingKeySet.has(key)) return 'probing'
+        return effectiveProbeState(health[key])
+      }, [probingKeySet, health])
+
+      /* --- filtering + grouping --- */
+
+      const queryTokens = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query])
+
+      const matchSourceFilter = useCallback((entry) => {
+        if (!sourceFilter) return true
+        if (sourceFilter.startsWith('src:')) return entry.source === sourceFilter.slice(4)
+        if (sourceFilter.startsWith('p:')) return entry.providerId === sourceFilter.slice(2)
+        return true
+      }, [sourceFilter])
+
+      const visibleEntries = useMemo(() => entries.filter(entry => {
+        if (tab === 'fav' && !favorites.includes(entry.key)) return false
+        if (tab === 'recent' && !recent.includes(entry.key)) return false
+        if (!matchSourceFilter(entry)) return false
+        if (queryTokens.length && !queryTokens.every(token => entry.search.includes(token))) return false
+        if (onlyAvailable) {
+          const st = (probingKeySet && probingKeySet.has(entry.key)) ? 'probing' : effectiveProbeState(health[entry.key])
+          if (st !== 'available') return false
+        }
+        return true
+      }), [entries, tab, favorites, recent, matchSourceFilter, queryTokens, onlyAvailable, health, probingKeySet])
+
+      const sections = useMemo(() => {
+        const pickOrdered = keys => {
+          const map = new Map(visibleEntries.map(e => [e.key, e]))
+          return keys.map(k => map.get(k)).filter(Boolean)
+        }
+        if (tab === 'fav') return [{ key: 'fav', title: '收藏', entries: pickOrdered(favorites) }]
+        if (tab === 'recent') return [{ key: 'recent', title: '最近使用', entries: pickOrdered(recent) }]
+
+        const isPlain = !queryTokens.length && !sourceFilter && !onlyAvailable
+        const used = new Set()
+        const out = []
+        if (isPlain && settings.showFavorites) {
+          const list = favorites.map(k => entryMap.get(k)).filter(e => e && !used.has(e.key))
+          if (list.length) {
+            out.push({ key: 'fav', title: '收藏', entries: list })
+            for (const e of list) used.add(e.key)
+          }
+        }
+        if (isPlain && settings.showRecent) {
+          const list = recent.map(k => entryMap.get(k)).filter(e => e && !used.has(e.key)).slice(0, MAX_RECENT)
+          if (list.length) {
+            out.push({ key: 'recent', title: '最近使用', entries: list })
+            for (const e of list) used.add(e.key)
+          }
+        }
+        const rest = visibleEntries.filter(e => !used.has(e.key))
+
+        // default: big groups by connection source, sub-grouped by model vendor inside each group
+        if (settings.groupBy === 'source' && !sourceFilter) {
+          const buckets = new Map()
+          for (const entry of rest) {
+            let list = buckets.get(entry.source)
+            if (!list) { list = []; buckets.set(entry.source, list) }
+            list.push(entry)
+          }
+          for (const src of SOURCE_IDS) {
+            const list = buckets.get(src)
+            if (!list || !list.length) continue
+            const subMap = new Map()
+            for (const entry of list) {
+              const vk = entry.vendor.key
+              let sub = subMap.get(vk)
+              if (!sub) { sub = { key: vk, name: entry.vendor.name, entries: [] }; subMap.set(vk, sub) }
+              sub.entries.push(entry)
+            }
+            const subgroups = subMap.size > 1 ? [...subMap.values()] : null
+            out.push({ key: 'src:' + src, title: SOURCE_LABELS[src], source: src, entries: list, subgroups })
+          }
+          return out
+        }
+
+        const groups = new Map()
+        for (const entry of rest) {
+          let bucket = groups.get(entry.providerId)
+          if (!bucket) {
+            bucket = { key: 'g:' + entry.providerId, title: entry.providerName, providerId: entry.providerId, entries: [] }
+            groups.set(entry.providerId, bucket)
+          }
+          bucket.entries.push(entry)
+        }
+        for (const bucket of groups.values()) out.push(bucket)
+        return out
+      }, [tab, favorites, recent, entryMap, queryTokens.length, sourceFilter, onlyAvailable, visibleEntries, settings.showFavorites, settings.showRecent, settings.groupBy])
+
+      const flatEntries = useMemo(() => {
+        const arr = []
+        for (const sec of sections) for (const entry of sec.entries) arr.push(entry)
+        return arr
+      }, [sections])
+      const kbKey = flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
+      const orderIndex = useMemo(() => {
+        const map = new Map()
+        flatEntries.forEach((e, i) => map.set(e.key, i))
+        return map
+      }, [flatEntries])
+
+      // source filter dropdown: top level = connection source, children = concrete provider routes
+      const sourceMenu = useMemo(() => {
+        const srcMap = new Map()
+        for (const entry of entries) {
+          let s = srcMap.get(entry.source)
+          if (!s) { s = { id: entry.source, count: 0, providers: new Map() }; srcMap.set(entry.source, s) }
+          s.count += 1
+          let p = s.providers.get(entry.providerId)
+          if (!p) { p = { id: entry.providerId, name: entry.providerName, count: 0 }; s.providers.set(entry.providerId, p) }
+          p.count += 1
+        }
+        return SOURCE_IDS.filter(id => srcMap.has(id)).map(id => {
+          const s = srcMap.get(id)
+          const providers = [...s.providers.values()].map(p => ({
+            ...p,
+            // OFM routes: free pool vs EAC co-pay lane share "Our Free Model · region-limited"
+            name: /^our[-_]free[-_]model/.test(p.id) ? (id === 'channel' ? 'EAC 渠道' : 'Our Free Model') : p.name,
+          }))
+          const showChildren = id === 'channel' || id === 'api' ? true : providers.length > 1
+          return { id, label: SOURCE_LABELS[id], count: s.count, providers: showChildren ? providers : [] }
+        })
+      }, [entries])
+      const filterLabel = useMemo(() => {
+        if (!sourceFilter) return ''
+        if (sourceFilter.startsWith('src:')) return SOURCE_LABELS[sourceFilter.slice(4)] || ''
+        if (sourceFilter.startsWith('p:')) {
+          const pid = sourceFilter.slice(2)
+          for (const s of sourceMenu) for (const p of s.providers) if (p.id === pid) return p.name
+          const hit = entries.find(e => e.providerId === pid)
+          return hit ? hit.providerName : pid
+        }
+        return ''
+      }, [sourceFilter, sourceMenu, entries])
+
+      const probeUnknownTargets = useMemo(() => visibleEntries.filter(entry => {
+        const st = effectiveProbeState(health[entry.key])
+        return st === 'unknown' || st === 'expired'
+      }), [visibleEntries, health])
+      const probeRunning = !!(job && job.state === 'running')
+
+      /* --- position --- */
+
+      const updatePos = useCallback(() => {
+        const el = triggerRef.current
+        if (!el) return
+        const r = el.getBoundingClientRect()
+        const preset = SIZE_PRESETS[settings.size] || SIZE_PRESETS.standard
+        const vw = window.innerWidth
+        const vh = window.innerHeight
+        const width = Math.max(320, Math.min(preset.width, vw - 24))
+        const right = Math.max(12, Math.min(vw - width - 12, vw - r.right))
+        const spaceAbove = r.top - 12
+        const spaceBelow = vh - r.bottom - 12
+        const placeBelow = spaceAbove < Math.min(preset.height, 300) && spaceBelow > spaceAbove
+        const availableSpace = placeBelow ? spaceBelow : spaceAbove
+        const height = Math.max(260, Math.min(preset.height, availableSpace))
+        // Origin-aware motion: grow out of the trigger button's center.
+        const panelLeft = vw - right - width
+        const panelTop = placeBelow ? r.bottom + 8 : r.top - 8 - height
+        const ox = Math.max(12, Math.min(width - 12, r.left + r.width / 2 - panelLeft))
+        const oy = Math.max(0, Math.min(height, r.top + r.height / 2 - panelTop))
+        const origin = `${Math.round(ox)}px ${Math.round(oy)}px`
+        const next = placeBelow
+          ? { width, height, right, top: r.bottom + 8, origin }
+          : { width, height, right, bottom: vh - r.top + 8, origin }
+        setPos(prev => {
+          if (prev && prev.width === next.width && prev.height === next.height && prev.right === next.right
+            && prev.top === next.top && prev.bottom === next.bottom && prev.origin === next.origin) return prev
+          return next
+        })
+      }, [settings.size])
+
+      /* --- probe IO --- */
+
+      const applyProbePayload = useCallback((payload) => {
+        if (!payload || payload.ok === false) return
+        if (payload.health && typeof payload.health === 'object') {
+          setHealth(prev => ({ ...prev, ...payload.health }))
+        }
+        if (payload.job) {
+          const j = payload.job
+          const nextJob = {
+            id: j.id,
+            state: j.state,
+            done: j.done,
+            total: j.total,
+            startedAt: j.startedAt || Date.now(),
+            keys: Array.isArray(j.keys) ? j.keys : [],
+          }
+          setJob(prev => {
+            if (prev && prev.id === nextJob.id && prev.state === nextJob.state && prev.done === nextJob.done && prev.total === nextJob.total) return prev
+            return nextJob
+          })
+          if (j.results && typeof j.results === 'object') {
+            setHealth(prev => ({ ...prev, ...j.results }))
+          }
+        } else {
+          setJob(prev => (prev && prev.state === 'running' ? prev : null))
+        }
+      }, [])
+
+      const refreshHealth = useCallback(() => {
+        fetchProbeHealth()
+          .then(payload => applyProbePayload(payload))
+          .catch(() => {})
+      }, [applyProbePayload])
+
+      const startProbe = useCallback(async (targets) => {
+        if (!targets || !targets.length || !settings.showProbe) return
+        setError('')
+        try {
+          const payload = await postProbe({
+            action: 'probe',
+            items: targets.map(entry => ({ key: entry.key, provider: entry.providerId, model: entry.model.id })),
+          })
+          if (!payload || payload.ok === false) {
+            setError((payload && payload.error) || '探测启动失败')
+            return
+          }
+          applyProbePayload(payload)
+        } catch (err) {
+          setError('探测启动失败：' + (err instanceof Error ? err.message : String(err)))
+        }
+      }, [settings.showProbe, applyProbePayload])
+
+      /* --- open / close --- */
+
+      const focusSearch = useCallback(() => {
+        const el = searchRef.current
+        if (!el) return
+        try {
+          el.focus()
+          if (typeof el.select === 'function') el.select()
+        } catch { /* ignore */ }
+      }, [])
+
+      const cancelRunningJob = useCallback(() => {
+        const active = jobRef.current
+        if (active && active.state === 'running') {
+          postProbe({ action: 'cancel', jobId: active.id }).catch(() => {})
+        }
+      }, [])
+
+      const closeMenu = useCallback(() => {
+        cancelRunningJob()
+        setJob(null)
+        setOpen(false)
+        setView('list')
+        setQuery('')
+        setTab('all')
+        setSourceFilter('')
+        setProviderMenuOpen(false)
+        setOnlyAvailable(false)
+        setRowMenu(null)
+        setPendingChoice(null)
+        setStageIndex(0)
+        setError('')
+        setKbIndex(0)
+      }, [cancelRunningJob])
+
+      const openMenu = useCallback(() => {
+        if (!available) return
+        for (const inst of SELECTOR_INSTANCES) {
+          if (inst && inst.el !== rootRef.current && inst.isOpen()) inst.close()
+        }
+        setView('list')
+        setQuery('')
+        setTab('all')
+        setSourceFilter('')
+        setProviderMenuOpen(false)
+        setOnlyAvailable(false)
+        setRowMenu(null)
+        setPendingChoice(null)
+        setStageIndex(0)
+        setError('')
+        setKbIndex(0)
+        setPreviewNonce(prev => prev + 1)
+        updatePos()
+        setOpen(true)
+        try { load() } catch { /* store exposes load errors */ }
+        refreshHealth()
+      }, [available, load, updatePos, refreshHealth])
+
+      actionsRef.current.open = openMenu
+      actionsRef.current.close = closeMenu
+
+      /* --- favorites / recents / effort memory --- */
+
+      const pushRecent = useCallback((key) => {
+        if (!key) return
+        setRecent(prev => {
+          const next = [key, ...prev.filter(x => x !== key)].slice(0, MAX_RECENT)
+          writeJsonStorage(RECENT_KEY, next)
+          return next
+        })
+      }, [])
+
+      const rememberEffort = useCallback((modelKey, effortId, effortName, updateGlobal) => {
+        if (!modelKey || effortId === undefined || effortId === null || effortId === '') return
+        const bucket = effortBucket({ id: effortId, name: effortName })
+        setEffortMap(prev => {
+          const next = { ...prev, [modelKey]: { id: effortId, bucket } }
+          writeJsonStorage(EFFORT_MAP_KEY, next)
+          return next
+        })
+        if (!updateGlobal) return
+        setEffortPref(prev => {
+          const next = { id: effortId, bucket, label: textOf(effortName) || prev.label || '' }
+          writeJsonStorage(EFFORT_PREF_KEY, next)
+          return next
+        })
+      }, [])
+
+      const toggleFavorite = useCallback((key) => {
+        setFavorites(prev => {
+          const next = prev.includes(key) ? prev.filter(x => x !== key) : [key, ...prev]
+          writeJsonStorage(FAV_KEY, next)
+          return next
+        })
+      }, [])
+
+      const hideModel = useCallback((entry) => {
+        setHidden(prev => {
+          if (prev.includes(entry.key)) return prev
+          const next = [...prev, entry.key]
+          writeJsonStorage(HIDDEN_KEY, next)
+          return next
+        })
+        showToast(`已隐藏「${entry.name}」，可在设置里恢复`)
+      }, [showToast])
+
+      const copyModelId = useCallback((entry) => {
+        const text = `${entry.providerId}/${entry.model.id}`
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(text).then(() => showToast('已复制模型 ID'), () => showToast(text))
+          } else {
+            showToast(text)
+          }
+        } catch {
+          showToast(text)
+        }
+      }, [showToast])
+
+      const setSourceOverride = useCallback((entry, sourceId) => {
+        if (!entry) return
+        const manual = SOURCE_IDS.includes(sourceId) ? sourceId : ''
+        setOverrides(prev => {
+          const next = { ...prev }
+          if (!manual) delete next[entry.key]
+          else next[entry.key] = manual
+          writeJsonStorage(SOURCE_OVERRIDE_KEY, next)
+          return next
+        })
+        if (manual) showToast(`已将「${entry.name}」归入「${SOURCE_LABELS[manual]}」`)
+        else showToast('已恢复自动归类')
+      }, [showToast])
+
+      const clearOverrides = useCallback(() => {
+        setOverrides({})
+        writeJsonStorage(SOURCE_OVERRIDE_KEY, {})
+        showToast('已恢复全部自动归类')
+      }, [showToast])
+
+      /* --- select model / apply effort --- */
+
+      const effortChoicesOf = useCallback((entry) => {
+        const r = entry && entry.model && entry.model.reasoning
+        if (!r || !Array.isArray(r.efforts)) return []
+        return r.efforts.map(level => ({ id: String(level.id), name: textOf(level.name) || String(level.id) }))
+      }, [])
+
+      const recommendedEffortFor = useCallback((entry) => {
+        const r = entry && entry.model && entry.model.reasoning
+        if (!r) return undefined
+        const sameRoute = !!(state.current && state.current.provider === entry.providerId && state.current.model === entry.model.id)
+        const currentEffort = sameRoute
+          ? (state.current.reasoningEffort !== undefined && state.current.reasoningEffort !== null ? state.current.reasoningEffort : r.defaultEffort)
+          : (state.current && state.current.reasoningEffort)
+        return resolveEffort({
+          efforts: r.efforts,
+          defaultEffort: r.defaultEffort,
+          modelKey: entry.key,
+          effortMap,
+          globalPref: effortPref,
+          currentEffort,
+        })
+      }, [state, effortMap, effortPref])
+
+      const commitSelection = useCallback(async (entry, explicitEffort) => {
+        if (!entry || busyKey || effortBusyRef.current) return false
+        const targetReasoning = entry.model.reasoning
+        const explicit = explicitEffort !== undefined && explicitEffort !== null && explicitEffort !== ''
+        const reasoningEffort = explicit ? explicitEffort : recommendedEffortFor(entry)
+        const selection = {
+          provider: entry.providerId,
+          model: entry.model.id,
+          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        }
+        effortBusyRef.current = true
+        setBusyKey(entry.key)
+        setError('')
+        try {
+          const result = await select(selection)
+          if (result && result.ok === false) {
+            const err = result.error || {}
+            setError(`${err.code || 'model/select'}: ${err.message || '模型切换失败'}`)
+            return false
+          }
+          if (reasoningEffort !== undefined) {
+            const level = (targetReasoning && targetReasoning.efforts || []).find(x => String(x.id) === String(reasoningEffort))
+            rememberEffort(entry.key, reasoningEffort, level && level.name, explicit)
+          }
+          pushRecent(entry.key)
+          return true
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+          return false
+        } finally {
+          effortBusyRef.current = false
+          setBusyKey('')
+        }
+      }, [busyKey, recommendedEffortFor, select, rememberEffort, pushRecent])
+
+      /** Shrink the panel into the effort-picking stage: nothing is committed until an effort is clicked. */
+      const enterStage = useCallback((entry) => {
+        const choices = effortChoicesOf(entry)
+        const rec = recommendedEffortFor(entry)
+        let idx = choices.findIndex(c => c.id === String(rec))
+        if (idx < 0) idx = 0
+        setError('')
+        setRowMenu(null)
+        setProviderMenuOpen(false)
+        setStageIndex(idx)
+        setPendingChoice({ key: entry.key, entry, effort: rec })
+      }, [effortChoicesOf, recommendedEffortFor])
+
+      // Measure a row's brand mark (source side of the shared-element transition into the stage card).
+      const findRowBrandRect = useCallback((key) => {
+        const root = panelRef.current
+        if (!root || !key) return null
+        const rows = root.querySelectorAll('.ma-row')
+        for (const row of rows) {
+          if (row.getAttribute('data-ma-key') !== key) continue
+          const brand = row.querySelector('.ma-brand')
+          if (brand && typeof brand.getBoundingClientRect === 'function') {
+            const rect = brand.getBoundingClientRect()
+            if (rect.width) return rect
+          }
+        }
+        return null
+      }, [])
+
+      const cancelStage = useCallback(() => {
+        let flip = null
+        if (pendingChoice && fxFlip && panelRef.current) {
+          const brand = panelRef.current.querySelector('.ma-stage-head .ma-brand')
+          if (brand && typeof brand.getBoundingClientRect === 'function') {
+            const rect = brand.getBoundingClientRect()
+            if (rect.width) flip = { key: pendingChoice.key, rect, mode: 'back' }
+          }
+        }
+        flipRef.current = flip
+        setPendingChoice(null)
+        setStageIndex(0)
+        window.setTimeout(() => focusSearch(), 0)
+      }, [focusSearch, pendingChoice, fxFlip])
+
+      const confirmStage = useCallback(async (effortId) => {
+        const pending = pendingChoice
+        if (!pending || busyKey || effortBusyRef.current) return
+        const ok = await commitSelection(pending.entry, effortId)
+        if (!ok) return
+        if (settings.closeOnSelect) closeMenu()
+        else cancelStage()
+      }, [pendingChoice, busyKey, commitSelection, settings.closeOnSelect, closeMenu, cancelStage])
+
+      const choose = useCallback(async (entry) => {
+        if (!entry || busyKey || effortBusyRef.current) return
+        const r = entry.model.reasoning
+        const count = r && Array.isArray(r.efforts) ? r.efforts.length : 0
+        const wait = settings.askEffort && (count >= 2 || (count === 1 && settings.confirmSingleEffort))
+        if (wait) {
+          const rect = fxFlip ? findRowBrandRect(entry.key) : null
+          flipRef.current = rect ? { key: entry.key, rect, mode: 'enter' } : null
+          enterStage(entry)
+          return
+        }
+        flipRef.current = null
+        const ok = await commitSelection(entry)
+        if (ok && settings.closeOnSelect) closeMenu()
+      }, [busyKey, settings.askEffort, settings.confirmSingleEffort, settings.closeOnSelect, enterStage, commitSelection, closeMenu, findRowBrandRect, fxFlip])
+
+      const applyEffort = useCallback(async (effortId) => {
+        const provider = state.current && state.current.provider
+        const modelId = state.current && state.current.model
+        if (!provider || !modelId || busyKey || effortBusyRef.current) return
+        effortBusyRef.current = true
+        setEffortPending(String(effortId))
+        setError('')
+        try {
+          const selection = { provider, model: modelId, ...(effortId ? { reasoningEffort: effortId } : {}) }
+          const result = await select(selection)
+          if (result && result.ok === false) {
+            const err = result.error || {}
+            setError(`${err.code || 'model/select'}: ${err.message || '推理强度切换失败'}`)
+            return
+          }
+          const level = effortChoices.find(x => x.id === String(effortId))
+          rememberEffort(currentKey, effortId, level && level.name, true)
+          pushRecent(currentKey)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          effortBusyRef.current = false
+          setEffortPending('')
+        }
+      }, [state, busyKey, select, effortChoices, rememberEffort, pushRecent, currentKey])
+
+      /* --- sliding indicators + glass glint --- */
+
+      const listEffortActive = settings.showEffort && rawCurrent && effortChoices.length
+        ? [String(effortPending || effectiveEffort || ''), currentKey, effortChoices.length].join('|')
+        : ''
+      const listEffortRef = useIndicatorGroup(listEffortActive, fxSlide)
+      const stageEffortActive = pendingChoice
+        ? [pendingChoice.key, stageIndex, ((pendingChoice.entry.model.reasoning && pendingChoice.entry.model.reasoning.efforts) || []).length].join('|')
+        : ''
+      const stageEffortRef = useIndicatorGroup(stageEffortActive, fxSlide)
+      const tabsIndicatorRef = useIndicatorGroup([tab, favorites.length, recent.length].join('|'), fxSlide)
+
+      // Pointer-follow glass reflection: moves one small composited light spot with transform only.
+      // (No inherited custom properties and no gradient repaint on the panel — keeps weak CPUs smooth.)
+      const handlePanelGlint = useCallback((event) => {
+        if (!fxGlint || settings.glass === 'off') return
+        glintPosRef.current = { x: event.clientX, y: event.clientY }
+        if (glintRafRef.current) return
+        glintRafRef.current = window.requestAnimationFrame(() => {
+          glintRafRef.current = 0
+          const el = panelRef.current
+          const node = glintRef.current
+          const p = glintPosRef.current
+          if (!el || !node || !p) return
+          const rect = el.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          const x = Math.max(0, Math.min(rect.width, p.x - rect.left))
+          const y = Math.max(0, Math.min(rect.height, p.y - rect.top))
+          node.style.transform = 'translate3d(' + x.toFixed(0) + 'px,' + y.toFixed(0) + 'px,0)'
+        })
+      }, [fxGlint, settings.glass])
+      useEffect(() => () => {
+        if (glintRafRef.current) window.cancelAnimationFrame(glintRafRef.current)
+      }, [])
+
+      /* --- settings handlers --- */
+
+      const updateSetting = useCallback((key, value) => {
+        setSettings(prev => {
+          const next = { ...prev, [key]: value }
+          writeJsonStorage(SETTINGS_KEY, next)
+          return next
+        })
+      }, [])
+
+      const clearFavorites = useCallback(() => {
+        setFavorites([])
+        writeJsonStorage(FAV_KEY, [])
+        showToast('已清空收藏')
+      }, [showToast])
+
+      const clearRecent = useCallback(() => {
+        setRecent([])
+        writeJsonStorage(RECENT_KEY, [])
+        showToast('已清空最近使用')
+      }, [showToast])
+
+      const handleExportConfig = useCallback(() => {
+        try {
+          const payload = { app: 'dsh-model-atlas', version: 2, exportedAt: new Date().toISOString(), settings, favorites, recent, hidden, overrides }
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = 'dsh-model-atlas-config.json'
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+          showToast('已导出配置文件')
+        } catch (err) {
+          setError('导出失败：' + (err instanceof Error ? err.message : String(err)))
+        }
+      }, [settings, favorites, recent, hidden, overrides, showToast])
+
+      const handleImportFile = useCallback((file) => {
+        try {
+          const reader = new FileReader()
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || '{}'))
+              if (!parsed || typeof parsed !== 'object') throw new Error('bad config')
+              const nextSettings = normalizeSettings(parsed.settings)
+              setSettings(nextSettings)
+              writeJsonStorage(SETTINGS_KEY, nextSettings)
+              if (Array.isArray(parsed.favorites)) {
+                const value = parsed.favorites.filter(x => typeof x === 'string')
+                setFavorites(value)
+                writeJsonStorage(FAV_KEY, value)
+              }
+              if (Array.isArray(parsed.recent)) {
+                const value = parsed.recent.filter(x => typeof x === 'string').slice(0, MAX_RECENT)
+                setRecent(value)
+                writeJsonStorage(RECENT_KEY, value)
+              }
+              if (Array.isArray(parsed.hidden)) {
+                const value = parsed.hidden.filter(x => typeof x === 'string')
+                setHidden(value)
+                writeJsonStorage(HIDDEN_KEY, value)
+              }
+              if (parsed.overrides && typeof parsed.overrides === 'object' && !Array.isArray(parsed.overrides)) {
+                const value = {}
+                for (const [k, v] of Object.entries(parsed.overrides)) {
+                  if (typeof k === 'string' && SOURCE_IDS.includes(v)) value[k] = v
+                }
+                setOverrides(value)
+                writeJsonStorage(SOURCE_OVERRIDE_KEY, value)
+              }
+              showToast('已导入配置')
+            } catch (err) {
+              setError('导入失败：文件不是有效的配置 JSON')
+            }
+          }
+          reader.onerror = () => setError('导入失败：无法读取文件')
+          reader.readAsText(file)
+        } catch (err) {
+          setError('导入失败：' + (err instanceof Error ? err.message : String(err)))
+        }
+      }, [showToast])
+
+      const handleResetSettings = useCallback(() => {
+        const next = { ...DEFAULT_SETTINGS }
+        setSettings(next)
+        writeJsonStorage(SETTINGS_KEY, next)
+        setPreviewNonce(prev => prev + 1)
+        showToast('已恢复默认设置')
+      }, [showToast])
+
+      const handleUnhideAll = useCallback(() => {
+        setHidden([])
+        writeJsonStorage(HIDDEN_KEY, [])
+        showToast('已恢复全部隐藏模型')
+      }, [showToast])
+
+      /* --- effects --- */
+
+      useEffect(() => {
+        const inst = {
+          el: rootRef.current,
+          isOpen: () => openRef.current,
+          open: () => { if (actionsRef.current.open) actionsRef.current.open() },
+          close: () => { if (actionsRef.current.close) actionsRef.current.close() },
+        }
+        SELECTOR_INSTANCES.add(inst)
+        ensureGlobalHotkey()
+        return () => { SELECTOR_INSTANCES.delete(inst) }
+      }, [])
+
+      useEffect(() => { HOTKEY_STATE.enabled = settings.hotkey }, [settings.hotkey])
+
+      useEffect(() => () => {
+        const active = jobRef.current
+        if (active && active.state === 'running') postProbe({ action: 'cancel', jobId: active.id }).catch(() => {})
+        window.clearTimeout(toastTimerRef.current)
+      }, [])
+
+      // Warm up probe health once after mount (feeds the trigger health dot). Run it when the
+      // main thread is idle so it never competes with DSH's own first paint.
+      useEffect(() => {
+        let timer = 0
+        if (typeof window.requestIdleCallback === 'function') {
+          const id = window.requestIdleCallback(() => { refreshHealth() }, { timeout: 1600 })
+          return () => window.cancelIdleCallback(id)
+        }
+        timer = window.setTimeout(() => { refreshHealth() }, 1200)
+        return () => window.clearTimeout(timer)
+      }, [refreshHealth])
+
+      useEffect(() => {
+        if (!open) return undefined
+        updatePos()
+        let raf = 0
+        const schedulePos = () => {
+          if (raf) return
+          raf = window.requestAnimationFrame(() => { raf = 0; updatePos() })
+        }
+        const onScroll = (event) => {
+          if (panelRef.current && event.target instanceof Node && panelRef.current.contains(event.target)) return
+          schedulePos()
+        }
+        window.addEventListener('resize', schedulePos)
+        window.addEventListener('scroll', onScroll, true)
+        let focusTimer = 0
+        if (settings.autofocus) focusTimer = window.setTimeout(() => focusSearch(), 30)
+        return () => {
+          if (raf) window.cancelAnimationFrame(raf)
+          window.clearTimeout(focusTimer)
+          window.removeEventListener('resize', schedulePos)
+          window.removeEventListener('scroll', onScroll, true)
+        }
+      }, [open, updatePos, settings.autofocus, focusSearch])
+
+      useEffect(() => {
+        if (!open) return undefined
+        const onDown = (event) => {
+          const target = event.target
+          if (rootRef.current && rootRef.current.contains(target)) return
+          if (panelRef.current && panelRef.current.contains(target)) return
+          if (rowMenuRef.current && rowMenuRef.current.contains(target)) return
+          if (teamPopRef.current && teamPopRef.current.contains(target)) return
+          closeMenu()
+        }
+        document.addEventListener('mousedown', onDown)
+        return () => document.removeEventListener('mousedown', onDown)
+      }, [open, closeMenu])
+
+      useEffect(() => {
+        if (!open) return undefined
+        const onKey = (event) => {
+          if (event.isComposing || event.keyCode === 229 || composingRef.current) return
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          if (rowMenu) { setRowMenu(null); return }
+          if (providerMenuOpen) { setProviderMenuOpen(false); return }
+          // Esc while choosing an effort = cancel the switch and close the panel
+          if (pendingChoice) {
+            closeMenu()
+            if (triggerRef.current && typeof triggerRef.current.focus === 'function') triggerRef.current.focus()
+            return
+          }
+          if (query) { setQuery(''); focusSearch(); return }
+          if (view === 'settings') { setView('list'); return }
+          closeMenu()
+          if (triggerRef.current && typeof triggerRef.current.focus === 'function') triggerRef.current.focus()
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [open, rowMenu, providerMenuOpen, pendingChoice, query, view, closeMenu, focusSearch])
+
+      useEffect(() => {
+        if (!open || !job || job.state !== 'running') return undefined
+        const jobId = job.id
+        let stopped = false
+        let timer = 0
+        let failures = 0
+        const tick = async () => {
+          try {
+            const payload = await fetchProbeHealth(jobId)
+            if (stopped) return
+            if (!payload || payload.ok === false) throw new Error('bad payload')
+            failures = 0
+            applyProbePayload(payload)
+            const next = payload.job
+            if (next && next.state === 'running') {
+              // Local progress polling only: zero model tokens, 700ms cadence while a job is in flight.
+              timer = window.setTimeout(tick, 700)
+            } else if (!next) {
+              setJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
+            } else {
+              refreshHealth()
+            }
+          } catch {
+            if (stopped) return
+            failures += 1
+            if (failures <= 6) {
+              timer = window.setTimeout(tick, 1200)
+            } else {
+              setJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled' } : prev))
+              setError('探测进度查询失败，可稍后重新点「探测」')
+            }
+          }
+        }
+        timer = window.setTimeout(tick, 500)
+        return () => {
+          stopped = true
+          window.clearTimeout(timer)
+        }
+      }, [open, job && job.id, job && job.state, applyProbePayload, refreshHealth])
+
+      useEffect(() => { setKbIndex(0) }, [open, query, tab, sourceFilter, onlyAvailable, view])
+
+      // FLIP shared-element transition: row brand mark <-> stage header brand mark.
+      const stageKey = pendingChoice ? pendingChoice.key : ''
+      useLayoutEffect(() => {
+        const flip = flipRef.current
+        if (flip) {
+          flipRef.current = null
+          if (fxFlip && flip.rect) {
+            const root = panelRef.current
+            let target = null
+            if (root) {
+              if (flip.mode === 'back') {
+                const rows = root.querySelectorAll('.ma-row')
+                for (const row of rows) {
+                  if (row.getAttribute('data-ma-key') !== flip.key) continue
+                  target = row.querySelector('.ma-brand')
+                  break
+                }
+              } else {
+                target = root.querySelector('.ma-stage-head .ma-brand')
+              }
+            }
+            if (target && typeof target.getBoundingClientRect === 'function' && typeof target.animate === 'function') {
+              const to = target.getBoundingClientRect()
+              if (to.width) {
+                const dx = flip.rect.left - to.left
+                const dy = flip.rect.top - to.top
+                const sc = flip.rect.width / to.width
+                try {
+                  target.animate([
+                    { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})` },
+                    { transform: 'none' },
+                  ], { duration: flip.mode === 'back' ? 210 : 240, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+                  if (flip.mode !== 'back' && root) {
+                    const nameEl = root.querySelector('.ma-stage-head .ma-stage-name')
+                    if (nameEl && typeof nameEl.animate === 'function') {
+                      nameEl.animate([
+                        { opacity: 0, transform: `translateY(${Math.max(-8, Math.min(8, dy * 0.25)).toFixed(1)}px)` },
+                        { opacity: 1, transform: 'none' },
+                      ], { duration: 180, delay: 45, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' })
+                    }
+                  }
+                } catch { /* WAAPI unavailable: skip */ }
+              }
+            }
+          }
+        }
+        if (stageKey) {
+          const el = panelRef.current
+          if (el && typeof el.focus === 'function') {
+            try { el.focus({ preventScroll: true }) } catch { el.focus() }
+          }
+        }
+      }, [stageKey, view, fxFlip])
+
+      useEffect(() => {
+        if (!open || view !== 'list' || !settings.keyboard) return
+        const el = listRef.current && listRef.current.querySelector('[data-kb="1"]')
+        if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+      }, [kbIndex, open, view, settings.keyboard, sections])
+
+      /* --- interaction handlers --- */
+
+      const handlePanelKeyDown = (event) => {
+        if (event.isComposing || event.keyCode === 229 || composingRef.current) return
+        if (event.altKey || event.ctrlKey || event.metaKey) return
+        if (pendingChoice) {
+          if (!settings.keyboard) return
+          const choices = effortChoicesOf(pendingChoice.entry)
+          if (!choices.length) return
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown'
+            const step = forward ? 1 : -1
+            setStageIndex(prev => (prev + step + choices.length) % choices.length)
+            return
+          }
+          if (event.key === 'Enter') {
+            const tag = event.target && event.target.tagName
+            if (tag === 'BUTTON') return
+            const level = choices[Math.max(0, Math.min(stageIndex, choices.length - 1))]
+            if (!level) return
+            event.preventDefault()
+            void confirmStage(level.id)
+          }
+          return
+        }
+        if (view !== 'list' || !settings.keyboard) return
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (!flatEntries.length) return
+          event.preventDefault()
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          setKbIndex(prev => (prev + step + flatEntries.length) % flatEntries.length)
+          return
+        }
+        if (event.key === 'Enter') {
+          if (rowMenu || providerMenuOpen) return
+          const tag = event.target && event.target.tagName
+          if (tag === 'BUTTON' || tag === 'TEXTAREA') return
+          const entry = flatEntries[kbIndex]
+          if (!entry) return
+          event.preventDefault()
+          choose(entry)
+        }
+      }
+
+      const handlePanelMouseDown = (event) => {
+        const target = event.target
+        if (providerMenuOpen && !(target && target.closest && target.closest('.ma-provider-wrap'))) setProviderMenuOpen(false)
+      }
+
+      const handleProbeClick = () => {
+        if (probeRunning) return
+        if (probeUnknownTargets.length > 0) startProbe(probeUnknownTargets)
+        else if (visibleEntries.length > 0) startProbe(visibleEntries)
+      }
+
+      const openRowMenu = useCallback((event, entry) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (rowMenu && rowMenu.key === entry.key) {
+          setRowMenu(null)
+          return
+        }
+        const r = event.currentTarget.getBoundingClientRect()
+        const menuWidth = 184
+        const menuHeight = settings.showProbe ? 212 : 172
+        const vw = window.innerWidth
+        const vh = window.innerHeight
+        const left = Math.max(8, Math.min(r.right - menuWidth, vw - menuWidth - 8))
+        let top = r.bottom + 4
+        if (top + menuHeight > vh - 8) top = Math.max(8, r.top - menuHeight - 4)
+        const ox = Math.max(10, Math.min(menuWidth - 10, r.left + r.width / 2 - left))
+        const oy = top >= r.bottom ? 0 : menuHeight
+        setRowMenu({ key: entry.key, left, top, screen: 'main', origin: `${Math.round(ox)}px ${oy}px` })
+      }, [rowMenu, settings.showProbe])
+
+      /* --- trigger + panel rendering --- */
+
+      const themeAttr = settings.theme === 'auto' ? undefined : settings.theme
+      const triggerName = rawCurrent ? rawCurrent.name : ((state.current && state.current.model) || '选择模型')
+      const triggerEffort = effectiveEffort && effortChoices.length
+        ? ((effortChoices.find(x => x.id === String(effectiveEffort)) || {}).name || state.retainedEffort)
+        : state.retainedEffort
+      const triggerHealthRec = currentKey ? health[currentKey] : null
+      const triggerHealthState = triggerHealthRec ? effectiveProbeState(triggerHealthRec) : 'unknown'
+      const triggerTone = PROBE_TONES[triggerHealthState]
+      const triggerWarn = !!(settings.showProbe && triggerHealthRec && (triggerTone === 'warn' || triggerTone === 'bad'))
+
+      const probeButtonText = probeRunning
+        ? `探测中 ${job.done}/${job.total}`
+        : probeUnknownTargets.length > 0
+          ? `探测 ${probeUnknownTargets.length}`
+          : '重新探测'
+      const probeDisabled = probeRunning || visibleEntries.length === 0
+
+      const renderRow = (entry) => {
+        const key = entry.key
+        const st = effectiveStateOf(key)
+        const probe = probeSummary(st, health[key])
+        return h(ModelRow, {
+          key,
+          entry,
+          selected: key === currentKey,
+          kb: kbKey === key,
+          fav: favorites.includes(key),
+          busy: busyKey === key,
+          busyAny: !!busyKey,
+          showTags: settings.showTags,
+          showProbe: settings.showProbe,
+          probeTone: probe.tone,
+          probeDetail: probe.detail,
+          index: Math.min(orderIndex.get(key) || 0, 12),
+          choose,
+          toggleFavorite,
+          openRowMenu,
+        })
+      }
+
+      const renderListView = () => {
+        const showEffortBar = settings.showEffort && !!rawCurrent && effortChoices.length > 0
+        return h(React.Fragment, null,
+          h('div', { className: 'ma-head' },
+            h('div', { className: 'ma-search' },
+              h(Icon, { name: 'search', size: 15, className: 'ma-search-icon' }),
+              h('input', {
+                ref: searchRef,
+                className: 'ma-search-input',
+                value: query,
+                onChange: e => setQuery(e.target.value),
+                onCompositionStart: () => { composingRef.current = true },
+                onCompositionEnd: () => { composingRef.current = false },
+                placeholder: '搜索模型或厂商',
+                'aria-label': '搜索模型或厂商',
+                autoComplete: 'off',
+                spellCheck: false,
+              }),
+              query ? h('button', {
+                type: 'button', className: 'ma-search-clear', 'aria-label': '清空搜索', title: '清空',
+                onClick: () => { setQuery(''); focusSearch() },
+              }, h(Icon, { name: 'close', size: 12 })) : null),
+            h('button', {
+              type: 'button', className: 'ma-icon-btn', 'aria-label': '设置', title: '设置',
+              onClick: () => { setView('settings'); setProviderMenuOpen(false); setRowMenu(null) },
+            }, h(Icon, { name: 'sliders', size: 17 }))),
+
+          h('div', { className: 'ma-tabs-row' },
+            h('div', { ref: tabsIndicatorRef, className: 'ma-tabs', role: 'tablist' },
+              h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+              [['all', '全部'], ['fav', '收藏'], ['recent', '最近']].map(([id, label]) => h('button', {
+                key: id,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': tab === id,
+                className: 'ma-tab' + (tab === id ? ' is-active' : ''),
+                'data-ma-slide': tab === id ? '1' : undefined,
+                onClick: () => { setTab(id); setKbIndex(0) },
+              }, label,
+                id === 'fav' && favorites.length ? h('span', { className: 'ma-tab-n' }, favorites.length) : null,
+                id === 'recent' && recent.length ? h('span', { className: 'ma-tab-n' }, recent.length) : null))),
+            h('div', { className: 'ma-provider-wrap' },
+              h('button', {
+                type: 'button',
+                className: 'ma-chip-btn' + (sourceFilter ? ' is-active' : ''),
+                'aria-expanded': providerMenuOpen,
+                'aria-haspopup': 'menu',
+                title: sourceFilter ? `当前按连接来源筛选：${filterLabel}（点击切换）` : '按连接来源筛选',
+                onClick: () => setProviderMenuOpen(v => !v),
+              },
+                h(Icon, { name: 'folder', size: 13 }),
+                h('span', { className: 'ma-chip-btn-text' }, sourceFilter ? filterLabel : '来源'),
+                h(Icon, { name: 'chevron', size: 12, className: 'ma-chev' + (providerMenuOpen ? ' is-open' : '') })),
+              (providerMenuOpen || sourcePopMounted) ? h('div', {
+                className: 'ma-pop ma-source-pop',
+                role: 'menu',
+                'aria-label': '按连接来源筛选',
+                'data-ma-closing': (sourcePopClosing || !providerMenuOpen) ? '1' : undefined,
+              },
+                h('button', {
+                  type: 'button', role: 'menuitemradio', 'aria-checked': !sourceFilter,
+                  className: 'ma-pop-item' + (!sourceFilter ? ' is-active' : ''),
+                  onClick: () => { setSourceFilter(''); setProviderMenuOpen(false) },
+                }, h('span', { className: 'ma-pop-name' }, '全部来源'), h('span', { className: 'ma-pop-n' }, entries.length)),
+                sourceMenu.map(src => h(React.Fragment, { key: src.id },
+                  h('button', {
+                    type: 'button', role: 'menuitemradio', 'aria-checked': sourceFilter === 'src:' + src.id,
+                    className: 'ma-pop-item ma-pop-src' + (sourceFilter === 'src:' + src.id ? ' is-active' : ''),
+                    onClick: () => { setSourceFilter('src:' + src.id); setProviderMenuOpen(false) },
+                  }, h('span', { className: 'ma-pop-name' }, src.label), h('span', { className: 'ma-pop-n' }, src.count)),
+                  src.providers.map(p => h('button', {
+                    key: src.id + '/' + p.id,
+                    type: 'button', role: 'menuitemradio', 'aria-checked': sourceFilter === 'p:' + p.id,
+                    className: 'ma-pop-item is-sub' + (sourceFilter === 'p:' + p.id ? ' is-active' : ''),
+                    onClick: () => { setSourceFilter('p:' + p.id); setProviderMenuOpen(false) },
+                  }, h('span', { className: 'ma-pop-name' }, p.name), h('span', { className: 'ma-pop-n' }, p.count)))))) : null),
+            h('div', { className: 'ma-tabs-spacer' }),
+            settings.showProbe ? h(React.Fragment, null,
+              h('button', {
+                type: 'button',
+                className: 'ma-chip-btn' + (onlyAvailable ? ' is-active' : ''),
+                'aria-pressed': onlyAvailable,
+                title: '只显示探测结果为可用的模型',
+                onClick: () => setOnlyAvailable(v => !v),
+              }, '仅可用'),
+              h('button', {
+                type: 'button',
+                className: 'ma-chip-btn ma-probe-btn',
+                disabled: probeDisabled,
+                title: probeRunning
+                  ? '正在探测：进度走本机接口，不消耗 Token'
+                  : probeUnknownTargets.length > 0
+                    ? `探测列表里 ${probeUnknownTargets.length} 款未检测或已过期的模型（每款发一条极短请求）`
+                    : '列表内均已检测且在有效期内；点击将重新探测全部可见模型',
+                onClick: handleProbeClick,
+              },
+                probeRunning ? h(Spinner, { size: 12 }) : h(Icon, { name: 'pulse', size: 13 }),
+                h('span', null, probeButtonText))) : null),
+
+          h('div', { className: 'ma-list', ref: listRef, role: 'listbox', 'aria-label': '模型列表' },
+            flatEntries.length === 0
+              ? h('div', { className: 'ma-empty' },
+                tab === 'fav' && !favorites.length ? '还没有收藏，点模型行右侧的星星即可收藏。'
+                  : tab === 'recent' && !recent.length ? '还没有最近使用记录。'
+                    : onlyAvailable ? '当前筛选下没有可用模型，关掉「仅可用」看看。'
+                      : query ? '没有找到匹配的模型。'
+                        : '暂无可用模型')
+              : sections.map(section => h('div', { key: section.key, className: 'ma-section' + (section.source ? ' is-source' : '') },
+                h('div', { className: 'ma-section-title' },
+                  h('span', null, section.title),
+                  h('span', { className: 'ma-section-n' }, section.entries.length)),
+                section.subgroups
+                  ? section.subgroups.map(sub => h(React.Fragment, { key: sub.key },
+                    h('div', { className: 'ma-sub-title' }, sub.name),
+                    sub.entries.map(entry => renderRow(entry))))
+                  : section.entries.map(entry => renderRow(entry))))),
+
+          (showEffortBar || settings.showTeam)
+            ? h('div', { className: 'ma-foot' },
+              showEffortBar ? h(React.Fragment, null,
+                h('span', { className: 'ma-foot-label' }, '推理强度'),
+                h('div', { ref: listEffortRef, className: 'ma-efforts', role: 'group', 'aria-label': '推理强度' },
+                  h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+                  effortChoices.map(level => {
+                    const active = String(level.id) === String(effectiveEffort) || String(level.id) === effortPending
+                    const pending = String(level.id) === effortPending
+                    return h('button', {
+                      key: level.id,
+                      type: 'button',
+                      className: 'ma-effort' + (active ? ' is-active' : ''),
+                      'aria-pressed': String(level.id) === String(effectiveEffort),
+                      'data-ma-slide': String(level.id) === String(effortPending || effectiveEffort) ? '1' : undefined,
+                      disabled: locked || !!busyKey || !!effortPending,
+                      onClick: () => applyEffort(level.id),
+                    }, pending ? h(Spinner, { size: 11 }) : null, level.name)
+                  }))) : null,
+              settings.showTeam ? h(TeamOrb, { teamProps: props, locked: locked || !!busyKey, popRef: teamPopRef, onError: setError, themeAttr, glassAttr: settings.glass, exitMs, magnet: fxMagnet, origin: fxOrigin, press: fxPress }) : null)
+            : null,
+        )
+      }
+
+      /** Shrunk stage: the list/header are gone; only model hint + effort bar + team orb remain. */
+      const renderStage = () => {
+        const entry = pendingChoice.entry
+        const choices = effortChoicesOf(entry)
+        const submitting = !!busyKey
+        const activeIdx = Math.max(0, Math.min(stageIndex, choices.length - 1))
+        return h(React.Fragment, null,
+          h('div', { className: 'ma-stage-head' },
+            h('button', {
+              type: 'button', className: 'ma-icon-btn ma-stage-back',
+              'aria-label': '返回模型列表', title: '返回模型列表（Esc 取消）',
+              onClick: cancelStage,
+            }, h(Icon, { name: 'back', size: 17 })),
+            h(BrandMark, { entry, size: 20 }),
+            h('span', { className: 'ma-stage-name', title: entry.name }, entry.name),
+            h('span', { className: 'ma-stage-hint' }, submitting ? '正在应用…' : '选择推理强度')),
+          h('div', { className: 'ma-foot ma-stage-foot' },
+            h('span', { className: 'ma-foot-label' }, '推理强度'),
+            h('div', { ref: stageEffortRef, className: 'ma-efforts', role: 'group', 'aria-label': '选择推理强度' },
+              h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+              choices.map((level, i) => {
+                const active = i === activeIdx
+                return h('button', {
+                  key: level.id,
+                  type: 'button',
+                  className: 'ma-effort' + (active ? ' is-active' : ''),
+                  'aria-pressed': active,
+                  'data-ma-slide': active ? '1' : undefined,
+                  disabled: locked || submitting,
+                  onClick: () => { void confirmStage(level.id) },
+                }, level.name)
+              })),
+            settings.showTeam ? h(TeamOrb, { teamProps: props, locked: locked || submitting, popRef: teamPopRef, onError: setError, themeAttr, glassAttr: settings.glass, exitMs, magnet: fxMagnet, origin: fxOrigin, press: fxPress }) : null))
+      }
+
+      const livePanelStyle = pos
+        ? (stageMode ? { ...pos, height: error ? 136 : STAGE_HEIGHT } : pos)
+        : { visibility: 'hidden' }
+
+      /* Snapshot the live dialog content so the exit animation can keep showing it while state resets. */
+      const buildLiveSnapshot = () => {
+        const body = view === 'settings'
+          ? h(SettingsView, {
+            settings,
+            onSetting: updateSetting,
+            onBack: () => setView('list'),
+            stats: { hiddenCount: hidden.length, favCount: favorites.length, recentCount: recent.length, overrideCount: Object.keys(overrides).length },
+            actions: {
+              onUnhideAll: handleUnhideAll,
+              onClearFavorites: clearFavorites,
+              onClearRecent: clearRecent,
+              onClearOverrides: clearOverrides,
+              onExport: handleExportConfig,
+              onImportFile: handleImportFile,
+              onReset: handleResetSettings,
+            },
+            previewNonce,
+            onPreview: () => setPreviewNonce(prev => prev + 1),
+          })
+          : stageMode ? renderStage() : renderListView()
+        const wrapped = h('div', {
+          key: view === 'settings' ? 'settings' : stageMode ? 'stage' : 'list',
+          className: 'ma-view-dip',
+        }, body)
+        return {
+          content: h(React.Fragment, null,
+            error ? h('div', { className: 'ma-error', role: 'alert' },
+              h(Icon, { name: 'pulse', size: 14 }),
+              h('span', { className: 'ma-error-text' }, error),
+              h('button', { type: 'button', className: 'ma-icon-btn ma-error-x', 'aria-label': '关闭提示', onClick: () => setError('') }, h(Icon, { name: 'close', size: 12 }))) : null,
+            wrapped),
+          stage: stageMode,
+          label: view === 'settings' ? '模型选择器设置' : stageMode ? '选择推理强度' : '选择模型',
+          style: livePanelStyle,
+        }
+      }
+      if (open) lastPanelRef.current = buildLiveSnapshot()
+      const panelSnap = lastPanelRef.current
+      const panelIsClosing = panelClosing || !open
+      const panelInline = panelSnap
+        ? { ...panelSnap.style, transformOrigin: (fxOrigin && panelSnap.style && panelSnap.style.origin) || 'right bottom' }
+        : { visibility: 'hidden' }
+      if (panelInline.origin !== undefined) delete panelInline.origin
+      if (panelIsClosing) panelInline.pointerEvents = 'none'
+
+      const menuNode = panelMounted && panelSnap ? ReactDOM.createPortal(
+        h('div', {
+          className: 'ma-layer',
+          'data-ma-theme': themeAttr,
+          'data-ma-glass': settings.glass,
+          'data-ma-fx-origin': fxOrigin ? undefined : '0',
+          'data-ma-fx-press': fxPress ? undefined : '0',
+          onKeyDown: handlePanelKeyDown,
+        },
+          h('div', {
+            ref: panelRef,
+            className: 'ma-panel' + (panelIsClosing ? ' is-closing' : ''),
+            'data-ma-anim': settings.animation,
+            'data-ma-density': settings.density,
+            'data-ma-stage': panelSnap.stage ? '1' : undefined,
+            'data-ma-closing': panelIsClosing ? '1' : undefined,
+            'data-ma-fx-micro': fxMicro ? undefined : '0',
+            'data-ma-fx-dip': fxDip ? undefined : '0',
+            'data-ma-fx-stagger': fxStagger ? undefined : '0',
+            'aria-hidden': panelIsClosing ? 'true' : undefined,
+            style: panelInline,
+            tabIndex: -1,
+            role: 'dialog',
+            'aria-label': panelSnap.label,
+            onMouseDown: handlePanelMouseDown,
+            onMouseMove: handlePanelGlint,
+          },
+            settings.glass !== 'off' && fxGlint ? h('span', { className: 'ma-glint', ref: glintRef, 'aria-hidden': true }) : null,
+            panelSnap.content,
+          ),
+        ),
+        document.body,
+      ) : null
+
+      const buildRowMenuContent = (menu, entry) => menu.screen === 'source'
+        ? [
+          h('div', { key: 'title', className: 'ma-menu-title' }, '修改来源分类'),
+          ...SOURCE_IDS.map(id => h('button', {
+            key: id,
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': entry.source === id,
+            className: 'ma-menu-item' + (entry.source === id ? ' is-active' : ''),
+            onClick: () => { setRowMenu(null); setSourceOverride(entry, id) },
+          },
+            h(Icon, { name: 'tag', size: 14 }),
+            h('span', { className: 'ma-menu-name' }, SOURCE_LABELS[id]),
+            entry.source === id
+              ? h(Icon, { name: 'check', size: 13 })
+              : (entry.autoSource === id ? h('span', { className: 'ma-menu-auto' }, '自动') : null))),
+          entry.override
+            ? h('button', {
+              key: 'auto',
+              type: 'button', role: 'menuitem', className: 'ma-menu-item ma-menu-back',
+              onClick: () => { setRowMenu(null); setSourceOverride(entry, '') },
+            }, h(Icon, { name: 'back', size: 14 }), h('span', { className: 'ma-menu-name' }, '恢复自动识别（' + SOURCE_LABELS[entry.autoSource] + '）'))
+            : null,
+        ]
+        : [
+          h('button', {
+            key: 'fav', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            onClick: () => { toggleFavorite(entry.key); setRowMenu(null) },
+          }, h(Icon, { name: 'star', size: 14 }), h('span', { className: 'ma-menu-name' }, favorites.includes(entry.key) ? '取消收藏' : '收藏')),
+          h('button', {
+            key: 'copy', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            onClick: () => { copyModelId(entry); setRowMenu(null) },
+          }, h(Icon, { name: 'copy', size: 14 }), h('span', { className: 'ma-menu-name' }, '复制模型 ID')),
+          h('button', {
+            key: 'source', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            'aria-haspopup': 'menu',
+            onClick: () => setRowMenu(prev => (prev ? { ...prev, screen: 'source' } : prev)),
+          }, h(Icon, { name: 'tag', size: 14 }), h('span', { className: 'ma-menu-name' }, '修改来源分类'),
+            h('span', { className: 'ma-menu-auto' }, SOURCE_LABELS[entry.source]), h(Icon, { name: 'chevron', size: 12, className: 'ma-menu-chev' })),
+          settings.showProbe ? h('button', {
+            key: 'probe', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            onClick: () => { setRowMenu(null); startProbe([entry]) },
+          }, h(Icon, { name: 'pulse', size: 14 }), h('span', { className: 'ma-menu-name' }, '探测此模型')) : null,
+          h('button', {
+            key: 'hide', type: 'button', role: 'menuitem', className: 'ma-menu-item is-danger',
+            onClick: () => { setRowMenu(null); hideModel(entry) },
+          }, h(Icon, { name: 'hide', size: 14 }), h('span', { className: 'ma-menu-name' }, '隐藏此模型')),
+        ]
+
+      if (rowMenuVisible) {
+        lastRowMenuNodeRef.current = {
+          menu: rowMenu,
+          content: buildRowMenuContent(rowMenu, rowMenuEntry),
+        }
+      }
+      const rowMenuSnap = rowMenuMounted ? lastRowMenuNodeRef.current : null
+      const rowMenuIsClosing = rowMenuClosing || !rowMenuVisible
+      const rowMenuNode = rowMenuMounted && rowMenuSnap ? ReactDOM.createPortal(
+        h('div', {
+          ref: rowMenuRef,
+          className: 'ma-layer ma-rowmenu' + (rowMenuSnap.menu.screen === 'source' ? ' is-wide' : ''),
+          'data-ma-theme': themeAttr,
+          'data-ma-glass': settings.glass,
+          'data-ma-fx-press': fxPress ? undefined : '0',
+          'data-ma-closing': rowMenuIsClosing ? '1' : undefined,
+          style: { left: rowMenuSnap.menu.left, top: rowMenuSnap.menu.top, transformOrigin: fxOrigin ? (rowMenuSnap.menu.origin || 'top right') : 'top right' },
+          role: 'menu',
+        }, rowMenuSnap.content),
+        document.body,
+      ) : null
+
+      if (toast) lastToastRef.current = toast
+      const toastText = toast || lastToastRef.current
+      const toastIsClosing = toastClosing || !toast
+      const toastNode = toastMounted && toastText
+        ? h('div', {
+          className: 'ma-toast',
+          role: 'status',
+          'data-ma-closing': toastIsClosing ? '1' : undefined,
+        },
+          fxMicro && /^已/.test(toastText) ? h(Icon, { name: 'check', size: 13 }) : null,
+          h('span', null, toastText))
+        : null
+
+      return h('div', { ref: rootRef, className: 'ma-root' },
+        h('button', {
+          ref: triggerRef,
+          type: 'button',
+          className: 'ma-trigger',
+          disabled: locked || available === false,
+          'aria-haspopup': 'dialog',
+          'aria-expanded': open,
+          title: available === false
+            ? '子代理会话不支持单独切换模型'
+            : (triggerEffort ? `当前模型：${triggerName} · 推理强度：${triggerEffort}` : `当前模型：${triggerName}`),
+          onClick: () => { if (open) closeMenu(); else openMenu() },
+        },
+          h('span', { className: 'ma-trigger-mark' },
+            rawCurrent
+              ? h(BrandMark, { entry: rawCurrent, size: 18 })
+              : h(Icon, { name: 'folder', size: 15 }),
+            triggerWarn ? h('span', { className: `ma-trigger-dot is-${triggerTone}`, 'aria-hidden': true }) : null),
+          h('span', { className: 'ma-trigger-name' }, triggerName),
+          triggerEffort ? h('span', { className: 'ma-trigger-effort' }, triggerEffort) : null,
+          h(Icon, { name: 'chevron', size: 13, className: 'ma-chevron' + (open ? ' is-open' : '') })),
+        menuNode,
+        rowMenuNode,
+        toastNode,
+      )
+    }

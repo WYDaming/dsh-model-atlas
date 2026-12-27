@@ -1,35 +1,585 @@
-/* DSH Model Atlas — an Apple-style classified model picker for DSH NEXT. */
+/* DSH Model Atlas v1.5.2 — a lightweight, configurable model picker for DSH NEXT. */
 window.__ModuleLoader__.load({
   id: '@local/dsh-model-atlas',
   factory(require) {
     const React = require('react')
     const ReactDOM = require('react-dom')
     const h = React.createElement
-    const {
-      useCallback,
-      useEffect,
-      useMemo,
-      useRef,
-      useState,
-      useSyncExternalStore,
-    } = React
+    const { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } = React
 
     const MODULE_ID = '@local/dsh-model-atlas'
     const FAV_KEY = 'dsh-model-atlas:favorites:v1'
     const RECENT_KEY = 'dsh-model-atlas:recent:v1'
     const EFFORT_MAP_KEY = 'dsh-model-atlas:efforts:v1'
     const EFFORT_PREF_KEY = 'dsh-model-atlas:effort-pref:v1'
+    const SETTINGS_KEY = 'dsh-model-atlas:settings:v2'
+    const HIDDEN_KEY = 'dsh-model-atlas:hidden:v1'
+    const SOURCE_OVERRIDE_KEY = 'dsh-model-atlas:source-override:v1'
     const MAX_RECENT = 8
+    const STAGE_HEIGHT = 96
+    const PROBE_ROUTE = '/dsh-model-atlas/probe'
 
-    const ACCOUNT_PROVIDERS = new Set([
-      'lobsterai', 'qoder', 'qodercn', 'trae', 'cline', 'loomy', 'raccoon',
-      'minimax', 'minimaxintl', 'zcode', 'gemini', 'codex', 'claude',
-      'chatgpt', 'openai-codex', 'cursor', 'windsurf',
+    const SIZE_PRESETS = {
+      compact: { width: 620, height: 420 },
+      standard: { width: 742, height: 482 },
+      wide: { width: 880, height: 560 },
+    }
+
+    const DEFAULT_SETTINGS = {
+      theme: 'auto',
+      size: 'standard',
+      density: 'comfortable',
+      glass: 'medium',
+      animation: 'silky',
+      showEffort: true,
+      showTeam: true,
+      showFavorites: true,
+      showRecent: true,
+      showTags: true,
+      showProbe: true,
+      keyboard: true,
+      hotkey: true,
+      autofocus: true,
+      closeOnSelect: true,
+      groupBy: 'source',
+      askEffort: true,
+      confirmSingleEffort: false,
+      fxExit: true,
+      fxOrigin: true,
+      fxSlide: true,
+      fxFlip: true,
+      fxStagger: true,
+      fxDip: true,
+      fxGlint: true,
+      fxMagnet: true,
+      fxPress: true,
+      fxMicro: true,
+    }
+
+    const ENUM_SETTINGS = {
+      theme: ['auto', 'light', 'dark'],
+      size: ['compact', 'standard', 'wide'],
+      density: ['comfortable', 'compact'],
+      glass: ['off', 'light', 'medium', 'strong'],
+      animation: ['off', 'snappy', 'bouncy', 'silky'],
+      groupBy: ['source', 'vendor'],
+    }
+
+    const BOOL_SETTINGS = [
+      'showEffort', 'showTeam', 'showFavorites', 'showRecent', 'showTags', 'showProbe',
+      'keyboard', 'hotkey', 'autofocus', 'closeOnSelect', 'askEffort', 'confirmSingleEffort',
+      'fxExit', 'fxOrigin', 'fxSlide', 'fxFlip', 'fxStagger', 'fxDip', 'fxGlint', 'fxMagnet', 'fxPress', 'fxMicro',
+    ]
+
+    /* ---------- v1.3 motion detail switches (individually toggleable + profiles) ---------- */
+
+    const FX_KEYS = ['fxExit', 'fxOrigin', 'fxSlide', 'fxFlip', 'fxStagger', 'fxDip', 'fxGlint', 'fxMagnet', 'fxPress', 'fxMicro']
+
+    const FX_PRESETS = {
+      all: { fxExit: true, fxOrigin: true, fxSlide: true, fxFlip: true, fxStagger: true, fxDip: true, fxGlint: true, fxMagnet: true, fxPress: true, fxMicro: true },
+      lite: { fxExit: true, fxOrigin: true, fxSlide: true, fxFlip: false, fxStagger: false, fxDip: false, fxGlint: false, fxMagnet: false, fxPress: true, fxMicro: false },
+      off: { fxExit: false, fxOrigin: false, fxSlide: false, fxFlip: false, fxStagger: false, fxDip: false, fxGlint: false, fxMagnet: false, fxPress: false, fxMicro: false },
+    }
+
+    const FX_PROFILE_OPTIONS = [
+      { id: 'all', label: '全部' },
+      { id: 'lite', label: '精简' },
+      { id: 'custom', label: '自定义' },
+      { id: 'off', label: '关闭' },
+    ]
+
+    function deriveFxProfile(settings) {
+      const s = settings || {}
+      if (FX_KEYS.every(k => !!s[k])) return 'all'
+      if (FX_KEYS.every(k => !s[k])) return 'off'
+      if (FX_KEYS.every(k => !!s[k] === FX_PRESETS.lite[k])) return 'lite'
+      return 'custom'
+    }
+
+    const THEME_OPTIONS = [
+      { id: 'auto', label: '自动' },
+      { id: 'light', label: '浅色' },
+      { id: 'dark', label: '深色' },
+    ]
+    const SIZE_OPTIONS = [
+      { id: 'compact', label: '紧凑' },
+      { id: 'standard', label: '标准' },
+      { id: 'wide', label: '宽' },
+    ]
+    const DENSITY_OPTIONS = [
+      { id: 'comfortable', label: '舒适' },
+      { id: 'compact', label: '紧凑' },
+    ]
+    const GLASS_OPTIONS = [
+      { id: 'off', label: '关闭', hint: '纯色平面，零额外绘制。' },
+      { id: 'light', label: '轻', hint: '细腻渐变 + 极淡磨砂颗粒，几乎不改变原来的干净感。' },
+      { id: 'medium', label: '中', hint: '冷灰渐变 + 细噪点磨砂 + 1px 内描边，所有浮层统一质感（推荐）。' },
+      { id: 'strong', label: '重', hint: '更深的渐变、更明显的磨砂颗粒与更亮的边界，磨砂感最强。' },
+    ]
+    const ANIMATION_OPTIONS = [
+      { id: 'off', label: '关闭', hint: '瞬间出现，零动画。适合追求绝对速度。' },
+      { id: 'snappy', label: '轻快', hint: '约 110ms 的微缩放淡入，干脆利落（Raycast 风格）。' },
+      { id: 'bouncy', label: 'Q弹', hint: '约 420ms 的弹性过冲回弹，带一点俏皮（iOS 风格）。' },
+      { id: 'silky', label: '丝滑', hint: '约 260ms 的苹果式缓动 + 列表逐行浮现（macOS 菜单风格）。' },
+    ]
+    const GROUP_BY_OPTIONS = [
+      { id: 'source', label: '连接来源' },
+      { id: 'vendor', label: '模型厂商' },
+    ]
+
+    /* ---------- connection-source classification ----------
+       Sources: 免费模型 / WorkBuddy / 渠道账号 / 我的 API.
+       Order of ids is also the display order of the big groups in the list. */
+
+    const SOURCE_IDS = ['free', 'workbuddy', 'channel', 'api']
+    const SOURCE_LABELS = {
+      free: '免费模型',
+      workbuddy: 'WorkBuddy',
+      channel: '渠道账号',
+      api: '我的 API',
+    }
+    const WORKBUDDY_GROUP_IDS = new Set(['workbuddy', 'workbuddy-global', 'workbuddy-ai', 'workbuddy-intl'])
+    const FREE_GROUP_IDS = new Set(['our-free-model', 'our-free-model-region', 'our_free_model', 'opencode-zen-free', 'zen-free', 'opencode-free'])
+    const CHANNEL_GROUP_IDS = new Set([
+      // OFM channel-pack: OpenCode / LobsterAI / Qoder / TRAE / Cline / Loomy / Raccoon / ZCode / MiniMax / Gemini
+      'opencode', 'lobsterai', 'qoder', 'qodercn', 'qoder-cn', 'qoder-team', 'qwenwork', 'qwenwork-enterprise', 'qwenwork-intl',
+      'trae', 'trae-cn', 'trae-global', 'trae-ide', 'trae-solo', 'trae-growth',
+      'cline', 'loomy', 'raccoon', 'zcode', 'minimax', 'minimaxintl', 'minimax-global', 'minimax-code', 'gemini',
+      // OFM extensions / hosted products
+      'agy-cli', 'atomcode', 'autoclaw', 'copilot', 'gemini-web', 'grok', 'gumloop', 'joycode', 'kimi-work', 'kiro', 'v0', 'zed',
+      'agnes', 'agnes-cn', 'eac', 'eac_models', 'eac-models',
+      // legacy account channels
+      'codex', 'claude', 'chatgpt', 'openai-codex', 'cursor', 'windsurf',
     ])
 
-    const API_PROVIDER_HINTS = /(api|key|token|openai|anthropic|deepseek|official|custom|compatible|endpoint|azure|openrouter|siliconflow|dashscope|ark|volc|moonshot|zhipu|qwen)/i
-    const ACCOUNT_HINTS = /(账号|帐户|登录|会员|订阅|account|subscription|oauth|sign in|trae|qoder|cursor|claude|codex|gemini)/i
+    function classifySource(input) {
+      const entry = input || {}
+      const gid = lower(entry.providerId)
+      const gname = lower(entry.providerName)
+      const mname = String(entry.modelName === null || entry.modelName === undefined ? '' : entry.modelName)
+      const mid = lower(entry.modelId)
+      if (WORKBUDDY_GROUP_IDS.has(gid) || /workbuddy/.test(gid) || /workbuddy/.test(gname)) return 'workbuddy'
+      const ofmFree = FREE_GROUP_IDS.has(gid) || /^our[-_]free[-_]model/.test(gid)
+      if (ofmFree) {
+        // EAC co-pay models share the Our Free Model routes but are named "EAC <model>".
+        if (/^EAC[\s·:：_-]/.test(mname) || mid.startsWith('eac:') || mid.startsWith('eac-') || /(^|\/)eac_models\//.test(mid)) return 'channel'
+        return 'free'
+      }
+      if (CHANNEL_GROUP_IDS.has(gid)) return 'channel'
+      // deepseek-official / deepseek-account / user-configured APIs (e.g. 火山方舟) and any unknown route fall here.
+      return 'api'
+    }
 
+    /* ---------- storage ---------- */
+
+    function normalizeSettings(raw) {
+      const next = { ...DEFAULT_SETTINGS }
+      if (raw && typeof raw === 'object') {
+        for (const key of Object.keys(ENUM_SETTINGS)) {
+          if (ENUM_SETTINGS[key].includes(raw[key])) next[key] = raw[key]
+        }
+        for (const key of BOOL_SETTINGS) {
+          if (typeof raw[key] === 'boolean') next[key] = raw[key]
+        }
+      }
+      return next
+    }
+
+    function readJsonStorage(key, fallback) {
+      try {
+        const raw = window.localStorage.getItem(key)
+        return raw === null ? fallback : JSON.parse(raw)
+      } catch {
+        return fallback
+      }
+    }
+
+    function writeJsonStorage(key, value) {
+      try {
+        window.localStorage.setItem(key, JSON.stringify(value))
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    function readStringList(key) {
+      const value = readJsonStorage(key, [])
+      return Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
+    }
+
+    function readObjectStorage(key) {
+      const value = readJsonStorage(key, {})
+      return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+    }
+
+    function readSettings() {
+      return normalizeSettings(readJsonStorage(SETTINGS_KEY, null))
+    }
+
+    /* ---------- text + reasoning effort helpers ---------- */
+
+    function textOf(value) {
+      if (value === null || value === undefined) return ''
+      if (typeof value === 'string') return value
+      if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+      if (typeof value === 'object') {
+        if (typeof value.zh === 'string') return value.zh
+        if (typeof value['zh-CN'] === 'string') return value['zh-CN']
+        if (typeof value.en === 'string') return value.en
+        if (typeof value.default === 'string') return value.default
+        if (typeof value.text === 'string') return value.text
+      }
+      return ''
+    }
+
+    function lower(value) {
+      return String(value === null || value === undefined ? '' : value).toLowerCase()
+    }
+
+    /** Coarse reasoning-strength lane shared across providers (ids/localized names differ). */
+    function effortBucket(level) {
+      const id = lower(level && (level.id !== undefined ? level.id : level))
+      const name = lower(textOf(level && level.name))
+      const s = `${id} ${name}`
+      if (/(extra[_\s-]?high|xhigh|max|ultra|highest|极[高強强]|最[高強强])/.test(s)) return 'xhigh'
+      if (/(off|none|disabled|关闭|停用)/.test(s)) return 'off'
+      if (/(high|高)/.test(s)) return 'high'
+      if (/(medium|balanced|normal|default|中|均衡|标准)/.test(s)) return 'medium'
+      if (/(low|light|minimal|低|轻)/.test(s)) return 'low'
+      return ''
+    }
+
+    /**
+     * Pick the effort a model switch should submit without a second click:
+     * this model's last choice -> current effort when the target supports it
+     * -> global preferred lane -> catalog default.
+     */
+    function resolveEffort(options) {
+      const { efforts, defaultEffort, modelKey, effortMap, globalPref, currentEffort } = options
+      if (!Array.isArray(efforts) || efforts.length === 0) return undefined
+      const findExact = value => (value === undefined || value === null || value === ''
+        ? undefined
+        : efforts.find(level => String(level.id) === String(value)))
+      const findBucket = bucket => (bucket
+        ? efforts.find(level => effortBucket(level) === bucket)
+        : undefined)
+      const saved = effortMap && effortMap[modelKey]
+      let hit = findExact(saved && saved.id) || findBucket(saved && saved.bucket)
+      if (!hit && currentEffort) {
+        hit = findExact(currentEffort) || findBucket(effortBucket({ id: currentEffort }))
+      }
+      if (!hit && globalPref) {
+        hit = findExact(globalPref.id) || findBucket(globalPref.bucket)
+      }
+      if (!hit) hit = findExact(defaultEffort)
+      if (!hit) hit = efforts[0]
+      return hit ? hit.id : undefined
+    }
+
+    /* ---------- availability probe (host route: zero background polling, on-demand only) ---------- */
+
+    const PROBE_TTL_MS = {
+      available: 10 * 60 * 1000,
+      rate_limited: 3 * 60 * 1000,
+      busy: 3 * 60 * 1000,
+      timeout: 3 * 60 * 1000,
+      unavailable: 5 * 60 * 1000,
+      auth: 10 * 60 * 1000,
+      unsupported: 10 * 60 * 1000,
+    }
+
+    const PROBE_LABELS = {
+      available: '可用',
+      rate_limited: '限流中',
+      busy: '繁忙',
+      timeout: '超时',
+      unavailable: '不可用',
+      auth: '凭据不可用',
+      unsupported: '不支持探测',
+    }
+
+    const PROBE_TONES = {
+      available: 'ok',
+      rate_limited: 'warn',
+      busy: 'warn',
+      timeout: 'bad',
+      unavailable: 'bad',
+      auth: 'bad',
+      unsupported: 'idle',
+    }
+
+    function effectiveProbeState(record, now) {
+      if (!record || typeof record.state !== 'string') return 'unknown'
+      const at = Number(record.at) || 0
+      if (at <= 0) return 'unknown'
+      const expiresAt = Number.isFinite(record.expiresAt)
+        ? record.expiresAt
+        : at + (PROBE_TTL_MS[record.state] || PROBE_TTL_MS.unavailable)
+      const stamp = now === undefined ? Date.now() : now
+      if (stamp >= expiresAt) return 'expired'
+      return record.state
+    }
+
+    function probeSummary(state, record) {
+      if (state === 'probing') return { state, tone: 'probing', label: '探测中', detail: '正在探测…' }
+      if (state === 'unknown') return { state, tone: 'idle', label: '未探测', detail: '尚未检测 · 点「探测」查看当前可用性' }
+      if (state === 'expired') return { state, tone: 'idle', label: '已过期', detail: '上次结果已过期 · 点「探测」重新检测' }
+      const label = PROBE_LABELS[state] || state
+      const bits = [label]
+      if (record && Number.isFinite(record.latencyMs)) bits.push(`响应 ${record.latencyMs} ms`)
+      if (record && record.source === 'account') bits.push('账号池预检')
+      if (record && record.detail) bits.push(String(record.detail))
+      return { state, tone: PROBE_TONES[state] || 'idle', label, detail: bits.join(' · ') }
+    }
+
+    async function fetchJsonWithTimeout(url, options, timeoutMs) {
+      const ctrl = new AbortController()
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs || 8000)
+      try {
+        const res = await fetch(url, { ...(options || {}), signal: ctrl.signal })
+        let json = null
+        try { json = await res.json() } catch { json = null }
+        return { ok: res.ok, status: res.status, json }
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    function fetchProbeHealth(jobId) {
+      const url = PROBE_ROUTE + (jobId ? `?job=${encodeURIComponent(jobId)}` : '')
+      return fetchJsonWithTimeout(url, { headers: { accept: 'application/json' } }, 8000)
+        .then(r => r.json)
+        .catch(() => null)
+    }
+
+    function postProbe(body) {
+      return fetchJsonWithTimeout(PROBE_ROUTE, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }, 12000)
+        .then(r => r.json || { ok: false, error: `HTTP ${r.status}` })
+        .catch(err => ({ ok: false, error: err && err.message ? err.message : String(err) }))
+    }
+
+    /* ---------- icons ---------- */
+
+    const ICON_PATHS = {
+      search: [['circle', { cx: 11, cy: 11, r: 7 }], ['path', { d: 'M16.5 16.5 21 21' }]],
+      sliders: [
+        ['path', { d: 'M4 7h9' }], ['path', { d: 'M17 7h3' }], ['circle', { cx: 15, cy: 7, r: 2 }],
+        ['path', { d: 'M4 17h3' }], ['path', { d: 'M11 17h9' }], ['circle', { cx: 9, cy: 17, r: 2 }],
+      ],
+      star: [['path', { d: 'M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8z' }]],
+      check: [['path', { d: 'M5 12.5l4.2 4.2L19 7' }]],
+      chevron: [['path', { d: 'M6 9l6 6 6-6' }]],
+      close: [['path', { d: 'M6 6l12 12' }], ['path', { d: 'M18 6L6 18' }]],
+      more: [
+        ['circle', { cx: 5, cy: 12, r: 1.5, fill: 'currentColor', stroke: 'none' }],
+        ['circle', { cx: 12, cy: 12, r: 1.5, fill: 'currentColor', stroke: 'none' }],
+        ['circle', { cx: 19, cy: 12, r: 1.5, fill: 'currentColor', stroke: 'none' }],
+      ],
+      back: [['path', { d: 'M14.5 6L8.5 12l6 6' }]],
+      pulse: [['path', { d: 'M2.5 12h4l2.5-8 4.5 16 2.5-8h5.5' }]],
+      team: [
+        ['circle', { cx: 9, cy: 8.2, r: 3.2 }],
+        ['path', { d: 'M3 20c.4-3.4 2.9-5.4 6-5.4s5.6 2 6 5.4' }],
+        ['circle', { cx: 17, cy: 9.4, r: 2.4 }],
+        ['path', { d: 'M16.6 14.8c2.2.4 3.9 2 4.4 4.4' }],
+      ],
+      copy: [
+        ['rect', { x: 9, y: 9, width: 11, height: 11, rx: 2.5 }],
+        ['path', { d: 'M5 15V6.5A2.5 2.5 0 0 1 7.5 4H16' }],
+      ],
+      hide: [
+        ['path', { d: 'M3 3l18 18' }],
+        ['path', { d: 'M10.6 5.2A10.6 10.6 0 0 1 12 5c5 0 8.5 4.4 9.5 7-.4 1-1.3 2.5-2.6 3.9' }],
+        ['path', { d: 'M6.4 6.9C4.6 8.2 3.2 10.1 2.5 12c1 2.6 4.5 7 9.5 7 1.7 0 3.2-.5 4.5-1.2' }],
+        ['circle', { cx: 12, cy: 12, r: 2.6 }],
+      ],
+      folder: [['path', { d: 'M3.5 7.5A2.5 2.5 0 0 1 6 5h3.2l2 2.4H18a2.5 2.5 0 0 1 2.5 2.5v6.6A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z' }]],
+      tag: [
+        ['path', { d: 'M20.2 13.1 13 20.3a1.8 1.8 0 0 1-2.6 0L4 13.9V5a1 1 0 0 1 1-1h8.9l6.3 6.3a2 2 0 0 1 0 2.8z' }],
+        ['circle', { cx: 8.6, cy: 8.6, r: 1.35 }],
+      ],
+    }
+
+    function Icon({ name, size = 16, className, style }) {
+      const parts = ICON_PATHS[name] || []
+      return h('svg', {
+        className: 'ma-icon' + (className ? ' ' + className : ''),
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.9,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': true,
+        focusable: 'false',
+        style,
+      }, parts.map((part, index) => h(part[0], { key: index, ...part[1] })))
+    }
+
+    /* ---------- small primitives ---------- */
+
+    const BRAND_COLORS = ['#5b8def', '#8b5cf6', '#0ea5e9', '#14b8a6', '#f59e0b', '#ef4444', '#ec4899', '#6366f1', '#22c55e', '#f97316']
+
+    function brandColor(id) {
+      let hash = 0
+      const s = String(id || '')
+      for (let i = 0; i < s.length; i += 1) hash = (hash * 31 + s.charCodeAt(i)) >>> 0
+      return BRAND_COLORS[hash % BRAND_COLORS.length]
+    }
+
+    /* BrandMark lives in pieces-v2/brand.js (model-vendor icon with colored-initial fallback). */
+
+    function Spinner({ size = 14, className }) {
+      return h('span', {
+        className: 'ma-spinner' + (className ? ' ' + className : ''),
+        style: { width: size, height: size },
+        'aria-hidden': true,
+      })
+    }
+
+    function Segmented({ value, options, onChange, ariaLabel, disabled, slide }) {
+      const segRef = useIndicatorGroup(value, slide !== false)
+      return h('div', { ref: segRef, className: 'ma-seg', role: 'group', 'aria-label': ariaLabel },
+        h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+        options.map(opt => h('button', {
+          key: opt.id,
+          type: 'button',
+          className: 'ma-seg-btn' + (opt.id === value ? ' is-active' : ''),
+          'aria-pressed': opt.id === value,
+          'data-ma-slide': opt.id === value ? '1' : undefined,
+          disabled: !!disabled,
+          onClick: () => { if (opt.id !== value) onChange(opt.id) },
+        }, opt.label)))
+    }
+
+    function Toggle({ checked, onChange, label }) {
+      return h('button', {
+        type: 'button',
+        role: 'switch',
+        'aria-checked': !!checked,
+        'aria-label': label,
+        className: 'ma-switch' + (checked ? ' is-on' : ''),
+        onClick: () => onChange(!checked),
+      }, h('span', { className: 'ma-switch-thumb' }))
+    }
+
+    /* ---------- motion helpers (v1.3) ---------- */
+
+    // Exit durations (ms) per animation preset. `off` exits instantly.
+    const EXIT_MS = { off: 0, snappy: 100, bouncy: 180, silky: 150 }
+
+    function exitMsFor(animation) {
+      return EXIT_MS[animation] === undefined ? EXIT_MS.silky : EXIT_MS[animation]
+    }
+
+    // Keep a node mounted long enough to play its exit animation.
+    // Returns [mounted, closing]. Re-opening mid-exit cancels the timer and restores the node.
+    function usePresence(shown, exitMs) {
+      const [mounted, setMounted] = useState(!!shown)
+      const [closing, setClosing] = useState(false)
+      const timerRef = useRef(0)
+      useLayoutEffect(() => {
+        if (shown) {
+          window.clearTimeout(timerRef.current)
+          timerRef.current = 0
+          setMounted(true)
+          setClosing(false)
+          return undefined
+        }
+        if (!mounted) return undefined
+        const ms = Math.max(0, Number(exitMs) || 0)
+        if (ms <= 0) {
+          setMounted(false)
+          setClosing(false)
+          return undefined
+        }
+        setClosing(true)
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = 0
+          setMounted(false)
+          setClosing(false)
+        }, ms)
+        return () => window.clearTimeout(timerRef.current)
+      }, [shown, exitMs])
+      useEffect(() => () => window.clearTimeout(timerRef.current), [])
+      return [mounted, closing]
+    }
+
+    // Track whether the last interaction came from the keyboard (indicator jumps instantly, no slide).
+    let MA_LAST_INPUT_KBD = false
+    if (typeof window !== 'undefined' && !window.__maInputTrackBound) {
+      window.__maInputTrackBound = true
+      window.addEventListener('keydown', (event) => {
+        if (!event.metaKey && !event.ctrlKey && !event.altKey) MA_LAST_INPUT_KBD = true
+      }, true)
+      window.addEventListener('pointerdown', () => { MA_LAST_INPUT_KBD = false }, true)
+    }
+
+    // Measure the active `[data-ma-slide="1"]` child and feed its box to the sliding .ma-indicator.
+    // First placement is instant; later moves animate unless driven by the keyboard or resize.
+    function useIndicatorGroup(activeKey, enabled) {
+      const on = enabled !== false
+      const nodeRef = useRef(null)
+      const [node, setNode] = useState(null)
+      const ref = useCallback((el) => {
+        nodeRef.current = el
+        setNode(el)
+      }, [])
+      const place = useCallback((animate) => {
+        const c = nodeRef.current
+        if (!c) return
+        const btn = c.querySelector('[data-ma-slide="1"]')
+        if (!btn || !btn.offsetWidth) return
+        c.style.setProperty('--ma-ind-x', btn.offsetLeft + 'px')
+        c.style.setProperty('--ma-ind-y', btn.offsetTop + 'px')
+        c.style.setProperty('--ma-ind-w', btn.offsetWidth + 'px')
+        c.style.setProperty('--ma-ind-h', btn.offsetHeight + 'px')
+        if (!animate || MA_LAST_INPUT_KBD) c.style.setProperty('--ma-ind-d', '0ms')
+        else c.style.removeProperty('--ma-ind-d')
+      }, [])
+      useLayoutEffect(() => {
+        const c = nodeRef.current
+        if (!c) return
+        if (!on) {
+          c.removeAttribute('data-ma-ind-ready')
+          c.style.removeProperty('--ma-ind-x')
+          c.style.removeProperty('--ma-ind-y')
+          c.style.removeProperty('--ma-ind-w')
+          c.style.removeProperty('--ma-ind-h')
+          c.style.removeProperty('--ma-ind-d')
+          return
+        }
+        const first = !c.hasAttribute('data-ma-ind-ready')
+        place(!first)
+        c.setAttribute('data-ma-ind-ready', '1')
+      }, [activeKey, node, place, on])
+      useEffect(() => {
+        if (!node || !on) return undefined
+        let raf = 0
+        const onResize = () => {
+          if (raf) return
+          raf = window.requestAnimationFrame(() => { raf = 0; place(false) })
+        }
+        window.addEventListener('resize', onResize)
+        return () => {
+          if (raf) window.cancelAnimationFrame(raf)
+          window.removeEventListener('resize', onResize)
+        }
+      }, [node, place, on])
+      return ref
+    }
+
+/* ---------- brand icons + model-vendor detection (restored from v0.10.0) ---------- */
+
+/* Vendor/platform labels, vendor regex rules, inlined brand SVG data-URIs and aliases.
+   BrandMark now resolves the icon from the MODEL's own vendor first, then the provider. */
     const PLATFORM_LABELS = {
       deepseek: 'DeepSeek',
       'deepseek-official': 'DeepSeek API',
@@ -102,10 +652,6 @@ window.__ModuleLoader__.load({
       ['yi', '零一万物', '#6366F1', /(^|[-_])yi[-_ ]|01\.ai/],
     ]
 
-    const ALWAYS_FREE = new Set(['big-pickle', 'union-alpha', 'space-bunny-free'])
-
-    // Inlined brand marks (data URIs). Generated from bundled SVG assets;
-    // unknown vendors fall back to the colored letter tile below.
     const BRAND_ICONS = {
     deepseek: 'data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHRpdGxlPkRlZXBTZWVrPC90aXRsZT48cGF0aCBkPSJNMjMuNzQ4IDQuNDgyYy0uMjU0LS4xMjQtLjM2NC4xMTMtLjUxMi4yMzQtLjA1MS4wMzktLjA5NC4wOS0uMTM3LjEzNi0uMzcyLjM5Ny0uODA2LjY1Ny0xLjM3My42MjYtLjgyOS0uMDQ2LTEuNTM3LjIxNC0yLjE2My44NDgtLjEzMy0uNzgyLS41NzUtMS4yNDgtMS4yNDctMS41NDgtLjM1Mi0uMTU2LS43MDgtLjMxMS0uOTU1LS42NS0uMTcyLS4yNDEtLjIxOS0uNTEtLjMwNS0uNzc0LS4wNTUtLjE2LS4xMS0uMzIzLS4yOTMtLjM1LS4yLS4wMzEtLjI3OC4xMzYtLjM1Ni4yNzYtLjMxMy41NzItLjQzNCAxLjIwMi0uNDIyIDEuODQuMDI3IDEuNDM2LjYzMyAyLjU4IDEuODM4IDMuMzkzLjEzNy4wOTMuMTcyLjE4Ny4xMjkuMzIzLS4wODIuMjgtLjE4LjU1Mi0uMjY2LjgzMy0uMDU1LjE3OS0uMTM3LjIxNy0uMzI5LjE0YTUuNTI2IDUuNTI2IDAgMDEtMS43MzYtMS4xOGMtLjg1Ny0uODI4LTEuNjMxLTEuNzQyLTIuNTk3LTIuNDU4YTExLjM2NSAxMS4zNjUgMCAwMC0uNjg5LS40NzFjLS45ODUtLjk1Ny4xMy0xLjc0My4zODgtMS44MzYuMjctLjA5OC4wOTMtLjQzMi0uNzc5LS40MjgtLjg3Mi4wMDQtMS42Ny4yOTUtMi42ODcuNjg0YTMuMDU1IDMuMDU1IDAgMDEtLjQ2NS4xMzcgOS41OTcgOS41OTcgMCAwMC0yLjg4My0uMTAyYy0xLjg4NS4yMS0zLjM5IDEuMTAyLTQuNDk3IDIuNjIzQy4wODIgOC42MDYtLjIzMSAxMC42ODQuMTUyIDEyLjg1Yy40MDMgMi4yODQgMS41NjkgNC4xNzUgMy4zNiA1LjY1MyAxLjg1OCAxLjUzMyAzLjk5NyAyLjI4NCA2LjQzOCAyLjE0IDEuNDgyLS4wODUgMy4xMzMtLjI4NCA0Ljk5NC0xLjg2LjQ3LjIzNC45NjIuMzI3IDEuNzguMzk3LjYzLjA1OSAxLjIzNi0uMDMgMS43MDUtLjEyOC43MzUtLjE1Ni42ODQtLjgzNy40MTktLjk2MS0yLjE1NS0xLjAwNC0xLjY4Mi0uNTk1LTIuMTEzLS45MjYgMS4wOTYtMS4yOTYgMi43NDYtMi42NDIgMy4zOTItNy4wMDMuMDUtLjM0Ny4wMDctLjU2NSAwLS44NDUtLjAwNC0uMTcuMDM1LS4yMzcuMjMtLjI1NmE0LjE3MyA0LjE3MyAwIDAwMS41NDUtLjQ3NWMxLjM5Ni0uNzYzIDEuOTYtMi4wMTUgMi4wOTMtMy41MTcuMDItLjIzLS4wMDQtLjQ2Ny0uMjQ3LS41ODh6TTExLjU4MSAxOGMtMi4wODktMS42NDItMy4xMDItMi4xODMtMy41Mi0yLjE2LS4zOTIuMDI0LS4zMjEuNDcxLS4yMzUuNzYzLjA5LjI4OC4yMDcuNDg2LjM3MS43MzkuMTE0LjE2Ny4xOTIuNDE2LS4xMTMuNjAzLS42NzMuNDE2LTEuODQyLS4xNC0xLjg5Ny0uMTY3LTEuMzYxLS44MDItMi41LTEuODYtMy4zMDEtMy4zMDctLjc3NC0xLjM5My0xLjIyNC0yLjg4Ny0xLjI5OC00LjQ4Mi0uMDItLjM4Ni4wOTMtLjUyMi40NzctLjU5MmE0LjY5NiA0LjY5NiAwIDAxMS41MjktLjAzOWMyLjEzMi4zMTIgMy45NDYgMS4yNjUgNS40NjggMi43NzQuODY4Ljg2IDEuNTI1IDEuODg3IDIuMjAyIDIuODkxLjcyIDEuMDY2IDEuNDk0IDIuMDgyIDIuNDggMi45MTQuMzQ4LjI5Mi42MjUuNTE0Ljg5MS42NzctLjgwMi4wOS0yLjE0LjExLTMuMDU0LS42MTR6bTEtNi40NGEuMzA2LjMwNiAwIDAxLjQxNS0uMjg3LjMwMi4zMDIgMCAwMS4yLjI4OC4zMDYuMzA2IDAgMDEtLjMxLjMwNy4zMDMuMzAzIDAgMDEtLjMwNC0uMzA4em0zLjExIDEuNTk2Yy0uMi4wODEtLjM5OS4xNTEtLjU5LjE2YTEuMjQ1IDEuMjQ1IDAgMDEtLjc5OC0uMjU0Yy0uMjc0LS4yMy0uNDctLjM1OC0uNTUyLS43NThhMS43MyAxLjczIDAgMDEuMDE2LS41ODhjLjA3LS4zMjctLjAwOC0uNTM3LS4yMzktLjcyNy0uMTg3LS4xNTYtLjQyNi0uMTk5LS42ODgtLjE5OWEuNTU5LjU1OSAwIDAxLS4yNTQtLjA3OGMtLjExLS4wNTQtLjItLjE5LS4xMTQtLjM1OC4wMjgtLjA1NC4xNi0uMTg2LjE5Mi0uMjEuMzU2LS4yMDIuNzY3LS4xMzYgMS4xNDYuMDE2LjM1Mi4xNDQuNjE4LjQwOCAxLjAwMS43ODIuMzkxLjQ1MS40NjIuNTc2LjY4NS45MTQuMTc2LjI2NS4zMzYuNTM3LjQ0NS44NDguMDY3LjE5NS0uMDE5LjM1NC0uMjUuNDUyeiIgZmlsbD0iIzRENkJGRSI+PC9wYXRoPjwvc3ZnPg==',
     zhipu: 'data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMjQgMjQiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PHRpdGxlPlpoaXB1PC90aXRsZT48cGF0aCBkPSJNMTEuOTkxIDIzLjUwM2EuMjQuMjQgMCAwMC0uMjQ0LjI0OC4yNC4yNCAwIDAwLjI0NC4yNDkuMjQuMjQgMCAwMC4yNDUtLjI0OS4yNC4yNCAwIDAwLS4yMi0uMjQ3bC0uMDI1LS4wMDF6TTkuNjcxIDUuMzY1YTEuNjk3IDEuNjk3IDAgMDExLjA5OSAyLjEzMmwtLjA3MS4xNzItLjAxNi4wNC0uMDE4LjA1NGMtLjA3LjE2LS4xMDQuMzItLjEwNC40OTgtLjAzNS43MS40NyAxLjI3OSAxLjE4NiAxLjMxNGguMzY2YzEuMzA5LjA1MyAyLjMzOCAxLjE3MyAyLjI4NiAyLjUyMy0uMDUyIDEuMzMyLTEuMTUyIDIuMzgtMi40NzggMi4zMjdoLS4xNzRjLS43MTUuMDE4LTEuMjc0LjY0LTEuMjM5IDEuMzY4IDAgLjEyNC4wMTguMjMuMDUzLjMzNy4yMDkuMzczLjU0LjY1OC45Ni44Ljc1LjIzIDEuNTE3LS4xMjUgMS45LS43ODJsLjAxOC0uMDM1Yy40MDItLjY0IDEuMTctLjk2IDEuOTItLjcxMS44NTQuMjg0IDEuMzc4IDEuMjI2IDEuMDk5IDIuMTY3YTEuNjYxIDEuNjYxIDAgMDEtMi4wNzcgMS4xMDIgMS43MTEgMS43MTEgMCAwMS0uOTA3LS43MTFsLS4wMTctLjAzNWMtLjItLjMyMy0uNDYzLS41OC0uODUxLS43MTFsLS4wNTYtLjAxOGExLjY0NiAxLjY0NiAwIDAwLTEuOTU0Ljc0NiAxLjY2IDEuNjYgMCAwMS0xLjA2NS43NjQgMS42NzcgMS42NzcgMCAwMS0xLjk4OS0xLjI3OWMtLjIwOS0uOTA2LjMzMi0xLjgzIDEuMjU3LTIuMDQzYTEuNTEgMS41MSAwIDAxLjI5Ni0uMDM1aC4wMThjLjY4LS4wNzEgMS4xNTEtLjYyMiAxLjExNi0xLjMzM2ExLjMwNyAxLjMwNyAwIDAwLS4yMjctLjY5MyAyLjUxNSAyLjUxNSAwIDAxLS4zNjYtMS40MDMgMi4zOSAyLjM5IDAgMDEuMzY2LTEuMjA4Yy4xNC0uMTk1LjIxLS40NDQuMjI3LS42OTMuMDE4LS43MS0uNTA2LTEuMjYxLTEuMTg2LTEuMzMybC0uMDctLjAxOGExLjQzIDEuNDMgMCAwMS0uMjk5LS4wN2wtLjA1LS4wMTlhMS43IDEuNyAwIDAxLTEuMDQ3LTIuMTE0IDEuNjggMS42OCAwIDAxMi4wOTQtMS4xMDF6bS01LjU3NSAxMC4xMWMuMjYtLjI2NC42MzktLjM2Ny45OTQtLjI3LjM1NS4wOTYuNjMzLjM3OS43MjguNzQuMDk1LjM2Mi0uMDA3Ljc0OC0uMjY3IDEuMDEzLS40MDIuNDEtMS4wNTMuNDEtMS40NTUgMGExLjA2MiAxLjA2MiAwIDAxMC0xLjQ4MnptMTQuODQ1LS4yOTRjLjM1OS0uMDkuNzM4LjAyNC45OTIuMjk3LjI1NC4yNzQuMzQ0LjY2NS4yMzcgMS4wMjUtLjEwNy4zNi0uMzk2LjYzNC0uNzU2LjcxOC0uNTUxLjEyOC0xLjEtLjIyLTEuMjMtLjc4MWExLjA1IDEuMDUgMCAwMS43NTctMS4yNnptLS4wNjQtNC4zOWMuMzE0LjMyLjQ5Ljc1My40OSAxLjIwNiAwIC40NTItLjE3Ni44ODYtLjQ5IDEuMjA2LS4zMTUuMzItLjc0LjUtMS4xODUuNS0uNDQ0IDAtLjg3LS4xOC0xLjE4NC0uNWExLjcyNyAxLjcyNyAwIDAxMC0yLjQxMiAxLjY1NCAxLjY1NCAwIDAxMi4zNjkgMHptLTExLjI0My4xNjNjLjM2NC40ODQuNDQ3IDEuMTI4LjIxOCAxLjY5MWExLjY2NSAxLjY2NSAwIDAxLTIuMTg4LjkyM2MtLjg1NS0uMzYtMS4yNi0xLjM1OC0uOTA3LTIuMjI4YTEuNjggMS42OCAwIDAxMS4zMy0xLjAzOGMuNTkzLS4wOCAxLjE4My4xNjkgMS41NDcuNjUyem0xMS41NDUtNC4yMjFjLjM2OCAwIC43MDguMi44OTIuNTI0LjE4NC4zMjQuMTg0LjcyNCAwIDEuMDQ4YTEuMDI2IDEuMDI2IDAgMDEtLjg5Mi41MjRjLS41NjggMC0xLjAzLS40Ny0xLjAzLTEuMDQ4IDAtLjU3OS40NjItMS4wNDggMS4wMy0xLjA0OHptLTE0LjM1OCAwYy4zNjggMCAuNzA3LjIuODkxLjUyNC4xODQuMzI0LjE4NC43MjQgMCAxLjA0OGExLjAyNiAxLjAyNiAwIDAxLS44OTEuNTI0Yy0uNTY5IDAtMS4wMy0uNDctMS4wMy0xLjA0OCAwLS41NzkuNDYxLTEuMDQ4IDEuMDMtMS4wNDh6bTEwLjAzMS0xLjQ3NWMuOTI1IDAgMS42NzUuNzY0IDEuNjc1IDEuNzA2cy0uNzUgMS43MDUtMS42NzUgMS43MDUtMS42NzQtLjc2My0xLjY3NC0xLjcwNWMwLS45NDIuNzUtMS43MDYgMS42NzQtMS43MDZ6bS0yLjYyNi0uNjg0Yy4zNjItLjA4Mi42NTMtLjM1Ni43NjEtLjcxOGExLjA2MiAxLjA2MiAwIDAwLS4yMzgtMS4wMjggMS4wMTcgMS4wMTcgMCAwMC0uOTk2LS4yOTRjLS41NDcuMTQtLjg4MS43LS43NTIgMS4yNTcuMTMuNTU4LjY3NS45MDcgMS4yMjUuNzgzem0wIDE2Ljg3NmMuMzU5LS4wODcuNjQ0LS4zNi43NS0uNzJhMS4wNjIgMS4wNjIgMCAwMC0uMjM3LTEuMDE5IDEuMDE4IDEuMDE4IDAgMDAtLjk4NS0uMzAxIDEuMDM3IDEuMDM3IDAgMDAtLjc2Mi43MTdjLS4xMDguMzYxLS4wMTcuNzU0LjIzOSAxLjAyOC4yNDUuMjYzLjYwNi4zNzcuOTUzLjMwNWwuMDQzLS4wMXpNMTcuMTkgMy41YS42MzEuNjMxIDAgMDAuNjI4LS42NGMwLS4zNTUtLjI3OS0uNjQtLjYyOC0uNjRhLjYzMS42MzEgMCAwMC0uNjI4LjY0YzAgLjM1NS4yOC42NC42MjguNjR6bS0xMC4zOCAwYS42MzEuNjMxIDAgMDAuNjI4LS42NGMwLS4zNTUtLjI4LS42NC0uNjI4LS42NGEuNjMxLjYzMSAwIDAwLS42MjguNjRjMCAuMzU1LjI3OS42NC42MjguNjR6bS01LjE4MiA3Ljg1MmEuNjMxLjYzMSAwIDAwLS42MjguNjRjMCAuMzU0LjI4LjYzOS42MjguNjM5YS42My42MyAwIDAwLjYyNy0uNjA2bC4wMDEtLjAzNGEuNjIuNjIgMCAwMC0uNjI4LS42NHptNS4xODIgOS4xM2EuNjMxLjYzMSAwIDAwLS42MjguNjRjMCAuMzU1LjI3OS42NC42MjguNjRhLjYzMS42MzEgMCAwMC42MjgtLjY0YzAtLjM1NS0uMjgtLjY0LS42MjgtLjY0em0xMC4zOC4wMThhLjYzMS42MzEgMCAwMC0uNjI4LjY0YzAgLjM1NS4yOC42NC42MjguNjRhLjYzMS42MzEgMCAwMC42MjgtLjY0YzAtLjM1NS0uMjc5LS42NC0uNjI4LS42NHptNS4xODItOS4xNDhhLjYzMS42MzEgMCAwMC0uNjI4LjY0YzAgLjM1NC4yNzkuNjM5LjYyOC42MzlhLjYzMS42MzEgMCAwMC42MjgtLjY0YzAtLjM1NS0uMjgtLjY0LS42MjgtLjY0em0tLjM4NC00Ljk5MmEuMjQuMjQgMCAwMC4yNDQtLjI0OS4yNC4yNCAwIDAwLS4yNDQtLjI0OS4yNC4yNCAwIDAwLS4yNDQuMjQ5YzAgLjE0Mi4xMjIuMjQ5LjI0NC4yNDl6TTExLjk5MS40OTdhLjI0LjI0IDAgMDAuMjQ1LS4yNDhBLjI0LjI0IDAgMDAxMS45OSAwYS4yNC4yNCAwIDAwLS4yNDQuMjQ5YzAgLjEzMy4xMDguMjM2LjIyMy4yNDdsLjAyMS4wMDF6TTIuMDExIDYuMzZhLjI0LjI0IDAgMDAuMjQ1LS4yNDkuMjQuMjQgMCAwMC0uMjQ0LS4yNDkuMjQuMjQgMCAwMC0uMjQ0LjI0OS4yNC4yNCAwIDAwLjI0NC4yNDl6bTAgMTEuMjYzYS4yNC4yNCAwIDAwLS4yNDMuMjQ4LjI0LjI0IDAgMDAuMjQ0LjI0OS4yNC4yNCAwIDAwLjI0NC0uMjQ5LjI1Mi4yNTIgMCAwMC0uMjQ0LS4yNDh6bTE5Ljk5NS0uMDE4YS4yNC4yNCAwIDAwLS4yNDUuMjQ4LjI0LjI0IDAgMDAuMjQ1LjI1LjI0LjI0IDAgMDAuMjQ0LS4yNS4yNTIuMjUyIDAgMDAtLjI0NC0uMjQ4eiIgZmlsbD0iIzM4NTlGRiIgZmlsbC1ydWxlPSJub256ZXJvIj48L3BhdGg+PC9zdmc+',
@@ -182,6 +728,7 @@ window.__ModuleLoader__.load({
     primeintellect: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAABITSURBVHhe7V0JkGRFER1YQBamq3pmp6t+ryOrMDBd+ZdddVEJFdDwwAMVQ/EgDPAIDUBRJMQLBMIL8QCvRVHkCJWA8MRjQ4Pw5PAGuVUQAhHkkEVYDl32MLIqq37+6t/TPTMN9EzXi8iYmZ5fx6/MysrMyqoeGUlISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhIeMSwTfzByIoVO8pma41omMOFgpOFgtdXPpewSACwg2zAk0VmDhMKviY0XCk1bKpne26tNx1JDV+KiyUMNvyMxZ/bxjO42VyzU0219pYaPiY0/FloeKierdzqSeocmb7Fkf19Ky+fMPhYQowvoZ619hPanEKzfIud4QXDOSHzN9PPrTLLkwAsMIQZv3Ry9eOFModJbS5CRhdMD4zmFAuBFRKp4dJy9QmDAGRyTAHjGYDUsFZouC1S7Tizi9ldzXxLlvkK/ijV7rvyuhMGA6jiUdUjBeZbC17DV6U2GywDszb13olKgkAzf91oc4+JcrMJgwJv4FmMj09Nysx8Uer8v2jBu9luNtFsj5ldRcHosx6Agq+hh1BuMmEQsURmcLTUcKubtUHNe6b2LAB+mRAaPsDqH4gYAF/nmHULO9Qzs2LUrnfTTxwb21XyQgy8bJt1vICAfd/O/yGy/Gkig19Ehp1nfMzgKvICspnKPyA1vClqbyBQMnKWLZuu1ZU5Vmj4k1TmbqHNBqng31LDX4SGC4WGT0llnj85Obm0qOIE7w8PhETPDft55m8jNLxfKrifGNcrw2NC5m+iOm4dnTD7+PpZo4MFnOnolgSpRyOHqG4JLV5ShcpcK5U5aUy3VrIqBkaq54IxbXKp4cfMwJvNOh/TZjtWGVy1szY5NTGQWtJK5NTU1OOEMr+sN1f5F+CuDP9pKQiDgvuFzk8ZzaYaVN+gawPeP7TyLaSGN0qd300Wetv79kjeBfQ+/iVjy/MnUBODOh5OIuu6dUC01vVGqBmcgXS9aEzvT3X6wR00afe2SmAGMkjo/FtOoEOYdi6zPsQAnJaEn0i55xhrd7Ahlfn4nATADph5mMpuEll+BKt20F68pJlkBgcJDf9gs96r/LnMfiRr8KGthLaUa8XaFoM2DiXYzkkNp81RAJBo1jg7QejW+6L6H8sB8O2HmS8mYVwoc6aza4Jr54M1sRD0KgxW7QsFv8L6WdsDue5zOAFQ5qR5CACjMKje5fERtcdqEPxyZFHLzIulzq9hfr0nUuHe2A0ewEzLQezqXYlBo3Lzgw8rADXVOqo/AoCuDw5sfp+cME+hNkrr7qMMK3iNBowKbT4tdU5BGRvJ4/3eHGwAlX8Rd/Z6mP24/JGrl/9VNPLdXJPBpVw4EBre0S8B8C6Q0HAZDnzc1qOEIHD1CbMvbrzQWu/VfEnF0/+uExm8CMtgrENmeZUA8M+ctZ/BVaIBU9TckpGRg0p7CAsCGPzokwAEsmuibr0/busRgl9rkazKX7FixY71DI6XGjZWvBut+U7lSwXn7axWaixX0+YZUsPtlZs9ymzkQi5V/luMmMadWUhwhpE2p1cM0rwIVarQsB4DTHGjfUZpnUfg8uODWsRIb+Sx/lnVvVlq895QTpu32HhAMRbcBsDyDweDT8OFcpfg6pXaX1CYnNx7qVTmup4EgCKClbOjnaxPXNdwatxmn8E9je1kZt4jNdxH/rhnfMm9o4jmv+oKXm5LAewgFHyOGYDer49tBfLzzQXj41PClx0ZWbM968/CgmzAq3tg/haa0fcKba4Q2twT7Y5V0RYrKAruWLpsejk11y+3kLt3FqPNPVoYgKmY9ZwoRJtfvTMLY0tlnifLs57bCN5mcNa+gnVsL8S/y2Pl5cwX+20nUFV2EQD34ub3Nq6N6c2oYhXcSZZzJ7KDaMs2zDHUYB8FoLC2RdY6Qiq4q8t7OKNNwTq/3nvG1RrTz8SAFj0XC7XVBFY7aLhMrlhdL/qwwCGVOZAGrW2N5ISMRh86KvuXbgNezBpzndardqaifRs4dL2ENi6U6zRSrLJ9P0jtw9dZMkZJGIUyP2fqv1Te1q3gjtEsN/T4Y+nazgvspWEHqczvmAC0vbh9eff/vzGDx6pbXA4qsl7byrtnrAC9hPVhtvD9DmXrGRyKTGGhXNZmiVwmjrNFvKouGW0UJ7iICUBpQrjPp99Ij7ctPwsJoeNCt143wwz2ArG53rQz+CRWfkQ28lfNULaNaOfwtFJPeoN37RjjzQqp83PtrC/Wet6eN+A2B6O1YU5kdQbmY4InZukIDVew9/bv7iZAc5W1+GOhWehYIrW5ZAYm0iA4w0/qPZ5E5SwjcNBmKNtG7llz/RyWgdJMQ4NVariFZr230mO1H/qO7UZ7E7YuqfPnyAzOlxoedIJUWgadJqSdTgxoMVe2134PNnAnrMPsiRhnNzg+ScXCywtlzmKD1lauinAdFY38hUUvuiK0h0ab0HAO1kHCVMxy9ztvy3of1mtpmMOpCtIia7Z3G19+G9s+zyKDtBfg9gruk1n+CSHC5s4i0QB4Zk3Bb7sx0Bs+FZGubaWGX3crHxFZ4OYLUV0xkOlLuF+Nyw3mG1Rs4HAq1m3K5qlreHu56rDWXz62fFU4yIFLnP9dKIO5e5dKDR8ZHQ8G3+KCUK0X9BLIoXX73VSsmI16lRLK3NyLBmHkN2GuGJmaelzRmzZs6907TKjAw5NhHZ+5LVLf1uDETZq3xBX7d0BtIrU5RmT2wOZ3cWvY7oYqOJisfD7TF6ShNyOEMmfTgPKAR4nc2mkux3h6vO7V1cpVLibeNRDEyT+3qZ6ZfXl9Vajr1kuLbdtQvrKvBfOdkIlGyyelzId53vicTx0Dg2BF2xQoZdYT8/zA8YG0jLJrpM5fRuW92+M8ANV6JQnQbKhgkDLfruobora8tUwq83mXrNF11vO6XYRPm3NZ3aHPIlu5l9T5h4U2pwpljsPAFJ7glQqORsKt4rrOTxGN1mxslAWDYiA0HMli5PFA2llGqv/8qHxglE0fK2ZmVT2diOq3blnYgPEQ2rwW08+ZcPWqXehZs7GupveM660tn54WCta7dZ6IzucHsp9Zd+/eCptn8UAq8wM2s9rVKsX7R5etbFERMsqKWSo0fI8EINYg3YjSrcj+UHA+nq7FrWiMwnnLnUKyNtmioo42Kqx2+GjxpgXQEyChR+L9LQxH/nmRyLK4MNaEXaQyd3TaHrWDaQfSrGXF/Oy3ayH68VKbG7rsAXQi315YDjjR/7x7x5/vRDYhVer8NrTamZAGjYeoN1qHdFiyOPMprctcL2WI9S8uON+/ciCI7Oy/p0htKsEKQG2itYd1leYmAP0kl4GrzFkY0o47y4HrekV5W4cPIjkhzLcIbV4Tl180kArWMlXYRjQDvhyX46jp/AAf24/LP8qES8kWoeAmtPpllr8KmYcXL9WUeYNU8Fa0d1yY11xZFlh/2qnw/6XKrwm5AUx7LCpgPJut/9ESQMGTrLUfPV45CDWVHzVWds1ixvSTrGpmv7v+smNqaLiNNVe3G3X2c0d2WUMBsELg3lNqczve4SOVOQc1Y0juWDTRvgrgTVXEPG/8+PWW3DO4mgVpYgFwXkQjfyEuE4UX0JuhNkfCPj5MbWwKjFRwh9DmYszjs/fyKHNsXZl3SQVvw9mPm1zWo1DmQLt3oFqvrE2YF4tmvv9oE56NRp5L316A2btzhGUeZsDUM7ipcIcKbYCf4WCy53kAxCdfkBDAFA66UHBPBdP6SV5It0gFD2HeIi5BOzUg65F5vQZxen1uwSIw1G6lKni30OarQsEvKcmR1kF4W1SGwaY6lyJjUsGPZjYq+0I2LiFUfly5PwElLwVRmzC74ylfofIb8S4fpt69d+DJlysFoxYr/EuX4JNB7SBr8CncsQbg8EvBbvbegP57A8Ws14aie/CbZrO5U0U/PPNCnALVu9Dwd2/c0WnndRXlhxZBCDBDR2p4CAeeNMAP2XOdBMACd/WIOf02BIMAkHa5HV3PuP3Kma9bB0iNeYrlfQ5a3k4vFx9ySG3eLDT8J+zoWePK3Dk+vvvj6ZE2beFhg0HKXDPL3cBeydkklon5XZi4Qc3G1jnv37ZCmQ86L8b2qc3IxZ+jjfxZrMywwRtNBy0R2nzGDnDEQJtAoeBgKtBRADDFWyi4pYsAhBnYA/nnrDYhD+MGPKFDTcbaKPQNs5Slhp86bVSKcHqy9VotoMyZVXUMA+zLjo2tkULnF7gBDjMlqHBnB5R26qqxbLomFVwdxRR8fVW/d6PNUrk7BmgpOo/drMFRaIHJyaWUy7e+F0PUurkaLosygocHeIWLUO7WK8Y0fkjShYIVPIAZv3H5GJhQYQ0sMgL99i1jBheMGSmUy1Co4FDWTKz2RzBTCH18ZGaIC/Rgh1gBUHA1noKiioZCAKzqxM0NvK+GGW3EnPYgjjOY4FOsjkrvAePvomGPW99HGTiosk+0GTxlhnAhKH63AkNpWDq/HEO37CSxjztwAdgGI3Yula2UK9D2DhHZNp3gmwtYfYselmk4qHaN7HX71m4Hm1tcsMXC+/+VsO5gs/VUnziJPjeWL5YYK2TEKKYlFNwptfkGRuso68ijJGxOeM2bUYDx6FYv6j4iZ1e4ZJGqNLHFDaHNV2jme+bPJAD4P59Z4xM2OmiAsgvmgfffCgU3lq1xSs9W8KC9QkXD25cW3oZHqS5Mw8ZoIxqDc11aPLm2zc0su3c4wC594MyfafDc/11SyG07TbSaVFUbo5lgIIVIGrmI1wUB8JswePJWrVwVV8KBBy5FI9+/rvKz7LnD4pbOeEmZ6R3aiJa1I+P2FiPCbMULHKXON8SuXq/k3CY4meqtMMY6Q2j4jt2Fc9HF9bi+x8/gppO7mDJ/rsjM4bhVjbEFbxvMM8IY/H8nQOaibjkDiwVeVS8Ryvwsmv3xIHWhHDdg7hfZ9F5R3V1Rb+Srpc7XCQVnjC4rPAo8XWQvYLC7eHAZnubFtqyKt7N9XkznZAXAxjV0voEdA+/5HRYqrKrGYA5j/mz8cU5u9ij4A1sKekGbtkAhEjo/G+8edpY/u4qW2ppnX2OiY2H51lojP4S6MRQbPk614oVIhQDEgzMb8tefXcuybavsAQ6/OWOBdohU8CDz2T3xvs23n7wOZ3SiRlFwAutXJ2N2cWF0bjn7nYiFZvN/4RXq1MxMAxkGuqbgaDbT+8HkmYi0CNkQxWnm4YLbow8pW/OloJZJqP5ZW77ndNxmBMt8FBbM0y8ideH2jUeOKEBU0y3MEC71ZyjgbsuA/8zTgo4pqFay6n8dXYhUOcBSm29GvnvXcO0cyc58amsj8zgq4xSLGhgj76MlHZMVBBzoaMewbZDd+YNHJFmEk9cq/mr2v4lmuK18OFFXcHzPId/Zk10K0L9nX3daaVjhKds+2iGdiFLZ7DG2H7E8hjYvZGggNJxKAhDt8s2K4nLu73ChQn6b0PB0arJaALAf/RWANo+BwtUbMBuYNT0krl4HMAHwkbB4ILtRXI42UpCZOX5v0Fp2J25HCA3f75Mh6jWZtyHcnT94oUMGv8Dv8YvbHmoI1foQCcB8iIIx5E7p/H9Sw2fZHUGItnWfwx1AmXc/PIXgEMX078WbQFla+PAZe53g7vwrRdfiwexOxd05G9GSx2/CZk3g+tr1GzCkap3XRwEoooaYKVT+kqrSqeWhB2X93NTD+suNRFpT3YwX2qzHsC3Lx/Pws6xy3edwu5BhKeJqPO5H3B/ep3B6WGr4Q12ZV0TNdO3HUAK/qYPW7HiQOYW13g+ywJ04nb+3w8ngXmEZgnsHeAydmIft0L0Abf2IBaDcJw1X2hSxcsJIwgxwUTgFZ3SzBbyWwIsZ0K9nuXK+nrmuq7YP9ax1KEvd8kxu64ej4qQuCoHQ8CvcNWw21/DDHMNt4fcIGiB79fkZYdeNMYCp1YtFw307RlR+vqo1lJXZNF7v9lfXJp3UqSA3880N6D6y/QaPuQpiAuXSOQbQsWn8mjTRyA8fWfPo3G+POX2UxftZPHmEp3rpZO+Pa8qsrWvzzvqE2af4mrWEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhISEBY7/A1Glsa6D0/PyAAAAAElFTkSuQmCC',
     scaledown: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAAKlBMVEVHcEwUfOQUfOQUfOQUfOQUfOQUfOQUfOQUfOQUfOQUfOQUfOQUfOQUfOTmWDg8AAAADXRSTlMAdl5IiyETojMJ1b3rJNy2xAAACshJREFUeJzVW4tW4zoM9Pvt///dO3rYSUp3gaUN54rDkg2ltmVpNCOnxvyvzTdjuvu98YsxNVUTf2v8hPXbYEz7pRnA9dHDDQlb8SsTyNUUrD9g9P4Lw4doasbaMXxIJoXbJ+CSqU4mYDEBe/PwBeO2anzeW1DujcSaJAnLDsKYbp2AMaOYNCUNRzRx3Dx8xTctudYqF3evPyPoZt1QDFe4O1Mx0dZX3voUORjoO93nBYeNz4gBLNpahuLY5PIew6I9VozxEiFB3Kh8lwswnPMMxTQkyiHjQOBf3GMei88X4ElZJnWTRWyAr+c7jMrlpuELHJ4dx8AyK6icb/IBnB/r482Vmm+3SvibGYr5vxL5EXczwnDekgga+rDQnMu8FZHv3jC4i6Y0iQHYnCXOKb9AZDTPyPDuKUgWwMK0rjVrp9ChGO8hh11wgK6mhQ+qm43/azG1/vZdCJABVtwwQ2nT+dm8HbJ47I95d0HABIj/UcTNjAl4P0e0s3ByWvzIbx0eJbB2qYbF6hYkNzuv3cEtOZn4zikoCaAgLCHkae0Yzs3saO2l8NbU9wWiFaQpEnNh5pWGecqquzd1iCveYmf+V3uQr9BzDi1QbWaAfiM1sow0VXFnDo0BQ2nYpkQ/OWi8jRgkEQMEwzYHOxAFbXuAUIAKQ9z14fUWyAeJlciYHAPjiAFC5Kgx8J48INIHQcjuLcbP7pEFvjdnkQV5Ot55L1nwFp2GxDehsCSGFgIAIgaCCZljoE9H4oCgmHDAvj4IYjiYqKEymLDwOIkczRIYlWXnCaOILr3aB9UqF6cJFCzaY1R2NYazUhbiGycA7GHSJ3UY6/echvLLQWnoqhID2oJAhfGl/IykeFTSF20HCRjZegVdB1oEajAa+2AF4SsRecZN+mAogbTaMHdbxnIaxqLEgNKwQbkN85oOXsVXon/Fp9bl3DNA+JAmBUDE90SbKB4xe/7p4LE/6u+ChYMGUQwYQuTJGdcoDSdcIY4/qfefaYUiTE/1N9+JPg9rW6fSiNnA6DeZUNm27JK+Tj2Q0o+8kFR098iuIEPmU8JhtZT2gyYweHocAwOoIK/rEgM/a6Ri6OguTM/7SqAzpneEO26y0SY058fwBE5l5cZFvX/bKOmCYQJKbEcDvrWSMQFaLaqSkfHJBXX4hLt29tS0X6WNVOuZJ8bvuUH1N4tux1vAHiHc1y2ghFMHqAuIn7YEQFitEvprLzxxvdGX7VT5mOkxB4p5aOUD6FBIjHm4gMoRZkcA7YGMlLGE3uVopPovpgMFvWqvgUTq3BU2vEQKekQZpWE6O0BckDgNu2SkbEMNkoYLyL/UxVn5U4XcrK3zoD02tBwCiFBnxDvGl/GQmqhKVrN0dSuK0ihV7581MZT0qf5OmlOYzVhI0/jSECs+Ge+6xwv6Cae0GuGNqJEaAmO6n38ZXpe9PLAwpfrAWKv8zwoDnhdj1y6mnGGhg5Ww/5ANAuR1o/pT80L6RtoxoGGLRasGKKcaNK4TUH2KGBirVvVdr60AeT/c+zEjvG5T2tJHDfDiVuiTCtJsanM+nYGDWuqIgpktq/ejia2YTg32+OSUh0S39D/p0iny5ZpY/DHpI6RJg/8wjsfxEYjs7zKL8JW2pOOSq6reCdODpNjJkKqUMnz+UvfxR48J8AKEj/B7xGVq+vKPw+9IJOxHCBaiaZ3Ve0xZkk8xvQjIVPswAcUKkD7JPYxsPTcAhhfWqSnpnixfnaBbC19VbMKaPvaNt7TIMoky0onTccwUrlihQQEn5qW/KQzTZ8OfplDrzBV/nVS997mjLq76IKXC6My4duG2X0hFkUdhZLkJ1F11Xxj+NAVbSuYg3Oitb7woow5otGQfWOGWEzmRoL0EYmVWnw7PU1DqvJWbJLGM5oUynugCn7okBgg5gJEJAHdAcIAqBCyalO7zwcV4EeRieK8tGbt3vMYLYTKP+CvTV9HtRH8vOfRVk4HO6l2UG+33UMqYmDIaQYUTQKgNAO8E9g5SABr+35wAoroTVWT0zkcDr14Bn1GBRLcChM5zF15mev+yBTzjeLzRBtcgJ30E+EGwgPjGARA6ewSv74ICqxVK5e4LNjSVpZHquEQfWXAC/MWg9zm02+SDl9trZ/5LOjjpG/wBA88mi7KuNkbvKiTlwJd8kJQDioAKJ4AQI/xNSCQgUiUnWnm5/TsQyfDBpczgSTwR6n3Tk/QR8OVdlUKXc6vVChTDFS7Q5Sjls1AQN8U0ewx7Arjcb7oA/3EC0toJAhBtt1jCjFWZHqp8WtF9JUOPzjfSwGb8xV9XlBR2KpXjdtmCi5XLIajmI2DTEdMjIGGmF8ArmA49K8fyN4hZRu9MkYdLT5WORygXwP9ASfwQGjSFCq+Hc8oj09Oq9JyQREauU+esrIFUsi/AH0/IaSJYEEyuAs+6O9l2y3JcGaEE74MPGCsQKPxK5Y74eexx2l3W85tfLe6+gmKFNr4T1qUxIHWFcew6AXpHgqy28HesCsaFd+EvXNE+4eb+KVZkx30ZLtHBdlrZBRIo/rqIhiwVyGmSx1p3g8d8rgv2kyEfseLC9OTGdQPmpXu6jKhwO2LgMfifWdncLGlvjneMepNFGnK+NP8ozXz3hBiZEcNtXXScIXyre3p6Oogv+WaF+LXCTj1DzkWchkndQ6C3Xf06kw8qnAVmv2H6cI5S9br6Q7wFNAKfXJ0dkFbVaJObeVRdinQXVqH5lp0eSzhgI43glOlRnpwaFFBljtlz9lkZf7j0V8r31s/LrRwyJ7lmaNH7nMbsRODZ7RiV7de2khWyUb+z/2eLF8FKPuhuqVRa0tGkCto9ddqh9fL949NUPRFelNGY45yGxmWGUngmqkj1RUdrsf20Zfsg2bFWOqdpOfOEtFEZWJOTNNdD/fV98Ox/tgfJbsxRbTaq+Uv3lA4xVns5vOIkdyXEenCkkE6njuB6jKJWf+rLnB9we82hAWlKlexK0FXxNc3tQG0bv/D3BOT/kHvPDUiwjmwCtW74xPrUrifGRt3TcvTmXF3S70VGZcFtypiYagYdgWQo1s8bwm0Gx0D+p17QP5nbW0Do5udqmdLvlHdHCkq3+7P15QdnGoQUY8l6Jn2IvGCXhCm0O148799wbpg3ZTRUGDfp89yjD8oR9sPObzk8PT05mQOzROJ/wCTunir/U3r9BiNcPbqn9lDvIhsUpOSc5sf4+9xOQh5pKU3jzB5ocoKl3+87PXebMiLFtG1eVDbQoO3UeHmPrcepiWRYn6HeB+tvR3U/Sel9Lf48mJ6isIoO2j1l/d2VdYENlDc/yLPbe1h4FfUOVJZVX9uP7zEnTI+uWL1zAyBrDtiHBuxbbJ0lGrOOzGkLePiXH5k/twNp7NBGqszn1Ufmz62l80drtA3Gs9Ej8/c/4V2Pg3TfO5SqsJTbnnInKCZVoiqzyYqJMnW7atW7p6Ck7+Fu/Ir2fokV/VzH1bTFddMUvD5Os22dk99ki/Qdttqct1j68Okm1t9WKPMNVj92+hYXv2V8sx/M4I9VPGv2v930wUI+6r+eh95mgOI6n6n3+0xgtyo089e9ph+v0mf6y92ftFpHj9cPHN1o9trFa298mPhPFtJupFJP9f6P3urDOfqYZ7z/E5e7lx12I/Vu84+N1NuNz1+kifZLlg5U/iV7SSv0Z/bzTuhv23+Q64H0AfQzLAAAAABJRU5ErkJggg==',
   }
+
     const BRAND_ALIASES = {
       moonshot: 'kimi',
       glm: 'zhipu',
@@ -248,2454 +795,11 @@ window.__ModuleLoader__.load({
       return BRAND_ALIASES[key] || key
     }
 
-    function resolveBrandKey(entry) {
-      const classification = entry.classification || {}
-      const candidates = [
-        entry.vendor && entry.vendor.key,
-        classification.vendor && classification.vendor.key,
-        classification.platformKey,
-        classification.section === 'deepseek' ? 'deepseek' : '',
-      ]
-      for (const candidate of candidates) {
-        const key = normalizeBrandKey(candidate)
-        if (key && Object.prototype.hasOwnProperty.call(BRAND_ICONS, key)) return key
-      }
-      return ''
-    }
-
-/* ---------- Public benchmark data: host proxy, embedded snapshot, scoring ---------- */
-
-    const LEADERBOARD_ROUTE = '/dsh-model-atlas/data'
-    const LEADERBOARD_BASELINE = {"fetchedAt":"2026-12-24T04:53:52.525Z","sources":{"openrouter":{"ok":true,"count":375},"leaderboard17":{"ok":true,"count":63}},"board":[["anthropic/claude-fable-5.2","Claude Fable 5.2",1505.9,62,68,8,40,254,109,1024,"Nov 9"],["openai/gpt-6.3-astra","GPT-6.3 Astra",1551.5,61,65,8,40,176,52,1075,"Dec 11"],["anthropic/claude-opus-5.5","Claude Opus 5.5",1503.4,55,61,4,20,322,120,1024,"Sep 22"],["anthropic/claude-sonnet-5.6","Claude Sonnet 5.6",null,59,63,2,10,135,170,1024,"Dec 21"],["google/gemini-4-neon","Gemini 4 Neon",1514,59,63,3,15,58,131,1075,"Nov 18"],["google/gemini-4-carbon","Gemini 4 Carbon",1528.3,55,60,4,20,65,87,1075,"Oct 28"],["anthropic/claude-sonnet-5.5","Claude Sonnet 5.5",1473.5,52,55,2,10,215,153,1024,"Sep 28"],["google/gemini-helium","Gemini Helium",1496.6,55,59,1.5,7.5,27,234,1075,"Dec 18"],["google/gemini-4-hydrogen","Gemini 4 Hydrogen",1495.1,50,55,1.5,7.5,39,219,1075,"Nov 12"],["openai/gpt-6-astra","GPT-6 Astra",1477.7,null,null,10,50,156,62,1075,"Sep 3"],["anthropic/claude-fable-5.1","Claude Fable 5.1",1501.3,null,null,10,50,147,88,1024,"Sep 1"],["openai/gpt-6.1-terra","GPT-6.1 Terra",1475.5,47,49,1,5,171,64,1075,"Oct 26"],["kimi/kimi-k3-2-flash","Kimi K3.2 Flash",null,43,47,0.3,1.2,null,null,null,"Dec 21"],["google/gemini-4-argon","Gemini 4 Argon",1523,null,null,4,20,30,87,1075,"Sep 30"],["openai/gpt-6.2-sol","GPT-6.2 Sol",1466,54,57,2,10,103,65,1075,"Nov 17"],["minimax/minimax-m4","MiniMax-M4",1458.6,43,46,0.8,3.1,1.2,91,1075,"Dec 3"],["anthropic/claude-opus-5","Claude Opus 5",1489.7,null,null,5,25,35,83,1024,"Jul 24"],["anthropic/claude-fable-5","Claude Fable 5",1504.1,null,null,10,50,65,90,1024,"Jun 9"],["qwen/qwen4-max","Qwen4 Max",null,39,46,1.5,4.5,3.6,84,1024,"Nov 16"],["moonshotai/kimi-k3.1-pro","Kimi K3.1 Pro",1488,43,47,2,10,3.8,33,1075,"Oct 23"],["deepseek/deepseek-v4.1-flash","DeepSeek V4.1 Flash",null,31,35,0.3,1.2,1,260,1075,"Oct 17"],["mistral/mistral-5-0-flash","Mistral 5 Flash",1443.2,37,40,0.21,0.6,1.5,145,null,"Dec 17"],["openai/gpt-5.6-sol","GPT-5.6 Sol",1485.3,null,null,5,30,41,114,1075,"Jul 9"],["tencent/hy4","Hy4",null,32,38,0.83,2.5,2.7,96,1075,"Nov 3"],["z-ai/glm-5.4","GLM-5.4",null,37,43,1.4,4.4,2.6,100,1075,"Dec 2"],["meta/muse-wonder","Muse Wonder",1513.8,40,46,4,20,22,115,1075,"Oct 12"],["anthropic/claude-opus-5.6","Claude Opus 5.6",null,65,69,4,20,138,128,1024,"Dec 21"],["subquadratic/subq-savant-1.5","SubQ Savant 1.5",null,37,40,0.1,0.5,76,160,4291,"Dec 21"],["deepseek/deepseek-v4-1-flash-1214-high","DeepSeek V4.1 Flash 1214",null,36,39,0.3,1.2,0.8,186,null,"Dec 14"],["meta/muse-glimmer-1.5","Muse Glimmer 1.5",null,31,36,0.3,1.2,2.6,72,1075,"Dec 18"],["xiaomi/mimo-v2.6-pro","MiMo V2.6 Pro",1480.5,27,31,0.43,0.87,5.9,50,1075,"Sep 21"],["z-ai/glm-5.3","GLM-5.3",1482.7,null,34,1.4,4.4,1.3,96,1075,"Aug 18"],["moonshotai/kimi-k3","Kimi K3",1487.5,null,null,3,15,4.1,53,1075,"Jul 16"],["xiaomi/mimo-v2.6-flash","MiMo V2.6 Flash",1449.7,null,null,0.14,0.28,3.3,39,1075,"Sep 21"],["qwen/qwen4-35b-a3b","Qwen4 35B A3B",null,24,31,0.06,0.36,2.7,100,1075,"Dec 4"],["amazon/amazon-ergo","Amazon Ergo",null,35,39,1,3,19,348,1075,"Dec 1"],["mistral/mistral-5-0-nano","Mistral 5 Nano",1424.6,33,38,0.1,0.3,1,289,null,"Dec 17"],["z-ai/glm-5.2","GLM-5.2",1475.3,null,null,1.4,4.4,1.5,97,1075,"Jun 16"],["z-ai/glm-5.3-flash","GLM-5.3 Flash",1474.1,26,32,0.15,0.5,2,63,1075,"Aug 26"],["minimax/minimax-m3.1-flash","MiniMax M3.1 Flash",null,null,null,0.15,0.6,1.8,129,1075,"Oct 19"],["qwen/qwen3.8-27b","Qwen3.8 27B",1435.1,null,null,0.5,3,5,63,1044,"Aug 14"],["mistralai/mistral-large-4-0","Mistral Large 4",1423.8,24,31,0.7,2.1,2.2,109,1075,"Oct 29"],["thinkingmachines/inkling-2-mini","Inkling 2 Mini",1369.1,19,26,0.15,0.5,4.8,91,1075,"Nov 20"],["tencent/hy3","Hy3",1456.7,null,null,0.14,0.58,4.3,79,null,"Jul 6"],["minimax/minimax-m3","MiniMax M3",1432.2,null,null,0.3,1.2,1.4,141,1075,"Jun 1"],["mistralai/mistral-medium-3.5","Mistral Medium 3.5",1426.2,null,null,1.5,7.5,7.2,141,262,"Apr 29"],["nvidia/nemotron-3.5-super-vl","Nemotron 3.5 Super VL",1415.5,13,22,0.15,0.5,0.7,370,1075,"Oct 15"],["nvidia/nemotron-3-ultra-550b-a55b","Nemotron 3 Ultra",1426.8,null,null,0.6,2.4,1.3,144,262,"Jun 4"],["thinkingmachines/inkling","Inkling",1442.5,null,null,1.2,5,1.1,141,1075,"Jul 15"],["thinkingmachines/inkling-small","Inkling Small",1405.2,null,null,0.3,1.2,1.4,150,524,"Jul 30"],["xiaomi/mimo-v2.5-pro","MiMo V2.5 Pro",1466.2,null,null,0.35,0.7,null,null,null,"Apr 22"],["z-ai/glm-5.1","GLM-5.1",1465.1,null,null,1.19,3.74,1.5,105,205,"Apr 7"],["deepseek/deepseek-v4-pro","DeepSeek V4 Pro",1463.8,null,null,1.32,3.96,2.5,89,1075,"Aug 13"],["moonshotai/kimi-k2.6","Kimi K2.6",1461.6,null,null,0.95,4,5.9,75,262,"Apr 20"],["z-ai/glm-5","GLM-5",1457.4,null,null,1,3.2,1.4,106,205,"Feb 11"],["anthropic/claude-haiku-5.5","Claude Haiku 5.5",1423,34,39,0.1,0.5,173,256,1024,"Oct 7"],["meta/muse-ember-1.1","Muse Ember 1.1",null,37,42,0.07,0.35,14,283,1075,"Dec 8"],["stepfun/step-5-preview","Step 5 Preview",1448.2,36,43,1,2.7,0.8,165,null,"Nov 30"],["meta/muse-spark-1.3","Muse Spark 1.3",1497.8,null,null,1.25,4.25,26,113,1075,"Sep 2"],["google/gemini-3.8-flash","Gemini 3.8 Flash",1497,null,null,0.75,3.75,17,120,1075,"Sep 2"],["x-ai/grok-4.7","Grok 4.7",1441,34,39,2,6,76,67,500,"Sep 21"],["qwen/qwen3.8-max","Qwen3.8 Max",1484.1,null,null,2,6,3.5,70,1024,"Sep 2"],["openai/gpt-6-luna","GPT-6 Luna",1441.1,24,29,0.1,0.5,61,142,1075,"Sep 22"]],"models":[["tencent/hy4.1-flash",["text","image"],["text"],1024,0.035,0.1405,null],["openai/gpt-6.2-cyber",["text"],["text"],1025,40,200,null],["anthropic/claude-opus-5.6",["text","image","file"],["text"],977,4,20,65],["anthropic/claude-sonnet-5.6",["text","image","file"],["text"],977,2,10,59],["subquadratic/subq-savant-1.5",["text","image","file"],["text"],4096,0.05,0.25,37],["prime-intellect/intellect-4",["text"],["text"],1024,0.1,0.4,null],["prime-intellect/intellect-4:free",["text"],["text"],1024,0,0,null],["meta/muse-glimmer-1.5",["text","image","video"],["text"],1024,0.3,1.2,31],["~google/gemini-helium-latest",["audio","file","image","text","video"],["text"],1024,1.5,7.5,null],["google/gemini-helium",["audio","file","image","text","video"],["text"],1024,1.5,7.5,55],["mistralai/mistral-5-flash",["text","image"],["text"],1024,0.084,0.24,37],["mistralai/mistral-5-nano",["text","image"],["text"],1024,0.042,0.12,33],["nex-agi/nex-ic",["text","image"],["text"],256,0.6,2.4,null],["google/lyria-4",["text","audio"],["text","audio"],1024,0,0,null],["juice/juice-1",["text","image"],["text"],31,4,22,null],["scaledown/toolcall-fast",["text"],["text"],98,0.04,0,null],["deepseek/deepseek-v4.1-flash-1214",["text","image"],["text"],1024,0.02,0.1,38],["openai/gpt-6.3-astra",["file","image","text","audio"],["text"],1025,8,40,61],["google/gemini-nano-banana-3",["image","text"],["image","text"],128,1.5,7.5,null],["meta/muse-ember-1.1",["text","image","video","file","audio"],["text"],1024,0.07,0.35,37],["qwen/qwen4-35b-a3b",["text","image","video"],["text"],1024,0.02,0.15,24],["minimax/minimax-m4",["text","image","video"],["text"],1024,0.8,3.1,43],["~recursive/flint-latest:free",["text"],["text"],256,0,0,null],["recursive/flint-v1.1:free",["text"],["text"],256,0,0,null],["z-ai/glm-5.4",["text","image","video"],["text"],1024,1.4,4.4,37],["amazon/ergo-1.0",["text"],["text"],1024,1,3,35],["scaledown/toolcall:free",["text"],["text"],977,0,0,null],["~google/gemini-carbon-latest",["audio","file","image","text","video"],["text"],1024,4,20,null],["~google/gemini-neon-latest",["audio","file","image","text","video"],["text"],1024,3,15,null],["~moonshotai/kimi-pro-latest",["text","image","video"],["text"],1024,0.3,8,null],["stepfun/step-5",["text","image","video"],["text"],1024,1,2.7,36],["inclusionai/lingsante-3.1-air-vl",["text","image"],["text"],128,0.12,0.36,null],["inclusionai/ling-3.2-air",["text","image"],["text"],256,0.5,1,null],["upstage/solar-mini-4-5",["text"],["text"],512,0.03,0.12,23],["upstage/solar-pro-4-contributor",["text"],["text"],512,0.09,0.36,null],["xiaomi/mimo-v2.6-flash-mopd",["text","image","video","audio"],["text"],1024,0.5,1,null],["thinkingmachines/inkling-2-mini",["text","image"],["text"],1024,0.0248,0.099,19],["radixark/daisyrose-27b",["text","image"],["text"],256,0.2,2.5,null],["mistralai/pixtral-large-2502",["text","image"],["text"],125,2,6,null],["google/gemini-4-neon",["audio","file","image","text","video"],["text"],1024,3,15,59],["openai/gpt-6.2-astra-pro",["file","image","text"],["text"],1025,8,40,null],["openai/gpt-6.2-astra",["file","image","text"],["text"],1025,8,40,null],["openai/gpt-6.2-sol-pro",["file","image","text"],["text"],1025,2,10,null],["openai/gpt-6.2-sol",["file","image","text"],["text"],1025,2,10,54],["tencent/hy4-flash",["text","image"],["text"],1024,0.035,0.1405,22],["qwen/qwen4-max",["text","image","video"],["text"],977,1.425,4.275,39],["inclusionai/ling-3.2-flash",["text","image"],["text"],256,0.3,0.9,29],["google/gemini-4-hydrogen",["audio","file","image","text","video"],["text"],1024,1.5,7.5,50],["baidu/ernie-5.5-flash-preview",["text"],["text"],1000,0.28,1.13,29],["baidu/ernie-light-dt-1.0-intl",["text"],["text"],1000,1.13,3.94,null],["google/gemini-4-carbon",["audio","file","image","text","video"],["text"],1024,4,20,55],["thinkingmachines/inkling-2-small",["text","image"],["text"],1024,0.15,0.5,28],["anthropic/claude-fable-5.2",["text","image","file"],["text"],977,8,40,62],["meta/muse-ember",["text","image","video","file","audio"],["text"],1024,0.1,0.5,null],["anthropic/claude-mythos-5.2",["text","image","file"],["text"],977,8,40,null],["liquid/lfm-3-1.7b",["text"],["text"],256,0.08,0.2,null],["liquid/lfm-3-1.7b:free",["text"],["text"],256,0,0,null],["google/gemini-omni-1.2-flash",["text","image","video"],["text","video"],128,1.5,9,null],["kt/midm-k-3.0-pro",["text"],["text"],256,0.2,0.8,null],["google/gemini-omni-1.1-flash",["text","image","video"],["text","video"],128,1.5,9,null],["ricursiveai/ripple-65b-preview",["text"],["text"],128,0.2,0.6,null],["tencent/hy4",["text","image"],["text"],1024,0.417,1.2505,32],["motif-technologies/motif-3",["text"],["text"],256,0.3,1.2,null],["z-ai/glm-5.3-flashx-legal",["text","image","video"],["text"],1024,0.37,1.25,null],["openai/gpt-5.6-cyber",["text","image"],["text"],391,12.5,75,null],["anthropic/claude-mythos-5",["text","image","file"],["text"],977,10,50,null],["anthropic/claude-mythos-5.1",["text","image","file"],["text"],977,10,50,null],["particle-ai/particle-1",["text","image"],["text"],1024,0.07,0.5,null],["particle-ai/particle-1:free",["text","image"],["text"],1024,0,0,null],["openai/gpt-6.1-terra-pro",["file","image","text"],["text"],1025,1,5,null],["openai/gpt-6.1-terra",["file","image","text"],["text"],1025,1,5,47],["moonshotai/kimi-k3.1-pro",["text","image","video"],["text"],1024,0.3,8,43],["minimax/minimax-m3.1-flash",["text","image","video"],["text"],1024,0.15,0.6,null],["deepseek/deepseek-v4.1-flash-1017",["text","image"],["text"],1024,0.098,0.294,31],["elorian/glimpse",["text","image","video"],["text"],256,0.6,3,null],["reflection/beam-1.0-501b-a23b",["text"],["text"],1024,0.125,0.4,15],["prism-ml/ternary-bonsai-2-9b",["text","image"],["text"],256,0.08,0.13,null],["meta/muse-spark-open",["text","image","video","file","audio"],["text"],1024,1.25,4.25,null],["nvidia/nemotron-3.5-super-vl",["text","image","video"],["text"],1024,0.15,0.47,13],["nvidia/nemotron-3.5-super-vl:free",["text","image","video"],["text"],977,0,0,13],["~unbiased/pareto-latest",["text","image"],["text"],256,-1000000,-1000000,null],["liquid/lfm-2.5-24b-a2b",["text"],["text"],125,0.05,0.7,null],["google/gemini-4-argon",["audio","file","image","text","video"],["text"],1024,4,20,null],["scaledown/summarize",["text","image","file"],["text"],977,0.04,0,null],["scaledown/extract",["text","image","file"],["text"],977,0.04,0,null],["meta/muse-wonder",["text","image","video","file","audio"],["text"],1024,4,20,40],["anthropic/claude-haiku-5.5",["text","image","file"],["text"],977,0.1,0.5,34],["google/gemini-nano-banana-2.1",["image","text"],["image","text"],64,1.5,7.5,null],["mistralai/mistral-large-4-0",["text","image"],["text"],1024,0.7,2.1,24],["inclusionai/ling-3.1-flash",["text"],["text"],1024,0.075,0.225,null],["openai/gpt-6.1-sol-pro",["file","image","text"],["text"],1025,2,10,null],["openai/gpt-6.1-sol",["file","image","text"],["text"],1025,2,10,null],["anthropic/claude-sonnet-5.5",["text","image","file"],["text"],977,2,10,52],["perceptron/perceptron-mk1.5",["text","image","video","audio"],["text"],36,0.15,1.5,null],["fireworks/ember-1",["text","image"],["text"],1024,3,15,null],["z-ai/glm-5.3-prime",["text"],["text"],977,1.68,5.28,null],["qwen/qwen3.8-max-prime",["text","image","video"],["text"],977,4,12,null],["aion-labs/aion-3.5-mini",["text"],["text"],256,0.7,1.4,null],["aion-labs/aion-3.5",["text"],["text"],256,3,6,null],["cohere/command-a-plus",["text","image"],["text"],188,0.3,1.5,6],["openai/gpt-6-luna-pro",["file","image","text"],["text"],1025,0.1,0.5,null],["openai/gpt-6-luna",["file","image","text"],["text"],1025,0.1,0.5,24],["openai/gpt-6-sol-pro",["file","image","text"],["text"],1025,2,10,null],["openai/gpt-6-sol",["file","image","text"],["text"],1025,2,10,null],["anthropic/claude-opus-5.5",["text","image","file"],["text"],977,4,20,55],["xiaomi/mimo-v2.6-pro-ultraspeed",["text","image","video","audio"],["text"],1024,4.35,8.7,null],["xiaomi/mimo-v2.6-flash",["text","image","video","audio"],["text"],1024,0.14,0.28,null],["xiaomi/mimo-v2.6-pro",["text","image","video","audio"],["text"],1024,0.435,0.87,27],["x-ai/grok-4.7",["text","image","file"],["text"],488,2,6,34],["qwen/qwen3.8-omni-flash",["text","image","audio","video"],["text"],977,0.15,0.47,null],["prism-ml/ternary-bonsai-2-27b",["text","image"],["text"],256,0.075,0.5,null],["z-ai/glm-5.3-flashx",["text","image","video"],["text"],1024,0.37,1.25,null],["~deepseek/deepseek-pro-latest",["text"],["text"],1024,0.66,1.98,null],["~deepseek/deepseek-flash-latest",["text","image"],["text"],1024,0.02,0.1,null],["inference-net/schematron-v2-turbo",["text"],["text"],125,0.03,0.15,null],["inference-net/schematron-v2-small",["text"],["text"],125,0.05,0.23,null],["~openai/gpt-astra-latest",["file","image","text","audio"],["text"],1025,8,40,null],["~openai/gpt-sol-latest",["file","image","text"],["text"],1025,2,10,null],["~openai/gpt-terra-latest",["file","image","text"],["text"],1025,1,5,null],["~openai/gpt-luna-latest",["file","image","text"],["text"],1025,0.1,0.5,null],["sakana/fugu-ultra-v2",["text","image","file"],["text"],977,5,30,null],["sakana/fugu-max",["text","image","file"],["text"],977,2,6,null],["deepseek/deepseek-v4.1-flash",["text","image"],["text"],1024,0.13,0.59,null],["openai/gpt-6-astra",["file","image","text"],["text"],1025,10,50,null],["openai/gpt-6-astra-pro",["file","image","text"],["text"],1025,10,50,null],["qwen/qwen3.8-max-0902",["text","image","video"],["text"],977,2,6,null],["meta/muse-spark-1.3",["text","image","video","file"],["text"],1024,1.25,4.25,null],["google/gemini-3.8-flash",["text","image","video","file","audio"],["text"],1024,0.825,4.125,null],["anthropic/claude-fable-5.1",["text","image","file"],["text"],977,10,50,null],["ibm-granite/granite-4.2-8b",["text"],["text"],128,0.06,0.15,null],["~z-ai/glm-flash-latest",["text","image","video"],["text"],1024,0.075,0.25,null],["qwen/qwen3.8-flash",["text","image","video"],["text"],977,0.15,0.47,null],["z-ai/glm-5.3-flash",["text","image","video"],["text"],1024,0.075,0.25,26],["deepseek/deepseek-v4-flash-vision-exp",["text","image"],["text"],1024,0.2156,0.6468,null],["tencent/hy-mt2-1.8b",["text"],["text"],8,0.044,0.177,null],["tencent/hy-mt2-30b-a3b",["text"],["text"],8,0.074,0.295,null],["~z-ai/glm-latest",["text","image","video"],["text"],1024,1.4,4.4,null],["~z-ai/glm-latest:free",["text"],["text"],1024,0,0,null],["tencent/hy-mt2-7b",["text"],["text"],8,0.074,0.295,null],["z-ai/glm-5.3",["text"],["text"],1024,0.0774,1.554,null],["z-ai/glm-5.3:free",["text"],["text"],1024,0,0,null],["qwen/qwen3.8-27b",["text","image","video"],["text"],1000,0.06,1.96,null],["google/gemini-3.7-flash",["text","image","video","file","audio"],["text"],1024,0.75,3.75,null],["bytedance-seed/seed-2-1-turbo",["text","image","video"],["text"],256,0.5,2.5,null],["qwen/qwen3.8-2.4t-a95b",["text"],["text"],977,2,6,null],["deepseek/deepseek-v4-pro-0813",["text"],["text"],1024,0.66,1.98,null],["x-ai/grok-4.6",["text","image","file"],["text"],488,2,6,null],["nvidia/nemotron-3.5-lightning",["text"],["text"],256,0.025,0.1,null],["nvidia/nemotron-3.5-lightning:free",["text"],["text"],977,0,0,null],["sakana/sakana-namazu",["text","image","file"],["text"],256,1.9,6,null],["upstage/solar-pro4",["text"],["text"],512,0.15,0.6,null],["meta/muse-glimmer-30b",["text","image"],["text"],128,0.3,1.2,6],["meta/muse-spark-1.2",["text","image","video","file"],["text"],1024,1.25,4.25,null],["~deepseek/deepseek-v4-flash-latest",["text"],["text"],1024,0.06,0.18,null],["deepseek/deepseek-v4-flash-0731",["text"],["text"],1024,0.06,0.18,null],["thinkingmachines/inkling-small",["text","image","audio"],["text"],512,0.45,1.2,null],["qwen/qwen3.7-flash",["text","image","video"],["text"],977,0.03,0.13,null],["anthropic/claude-opus-5",["text","image","file"],["text"],977,5,25,null],["google/gemini-3.6-flash",["text","image","video","file","audio"],["text"],1024,0.75,3.75,null],["google/gemini-3.5-flash-lite",["text","image","video","file","audio"],["text"],1024,0.3,2.5,null],["thinkingmachines/inkling",["text","image","audio"],["text"],1024,1.2,5,null],["moonshotai/kimi-k3",["text","image","video"],["text"],1024,0.192,15.9,null],["meta/muse-spark-1.1",["text","image","video","file"],["text"],1024,1.25,4.25,null],["openai/gpt-5.6-luna-pro",["file","image","text"],["text"],1025,0.2,1.2,null],["openai/gpt-5.6-luna",["file","image","text"],["text"],1025,0.2,1.2,null],["openai/gpt-5.6-terra-pro",["file","image","text"],["text"],1025,2,12,null],["openai/gpt-5.6-terra",["file","image","text"],["text"],1025,2,12,null],["openai/gpt-5.6-sol-pro",["file","image","text"],["text"],1025,5,30,null],["openai/gpt-5.6-sol",["file","image","text"],["text"],1025,5.5,33,null],["x-ai/grok-4.5",["text","image","file"],["text"],488,2,6,null],["~x-ai/grok-latest",["text","image","file"],["text"],488,2,6,null],["aion-labs/aion-3.0-mini",["text"],["text"],128,0.7,1.4,null],["aion-labs/aion-3.0",["text"],["text"],128,3,6,null],["anthropic/claude-sonnet-5",["text","image","file"],["text"],977,2,10,null],["google/gemini-3.1-flash-lite-image",["image","text"],["image","text"],64,0.25,1.5,null],["sakana/fugu-ultra",["text","image"],["text"],977,5,30,null],["google/gemini-3.1-flash-image",["image","text"],["image","text"],128,0.5,3,null],["google/gemini-3-pro-image",["image","text"],["image","text"],128,2,12,null],["z-ai/glm-5.2",["text"],["text"],1024,0.62,2.42,null],["moonshotai/kimi-k2.7-code",["text","image"],["text"],256,0.63,3.5,null],["~anthropic/claude-fable-latest",["text","image","file"],["text"],977,8,40,null],["anthropic/claude-fable-5",["text","image","file"],["text"],977,10,50,null],["nvidia/nemotron-3-ultra-550b-a55b",["text"],["text"],256,0.3,1.2,null],["nvidia/nemotron-3-ultra-550b-a55b:free",["text"],["text"],977,0,0,null],["qwen/qwen3.7-plus",["text","image"],["text"],977,0.32,1.28,null],["minimax/minimax-m3",["text","image","video"],["text"],1024,0.3,1.2,null],["stepfun/step-3.7-flash",["text","image","video"],["text"],250,0.2,1.15,null],["anthropic/claude-opus-4.8",["text","image","file"],["text"],977,5,25,null],["qwen/qwen3.7-max",["text"],["text"],977,1.475,4.425,null],["google/gemini-3.5-flash",["text","image","video","file","audio"],["text"],1024,1.5,9,null],["perceptron/perceptron-mk1",["text","image","video"],["text"],32,0.15,1.5,null],["google/gemini-3.1-flash-lite",["text","image","video","file","audio"],["text"],1024,0.25,1.5,null],["openai/gpt-chat-latest",["text","image","file"],["text"],391,5,30,null],["x-ai/grok-4.3",["text","image","file"],["text"],977,1.25,2.5,null],["mistralai/mistral-medium-3-5",["text","image","file"],["text"],256,1.5,7.5,null],["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",["text","audio","image","video"],["text"],250,0,0,null],["~anthropic/claude-haiku-latest",["text","image","file"],["text"],977,0.1,0.5,null],["~openai/gpt-mini-latest",["file","image","text"],["text"],391,0.75,4.5,null],["~google/gemini-pro-latest",["audio","file","image","text","video"],["text"],1024,4,20,null],["~moonshotai/kimi-latest",["text","image","video"],["text"],1024,0.192,15.9,null],["~google/gemini-flash-latest",["audio","file","image","text","video"],["text"],1024,1.5,7.5,null],["~anthropic/claude-sonnet-latest",["text","image","file"],["text"],977,2,10,null],["qwen/qwen3.5-plus-20260420",["text","image","video"],["text"],977,0.3,1.8,null],["qwen/qwen3.6-flash",["text","image","video"],["text"],977,0.1875,1.125,null],["qwen/qwen3.6-35b-a3b",["text","image","video"],["text"],256,0.12,0.9,null],["qwen/qwen3.6-27b",["text","image","video"],["text"],256,0.45,3.2,null],["openai/gpt-5.5-pro",["file","image","text"],["text"],1025,30,180,null],["openai/gpt-5.5",["file","image","text"],["text"],1025,5,30,null],["deepseek/deepseek-v4-pro",["text"],["text"],1024,0.89,1.5016,null],["deepseek/deepseek-v4-flash",["text"],["text"],1024,0.09,0.18,null],["openai/gpt-5.4-image-2",["image","text","file"],["image","text"],266,8,15,null],["~anthropic/claude-opus-latest",["text","image","file"],["text"],977,4,20,null],["moonshotai/kimi-k2.6",["text","image"],["text"],256,0.65,3.41,null],["anthropic/claude-opus-4.7",["text","image","file"],["text"],977,5,25,null],["z-ai/glm-5.1",["text"],["text"],200,0.966,3.036,null],["google/gemma-4-26b-a4b-it",["image","text","video"],["text"],256,0.0638,0.1913,null],["google/gemma-4-26b-a4b-it:free",["image","text","video"],["text"],256,0,0,null],["google/gemma-4-31b-it",["image","text","video"],["text"],256,0.2,0.4,null],["google/gemma-4-31b-it:free",["image","text","video"],["text"],256,0,0,null],["qwen/qwen3.6-plus",["text","image","video"],["text"],977,0.325,1.95,null],["z-ai/glm-5v-turbo",["image","text","video"],["text"],198,1.2,4,null],["x-ai/grok-4.20-multi-agent",["text","image","file"],["text"],1953,1.25,2.5,null],["x-ai/grok-4.20",["text","image","file"],["text"],1953,1.25,2.5,null],["google/lyria-3-pro-preview",["text","image"],["text","audio"],1024,0,0,null],["google/lyria-3-clip-preview",["text","image"],["text","audio"],1024,0,0,null],["rekaai/reka-edge",["image","text","video"],["text"],16,0.1,0.1,null],["minimax/minimax-m2.7",["text"],["text"],192,0.6,1.8,null],["openai/gpt-5.4-nano",["file","image","text"],["text"],391,0.2,1.25,null],["openai/gpt-5.4-mini",["file","image","text"],["text"],391,0.75,4.5,null],["mistralai/mistral-small-2603",["text","image"],["text"],256,0.15,0.6,null],["nvidia/nemotron-3-super-120b-a12b",["text"],["text"],256,0.075,0.4,null],["bytedance-seed/seed-2.0-lite",["text","image","video"],["text"],256,0.25,2,null],["qwen/qwen3.5-9b",["text","image","video"],["text"],256,0.085,0.125,null],["openai/gpt-5.4-pro",["text","image","file"],["text"],1025,30,180,null],["openai/gpt-5.4",["text","image","file"],["text"],1025,2.5,15,null],["google/gemini-3.1-flash-lite-preview",["text","image","video","file","audio"],["text"],1024,0.25,1.5,null],["bytedance-seed/seed-2.0-mini",["text","image","video"],["text"],256,0.1,0.4,null],["google/gemini-3.1-flash-image-preview",["image","text"],["image","text"],64,0.5,3,null],["qwen/qwen3.5-35b-a3b",["text","image","video"],["text"],256,0.14,1,null],["qwen/qwen3.5-27b",["text","image","video"],["text"],256,0.26,2.6,null],["qwen/qwen3.5-122b-a10b",["text","image","video"],["text"],256,0.26,2.08,null],["qwen/qwen3.5-flash-02-23",["text","image","video"],["text"],977,0.065,0.26,null],["google/gemini-3.1-pro-preview-customtools",["text","audio","image","video","file"],["text"],1024,2,12,null],["openai/gpt-5.3-codex",["text","image","file"],["text"],391,1.75,14,null],["aion-labs/aion-2.0",["text"],["text"],128,0.8,1.6,null],["google/gemini-3.1-pro-preview",["audio","file","image","text","video"],["text"],1024,2,12,null],["anthropic/claude-sonnet-4.6",["text","image","file"],["text"],977,3,15,null],["qwen/qwen3.5-plus-02-15",["text","image","video"],["text"],977,0.26,1.56,null],["qwen/qwen3.5-397b-a17b",["text","image","video"],["text"],256,0.45,3,null],["minimax/minimax-m2.5",["text"],["text"],64,0.3,1.2,null],["z-ai/glm-5",["text"],["text"],200,0.6,1.92,null],["anthropic/claude-opus-4.6",["text","image","file"],["text"],977,5,25,null],["qwen/qwen3-coder-next",["text"],["text"],256,0.12,0.8,null],["moonshotai/kimi-k2.5",["text","image"],["text"],256,0.6,3,null],["writer/palmyra-x5",["text"],["text"],1016,0.6,6,null],["openai/gpt-audio",["text","audio"],["text","audio"],125,2.5,10,null],["openai/gpt-audio-mini",["text","audio"],["text","audio"],125,0.6,2.4,null],["z-ai/glm-4.7-flash",["text"],["text"],128,0.0605,0.4,null],["openai/gpt-5.2-codex",["text","image"],["text"],391,1.75,14,null],["z-ai/glm-4.7",["text"],["text"],198,0.4,1.75,null],["google/gemini-3-flash-preview",["text","image","file","audio","video"],["text"],1024,0.5,3,null],["openai/gpt-5.2-chat",["file","image","text"],["text"],125,1.75,14,null],["openai/gpt-5.2-pro",["image","text","file"],["text"],391,21,168,null],["openai/gpt-5.2",["file","image","text"],["text"],391,1.75,14,null],["relace/relace-search",["text"],["text"],250,1,3,null],["z-ai/glm-4.6v",["image","text","video"],["text"],128,0.3,0.9,null],["openai/gpt-5.1-codex-max",["text","image"],["text"],391,1.25,10,null],["amazon/nova-2-lite-v1",["text","image","video","file"],["text"],977,0.33,2.75,null],["mistralai/ministral-14b-2512",["text","image"],["text"],256,0.2,0.2,null],["mistralai/ministral-8b-2512",["text","image"],["text"],256,0.15,0.15,null],["mistralai/ministral-3b-2512",["text","image"],["text"],128,0.1,0.1,null],["mistralai/mistral-large-2512",["text","image","file"],["text"],256,0.5,1.5,null],["deepseek/deepseek-v3.2",["text"],["text"],160,0.26,0.38,null],["anthropic/claude-opus-4.5",["file","image","text"],["text"],195,5,25,null],["google/gemini-3-pro-image-preview",["image","text"],["image","text"],64,2,12,null],["openai/gpt-5.1",["image","text","file"],["text"],391,1.25,10,null],["openai/gpt-5.1-codex",["text","image"],["text"],391,1.25,10,null],["openai/gpt-5.1-codex-mini",["image","text"],["text"],391,0.25,2,null],["perplexity/sonar-pro-search",["text","image"],["text"],195,3,15,null],["mistralai/voxtral-small-24b-2507",["text","audio","file"],["text"],32,0.1,0.3,null],["openai/gpt-oss-safeguard-20b",["text"],["text"],128,0.17,0.36,null],["anthropic/claude-haiku-4.5",["text","image","file"],["text"],195,1,5,null],["qwen/qwen3-vl-8b-instruct",["image","text"],["text"],256,0.25,0.75,null],["google/gemini-2.5-flash-image",["image","text"],["image","text"],32,0.3,2.5,null],["qwen/qwen3-vl-30b-a3b-instruct",["text","image"],["text"],256,0.15,0.6,null],["z-ai/glm-4.6",["text"],["text"],198,0.5,2,null],["anthropic/claude-sonnet-4.5",["text","image","file"],["text"],977,3,15,null],["deepseek/deepseek-v3.2-exp",["text"],["text"],160,0.27,0.41,null],["thedrummer/cydonia-24b-v4.1",["text"],["text"],128,0.3,0.5,null],["relace/relace-apply-3",["text"],["text"],250,0.85,1.25,null],["qwen/qwen3-vl-235b-a22b-instruct",["text","image"],["text"],256,0.21,1.9,null],["deepseek/deepseek-v3.1-terminus",["text"],["text"],160,0.27,1,null],["qwen/qwen3-coder-flash",["text"],["text"],977,0.195,0.975,null],["qwen/qwen3-next-80b-a3b-instruct",["text"],["text"],256,0.09,1.1,null],["deepseek/deepseek-chat-v3.1",["text"],["text"],160,0.25,0.95,null],["openai/gpt-5",["text","image","file"],["text"],391,1.25,10,null],["openai/gpt-5-mini",["text","image","file"],["text"],391,0.25,2,null],["openai/gpt-5-nano",["text","image","file"],["text"],391,0.05,0.4,null],["openai/gpt-oss-120b",["text"],["text"],128,0.09,0.36,null],["openai/gpt-oss-20b",["text"],["text"],128,0.03,0.13,null],["anthropic/claude-opus-4.1",["image","text","file"],["text"],195,15,75,null],["mistralai/codestral-2508",["text","file"],["text"],250,0.3,0.9,null],["qwen/qwen3-coder-30b-a3b-instruct",["text"],["text"],256,0.15,0.6,null],["qwen/qwen3-30b-a3b-instruct-2507",["text"],["text"],256,0.1,0.3,null],["z-ai/glm-4.5-air",["text"],["text"],128,0.2,1.1,null],["qwen/qwen3-coder",["text"],["text"],256,0.3,1,null],["bytedance/ui-tars-1.5-7b",["image","text"],["text"],125,0.1,0.2,null],["google/gemini-2.5-flash-lite",["text","image","file","audio","video"],["text"],1024,0.1,0.4,null],["qwen/qwen3-235b-a22b-2507",["text"],["text"],256,0.14,0.8,null],["cognitivecomputations/dolphin-mistral-24b-venice-edition",["text"],["text"],125,0.1,0.45,null],["tngtech/deepseek-r1t2-chimera",["text"],["text"],128,1,2.625,null],["morph/morph-v3-large",["text"],["text"],256,0.9,1.9,null],["morph/morph-v3-fast",["text"],["text"],256,0.8,1.2,null],["mistralai/mistral-small-3.2-24b-instruct",["image","text"],["text"],128,0.075,0.2,null],["google/gemini-2.5-pro-preview",["file","image","text","audio"],["text"],1024,1.25,10,null],["deepseek/deepseek-r1-0528",["text"],["text"],160,0.5,2.15,null],["meta-llama/llama-guard-4-12b",["image","text"],["text"],160,0.18,0.18,null],["qwen/qwen3-30b-a3b",["text"],["text"],40,0.12,0.5,null],["qwen/qwen3-14b",["text"],["text"],40,0.12,0.24,null],["qwen/qwen3-32b",["text"],["text"],128,0.08,0.28,null],["openai/gpt-4.1",["image","text","file"],["text"],1023,2,8,null],["openai/gpt-4.1-mini",["image","text","file"],["text"],1023,0.4,1.6,null],["openai/gpt-4.1-nano",["image","text","file"],["text"],1023,0.1,0.4,null],["meta-llama/llama-4-maverick",["text","image"],["text"],512,0.35,1,null],["meta-llama/llama-4-scout",["text","image"],["text"],1280,0.1,0.3,null],["deepseek/deepseek-chat-v3-0324",["text"],["text"],160,0.25,1,null],["mistralai/mistral-small-3.1-24b-instruct",["text","image"],["text"],125,0.351,0.555,null],["google/gemma-3-4b-it",["text","image"],["text"],128,0.05,0.1,null],["google/gemma-3-12b-it",["text","image"],["text"],128,0.05,0.15,null],["cohere/command-a",["text"],["text"],250,2.5,10,null],["rekaai/reka-flash-3",["text"],["text"],64,0.1,0.2,null],["google/gemma-3-27b-it",["text","image"],["text"],128,0.08,0.16,null],["thedrummer/skyfall-36b-v2",["text"],["text"],32,0.55,0.8,null],["perplexity/sonar-reasoning-pro",["text","image"],["text"],125,2,8,null],["perplexity/sonar-pro",["text","image"],["text"],195,3,15,null],["perplexity/sonar-deep-research",["text"],["text"],125,2,8,null],["aion-labs/aion-rp-llama-3.1-8b",["text"],["text"],32,0.8,1.6,null],["qwen/qwen2.5-vl-72b-instruct",["text","image"],["text"],125,0.8,1,null],["qwen/qwen-plus",["text"],["text"],977,0.26,0.78,null],["mistralai/mistral-small-24b-instruct-2501",["text"],["text"],32,0.05,0.08,null],["perplexity/sonar",["text","image"],["text"],124,1,1,null],["microsoft/phi-4",["text"],["text"],16,0.07,0.14,null],["deepseek/deepseek-chat",["text"],["text"],160,0.2574,1.0287,null],["cohere/command-r7b-12-2024",["text"],["text"],125,0.0375,0.15,null],["meta-llama/llama-3.3-70b-instruct",["text"],["text"],128,0.59,0.79,null],["amazon/nova-lite-v1",["text","image"],["text"],293,0.06,0.24,null],["amazon/nova-micro-v1",["text"],["text"],125,0.035,0.14,null],["amazon/nova-pro-v1",["text","image"],["text"],293,0.8,3.2,null],["openai/gpt-4o-2024-11-20",["text","image","file"],["text"],125,2.5,10,null],["qwen/qwen-2.5-coder-32b-instruct",["text"],["text"],32,0.66,1,null],["thedrummer/unslopnemo-12b",["text"],["text"],1000,0.4,0.4,null],["meta-llama/llama-3.2-3b-instruct",["text"],["text"],128,0.05,0.33,null],["qwen/qwen-2.5-72b-instruct",["text"],["text"],32,0.36,0.4,null],["cohere/command-r-08-2024",["text"],["text"],125,0.15,0.6,null],["cohere/command-r-plus-08-2024",["text"],["text"],125,2.5,10,null],["sao10k/l3-lunaris-8b",["text"],["text"],8,0.04,0.05,null],["openai/gpt-4o-2024-08-06",["text","image","file"],["text"],125,2.5,10,null],["meta-llama/llama-3.1-70b-instruct",["text"],["text"],128,0.72,0.72,null],["meta-llama/llama-3.1-8b-instruct",["text"],["text"],128,0.05,0.08,null],["mistralai/mistral-nemo",["text"],["text"],128,0.029,0.03,null],["openai/gpt-4o-mini",["text","image","file"],["text"],125,0.15,0.6,null],["openai/gpt-4o-mini-2024-07-18",["text","image","file"],["text"],125,0.15,0.6,null],["google/gemma-2-27b-it",["text"],["text"],8,0.65,0.65,null],["openai/gpt-4o",["text","image","file"],["text"],125,2.5,10,null],["openai/gpt-4o-2024-05-13",["text","image","file"],["text"],125,5,15,null],["gryphe/mythomax-l2-13b",["text"],["text"],4,0.08,0.11,null],["openrouter/auto",["text","image","audio","file","video"],["text","image"],1953,-1000000,-1000000,null],["openrouter/auto-code",["text","image","audio","file","video"],["text","image"],1953,-1000000,-1000000,null],["typesafe/jev-router",["audio","file","image","text","video"],["text"],977,-1000000,-1000000,null],["nvidia/switchyard",["text"],["text"],977,-1000000,-1000000,null],["openrouter/auto-beta",["text","image","audio","file","video"],["text","image"],1953,-1000000,-1000000,null],["openrouter/fusion",["text"],["text"],977,-1000000,-1000000,null],["openrouter/pareto-code",["text"],["text"],1953,-1000000,-1000000,null],["openrouter/free",["text","image"],["text"],195,0,0,null],["openrouter/bodybuilder",["text"],["text"],125,-1000000,-1000000,null]]}
-
-    const SCORE_WEIGHTS = [
-      { key: 'aa', label: 'AA 智能指数', short: 'AA', weight: 0.5, hint: 'Artificial Analysis Intelligence Index（0–100）' },
-      { key: 'agent', label: 'Agent 任务', short: 'Agent', weight: 0.2, hint: '当前公开源暂无可用分项' },
-      { key: 'arena', label: 'Arena 对弈', short: 'Arena', weight: 0.2, hint: 'Arena Elo 换算：(Elo − 1000) ÷ 6' },
-      { key: 'code', label: '代码能力', short: '代码', weight: 0.1, hint: 'Coding Index（0–100）' },
-    ]
-
-    const TIER_ADJUST = [
-      ['light', '轻量档', -8],
-      ['flagship', '旗舰档', 4],
-      ['reasoning', '推理档', 2],
-      ['coder', '代码专精', 0],
-      ['free', '免费通道', -4],
-    ]
-
-    function clampNumber(value, min, max) {
-      return Math.max(min, Math.min(max, value))
-    }
-
-    function finiteNumber(value) {
-      if (value === null || value === undefined || value === '') return null
-      const n = Number(value)
-      return Number.isFinite(n) ? n : null
-    }
-
-    function normalizeBoardRow(row) {
-      if (!row || typeof row !== 'object') return null
-      const id = typeof row.id === 'string' ? row.id : ''
-      const name = typeof row.name === 'string' ? row.name : id
-      if (!id && !name) return null
-      return {
-        id,
-        name,
-        vendor: typeof row.vendor === 'string' ? row.vendor : '',
-        arena: finiteNumber(row.arena),
-        aa: finiteNumber(row.aa),
-        coding: finiteNumber(row.coding),
-        priceIn: finiteNumber(row.priceIn),
-        priceOut: finiteNumber(row.priceOut),
-        ttft: finiteNumber(row.ttft),
-        speed: finiteNumber(row.speed),
-        ctxK: finiteNumber(row.ctxK),
-        released: typeof row.released === 'string' ? row.released : '',
-      }
-    }
-
-    function normalizeOrRow(row) {
-      if (!row || typeof row !== 'object' || typeof row.id !== 'string') return null
-      return {
-        id: row.id,
-        name: typeof row.name === 'string' ? row.name : row.id,
-        created: finiteNumber(row.created),
-        ctxK: finiteNumber(row.ctxK),
-        in: Array.isArray(row.in) ? row.in.map(x => lower(x)).filter(Boolean) : [],
-        out: Array.isArray(row.out) ? row.out.map(x => lower(x)).filter(Boolean) : [],
-        priceIn: finiteNumber(row.priceIn),
-        priceOut: finiteNumber(row.priceOut),
-        aa: finiteNumber(row.aa),
-        openWeight: row.openWeight === true,
-      }
-    }
-
-    function decodeBaseline(raw) {
-      const empty = { fetchedAt: null, sources: {}, board: [], models: [], baseline: true, stale: false }
-      if (!raw || typeof raw !== 'object') return empty
-      const board = (Array.isArray(raw.board) ? raw.board : []).map(r => normalizeBoardRow({
-        id: r[0], name: r[1], arena: r[2], aa: r[3], coding: r[4],
-        priceIn: r[5], priceOut: r[6], ttft: r[7], speed: r[8], ctxK: r[9], released: r[10],
-      })).filter(Boolean)
-      const models = (Array.isArray(raw.models) ? raw.models : []).map(r => normalizeOrRow({
-        id: r[0], in: r[1], out: r[2], ctxK: r[3], priceIn: r[4], priceOut: r[5], aa: r[6],
-      })).filter(Boolean)
-      return { fetchedAt: raw.fetchedAt || null, sources: raw.sources || {}, board, models, baseline: true, stale: false }
-    }
-
-    function normalizePayload(payload) {
-      if (!payload || typeof payload !== 'object') return null
-      const board = (Array.isArray(payload.board) ? payload.board : []).map(normalizeBoardRow).filter(Boolean)
-      const models = (Array.isArray(payload.models) ? payload.models : []).map(normalizeOrRow).filter(Boolean)
-      if (board.length === 0 && models.length === 0) return null
-      return {
-        fetchedAt: typeof payload.fetchedAt === 'string' ? payload.fetchedAt : null,
-        sources: payload.sources && typeof payload.sources === 'object' ? payload.sources : {},
-        board,
-        models,
-        baseline: false,
-        stale: payload.stale === true || payload.cache === 'stale',
-      }
-    }
-
-    const BENCH_BASELINE_DATA = decodeBaseline(LEADERBOARD_BASELINE)
-    let benchState = {
-      data: BENCH_BASELINE_DATA,
-      status: 'baseline',
-      error: '',
-      refreshing: false,
-      liveAt: 0,
-      lastAttemptAt: 0,
-    }
-    let benchInflight = null
-    const benchListeners = new Set()
-
-    function pushBench(next) {
-      benchState = { ...benchState, ...next }
-      for (const listener of benchListeners) {
-        try { listener() } catch { /* one faulty subscriber must not block the rest */ }
-      }
-    }
-
-    function subscribeBench(listener) {
-      benchListeners.add(listener)
-      return () => benchListeners.delete(listener)
-    }
-
-    function getBenchSnapshot() {
-      return benchState
-    }
-
-    function refreshBenchmark(force) {
-      if (benchInflight) return benchInflight
-      pushBench({
-        refreshing: true,
-        status: benchState.liveAt > 0 ? benchState.status : 'loading',
-        lastAttemptAt: Date.now(),
-      })
-      benchInflight = (async () => {
-        try {
-          const res = await fetch(`${LEADERBOARD_ROUTE}${force ? '?force=1' : ''}`, {
-            headers: { accept: 'application/json' },
-            cache: 'no-store',
-          })
-          if (!res.ok) throw new Error(`榜单接口 HTTP ${res.status}`)
-          const payload = await res.json()
-          const data = normalizePayload(payload)
-          if (!payload || payload.ok === false || !data) {
-            throw new Error((payload && payload.error) || '榜单接口没有返回有效数据')
-          }
-          pushBench({
-            data,
-            status: 'live',
-            error: '',
-            refreshing: false,
-            liveAt: Date.now(),
-          })
-          return data
-        } catch (error) {
-          pushBench({
-            status: 'error',
-            error: error instanceof Error ? error.message : String(error),
-            refreshing: false,
-          })
-          return null
-        } finally {
-          benchInflight = null
-        }
-      })()
-      return benchInflight
-    }
-
-    /* ---------- Key normalization: catalog entry <-> leaderboard model ---------- */
-
-    const NORM_MODEL_KEY_CACHE = new Map()
-    function normModelKey(value) {
-      const raw = String(value ?? '')
-      const cached = NORM_MODEL_KEY_CACHE.get(raw)
-      if (cached !== undefined) return cached
-      let s = lower(raw)
-      s = s.replace(/\(modlens vision\)/g, '')
-      s = s.replace(/[·•]\s*x[\d.]+(?:\s*→\s*x?[\d.]+)?/g, '')
-      s = s.replace(/[·•]\s*免费/g, '')
-      s = s.split('/').pop() || ''
-      s = s.replace(/^~/, '').replace(/^sn-/, '')
-      s = s.replace(/^multimodal_image_/, '')
-      s = s.replace(/:(free|batch|tee)$/, '')
-      s = s.replace(/[-_](free|latest)$/, '')
-      const key = s.replace(/[^a-z0-9]+/g, '')
-      NORM_MODEL_KEY_CACHE.set(raw, key)
-      return key
-    }
-
-    function modelLookupKeys(id, name) {
-      const keys = new Set()
-      const add = (raw, dateAware) => {
-        const rawText = String(raw ?? '')
-        let key = normModelKey(rawText)
-        if (!key) return
-        keys.add(key)
-        const stripped = stripVariantSuffix(key)
-        if (stripped && stripped !== key) keys.add(stripped)
-        if (dateAware && /(20\d{2}[-_]?\d{2}[-_]?\d{2}|\d{2}-\d{2})$/i.test(rawText.trim())) {
-          const noDate = key.replace(/\d{4,8}$/, '')
-          if (noDate && noDate !== key) keys.add(noDate)
-        }
-      }
-      add(id, true)
-      add(name, true)
-      return keys
-    }
-
-    function stripVariantSuffix(key) {
-      return key.replace(/\d(high|low|medium|xhigh|thinking|reasoning)$/, m => m.replace(/(high|low|medium|xhigh|thinking|reasoning)$/, ''))
-    }
-
-    function canonicalModelKey(id, name) {
-      const base = normModelKey(id) || normModelKey(name)
-      return base ? stripVariantSuffix(base) : ''
-    }
-
-    const MODEL_KEY_ALIASES = {
-      deepseekflash: 'deepseekv41flash1214',
-      deepseekv31: 'deepseekv31terminus',
-    }
-
-    const ENTRY_LOOKUP_CACHE = new WeakMap()
-    function entryLookupKeys(entry) {
-      if (entry && typeof entry === 'object') {
-        const cached = ENTRY_LOOKUP_CACHE.get(entry)
-        if (cached) return cached
-      }
-      const m = entry.model || {}
-      const keys = new Set()
-      for (const k of modelLookupKeys(m.id, m.name)) {
-        keys.add(k)
-        if (MODEL_KEY_ALIASES[k]) keys.add(MODEL_KEY_ALIASES[k])
-      }
-      // Provider-internal snapshot ids carry odd prefixes; the display name is authoritative.
-      const nameKey = normModelKey(m.name)
-      if (nameKey) keys.add(nameKey)
-      const result = [...keys]
-      if (entry && typeof entry === 'object') ENTRY_LOOKUP_CACHE.set(entry, result)
-      return result
-    }
-
-    function isRouterEntry(entry) {
-      const m = entry.model || {}
-      const id = lower(m.id)
-      const name = lower(textOf(m.name))
-      if (id === 'auto' || id === 'kilo-auto/free' || id === 'openrouter/free' || id === 'openrouter/auto') return true
-      if (/自动$/.test(name) && entry.classification && entry.classification.platformKey === 'loomy') return true
-      return false
-    }
-
-    function nonChatInfo(entry) {
-      const m = entry.model || {}
-      const hay = lower([m.id, m.name, m.description].filter(Boolean).join(' '))
-      if (/seedance/.test(hay)) {
-        return {
-          kind: 'video',
-          label: '视频生成模型',
-          note: '这是文生视频 / 图生视频模型，不是对话模型：它不能用来回答问题或写代码，榜单的智能指数、代码分与 Arena 对话评分也不适用于它，因此不参与综合评分和选型推荐。',
-        }
-      }
-      if (isRouterEntry(entry)) {
-        return {
-          kind: 'router',
-          label: '自动路由',
-          note: '这是一个自动路由入口：每次请求会按可用性和价格转发到不同模型，输出并不固定，无法给出稳定的能力分。需要可比较的结果时请直接选择具体型号。',
-        }
-      }
-      return null
-    }
-
-    /* ---------- Benchmark universe: merge sources, compute scores and ranks ---------- */
-
-    function rowHas(metric, key) {
-      if (key === 'aa') return metric.aa !== null
-      if (key === 'code') return metric.code !== null
-      if (key === 'arena') return metric.arena !== null
-      return false
-    }
-
-    const BENCH_VIEW_CACHE = new WeakMap()
-    function buildBenchView(data) {
-      const source = data || BENCH_BASELINE_DATA
-      if (source && typeof source === 'object') {
-        const cached = BENCH_VIEW_CACHE.get(source)
-        if (cached) return cached
-      }
-      const rows = new Map()
-      const boardIndex = new Map()
-      const orIndex = new Map()
-      const boardRowAlias = new Map()
-
-      const ensureRow = (key, seed) => {
-        let row = rows.get(key)
-        if (!row) {
-          row = {
-            key,
-            name: seed.name || '',
-            vendor: seed.vendor || '',
-            aa: null, code: null, arena: null, arenaNorm: null,
-            speed: null, ttft: null, priceIn: null, priceOut: null,
-            ctxK: null, in: [], out: [], openWeight: false, released: '',
-            fromBoard: false, fromOr: false,
-            composite: null, coverage: 0, measured: false, missing: [],
-            rank: null, aaRank: null, codeRank: null, arenaRank: null, speedRank: null, valueRank: null,
-            valueScore: null, valueRaw: null, valueFree: false, blended: null,
-          }
-          rows.set(key, row)
-        }
-        return row
-      }
-
-      for (const b of source.board) {
-        const keys = modelLookupKeys(b.id, b.name)
-        const primary = canonicalModelKey(b.id, b.name)
-        if (!primary) continue
-        for (const k of keys) if (!boardIndex.has(k)) boardIndex.set(k, b)
-        const row = ensureRow(primary, { name: b.name, vendor: b.vendor })
-        row.fromBoard = true
-        if (!row.name) row.name = b.name
-        if (!row.vendor && b.vendor) row.vendor = b.vendor
-        row.aa = b.aa ?? row.aa
-        row.code = b.coding ?? row.code
-        row.arena = b.arena ?? row.arena
-        row.speed = b.speed ?? row.speed
-        row.ttft = b.ttft ?? row.ttft
-        row.priceIn = b.priceIn ?? row.priceIn
-        row.priceOut = b.priceOut ?? row.priceOut
-        row.ctxK = b.ctxK ?? row.ctxK
-        row.released = b.released || row.released
-        row.boardKey = primary
-        for (const k of keys) if (!boardRowAlias.has(k)) boardRowAlias.set(k, row)
-        if (!boardRowAlias.has(primary)) boardRowAlias.set(primary, row)
-      }
-
-      for (const m of source.models) {
-        const keys = modelLookupKeys(m.id, m.name)
-        const primary = canonicalModelKey(m.id, m.name)
-        if (!primary) continue
-        for (const k of keys) if (!orIndex.has(k)) orIndex.set(k, m)
-        let row = rows.get(primary)
-        if (!row) {
-          // An OpenRouter entry may correspond to an existing board row under an alias.
-          for (const k of keys) {
-            const candidate = boardRowAlias.get(k)
-            if (candidate && candidate.boardKey) { row = candidate; break }
-          }
-        }
-        if (!row) row = ensureRow(primary, { name: m.name, vendor: '' })
-        row.fromOr = true
-        if (!row.name) row.name = m.name
-        if (row.aa === null) row.aa = m.aa
-        if (row.ctxK === null) row.ctxK = m.ctxK
-        if (row.priceIn === null) row.priceIn = m.priceIn
-        if (row.priceOut === null) row.priceOut = m.priceOut
-        if (row.in.length === 0) row.in = m.in.slice()
-        if (row.out.length === 0) row.out = m.out.slice()
-        row.openWeight = row.openWeight || m.openWeight
-        if (!row.orKey) row.orKey = primary
-      }
-
-      const list = [...rows.values()]
-      for (const row of list) {
-        row.arenaNorm = row.arena !== null ? clampNumber((row.arena - 1000) / 6, 0, 100) : null
-        const contributors = []
-        if (row.aa !== null) contributors.push(['aa', 0.5, row.aa])
-        if (row.code !== null) contributors.push(['code', 0.1, row.code])
-        if (row.arenaNorm !== null) contributors.push(['arena', 0.2, row.arenaNorm])
-        const weightSum = contributors.reduce((sum, item) => sum + item[1], 0)
-        row.coverage = Math.round(weightSum * 100) / 100
-        row.missing = []
-        if (row.aa === null) row.missing.push('AA')
-        if (row.code === null) row.missing.push('代码')
-        if (row.arenaNorm === null) row.missing.push('Arena')
-        if (contributors.length >= 2) {
-          const weighted = contributors.reduce((sum, item) => sum + item[1] * item[2], 0)
-          row.composite = Math.round((weighted / weightSum) * 10) / 10
-          row.measured = true
-        } else {
-          row.composite = null
-          row.measured = false
-        }
-        const blendedIn = row.priceIn === null ? null : row.priceIn
-        const blendedOut = row.priceOut === null ? null : row.priceOut
-        if (blendedIn !== null || blendedOut !== null) {
-          const pin = blendedIn ?? blendedOut ?? 0
-          const pout = blendedOut ?? blendedIn ?? 0
-          row.blended = Math.round((pin * 0.75 + pout * 0.25) * 1e4) / 1e4
-        }
-      }
-
-      const assignRank = (filter, valueOf, setter, ascending) => {
-        const pool = list.filter(filter)
-        pool.sort((a, b) => ascending ? valueOf(a) - valueOf(b) : valueOf(b) - valueOf(a))
-        pool.forEach((row, index) => { row[setter] = index + 1 })
-        return pool.length
-      }
-
-      const measuredRows = list.filter(r => r.measured && r.composite !== null)
-      assignRank(r => r.measured && r.composite !== null, r => r.composite, 'rank', false)
-      const aaTotal = assignRank(r => r.aa !== null, r => r.aa, 'aaRank', false)
-      const codeTotal = assignRank(r => r.code !== null, r => r.code, 'codeRank', false)
-      const arenaTotal = assignRank(r => r.arena !== null, r => r.arena, 'arenaRank', false)
-      const speedTotal = assignRank(r => r.speed !== null && r.speed > 0, r => r.speed, 'speedRank', false)
-
-      // Value index: composite / blended price (3:1 input:output), log-normalised 0–100.
-      const paid = []
-      for (const row of measuredRows) {
-        if (row.blended === null) continue
-        if (row.blended <= 0.0001) {
-          row.valueFree = true
-          row.valueRaw = null
-          row.valueScore = 100
-        } else {
-          row.valueRaw = row.composite / row.blended
-          paid.push(row)
-        }
-      }
-      if (paid.length > 0) {
-        const logs = paid.map(r => Math.log10(Math.max(r.valueRaw, 0.01)))
-        const min = Math.min(...logs)
-        const max = Math.max(...logs)
-        for (const row of paid) {
-          const t = max - min < 0.0001 ? 1 : (Math.log10(Math.max(row.valueRaw, 0.01)) - min) / (max - min)
-          row.valueScore = Math.round(clampNumber(5 + t * 90, 0, 100))
-        }
-      }
-      const valueTotal = assignRank(r => r.valueScore !== null, r => r.valueScore, 'valueRank', false)
-
-      const rowAliasIndex = new Map()
-      const setAlias = (alias, row) => {
-        if (!alias) return
-        const existing = rowAliasIndex.get(alias)
-        if (!existing || (!existing.measured && row.measured)) rowAliasIndex.set(alias, row)
-      }
-      for (const row of list) {
-        if (!row.key) continue
-        setAlias(row.key, row)
-        for (const k of modelLookupKeys(row.key, row.name)) setAlias(k, row)
-      }
-
-      const result = {
-        source,
-        rows,
-        boardIndex,
-        orIndex,
-        rowAliasIndex,
-        measuredTotal: measuredRows.length,
-        totals: { aa: aaTotal, code: codeTotal, arena: arenaTotal, speed: speedTotal, value: valueTotal },
-        generatedAt: Date.now(),
-      }
-      if (source && typeof source === 'object') BENCH_VIEW_CACHE.set(source, result)
-      return result
-    }
-
-    /* ---------- Entry metric: match a catalog route to the benchmark universe ---------- */
-
-    function findFirstIndexed(index, keys) {
-      for (const key of keys) {
-        if (index.has(key)) return index.get(key)
-      }
-      return null
-    }
-
-    function findEntryRow(entry, view, precomputedKeys) {
-      const keys = precomputedKeys || entryLookupKeys(entry)
-      let fallback = null
-      for (const key of keys) {
-        const row = view.rows.get(key)
-        if (!row) continue
-        if (row.measured) return row
-        if (!fallback) fallback = row
-      }
-      const aliasIndex = view.rowAliasIndex
-      if (aliasIndex) {
-        for (const key of keys) {
-          const row = aliasIndex.get(key)
-          if (!row) continue
-          if (row.measured) return row
-          if (!fallback) fallback = row
-        }
-      }
-      return fallback
-    }
-
-    function parseChannelInput(desc) {
-      const d = lower(desc)
-      if (!d) return null
-      const mods = []
-      const vision = /vision\s*\+\s*text\s*input/.test(d) || /vision\s*input/.test(d) || /image\s*\+\s*text\s*input/.test(d)
-      if (vision) mods.push('image')
-      if (/text\s*input/.test(d) || vision || /text/.test(d)) mods.push('text')
-      if (/audio\s*input/.test(d)) mods.push('audio')
-      if (/video\s*input/.test(d)) mods.push('video')
-      if (mods.length === 0) return null
-      return {
-        raw: String(desc).split('·')[0].trim(),
-        mods: [...new Set(mods)],
-      }
-    }
-
-    function flagsOf(entry, flags) {
-      return flags || detectTierFlags(entry)
-    }
-
-    function tierLabelOf(flags, free) {
-      if (flags.light) return '轻量快速档'
-      if (flags.flagship) return '旗舰档'
-      if (flags.reasoning) return '深度推理档'
-      if (flags.coder) return '代码专精档'
-      return free ? '免费通道' : '主力通用档'
-    }
-
-    function familyKeyOf(entry, guideKey) {
-      const m = entry.model || {}
-      const id = normModelKey(m.id)
-      const name = normModelKey(m.name)
-      const both = `${id} ${name}`
-      if (/deepseek/.test(both)) return 'deepseek'
-      if (/kimi/.test(both)) return 'kimi'
-      if (/glm|zhipu/.test(both)) return 'glm'
-      if (/qwen/.test(both)) return 'qwen'
-      if (/mimo/.test(both)) return 'mimo'
-      if (/minimax/.test(both) || /^(m4|m3|m31|m27)$/.test(id)) return 'minimax'
-      if (/doubao|seed|spark/.test(both)) return 'doubao'
-      if (/hy4|hy3|hy\d|hunyuan/.test(both)) return 'hunyuan'
-      if (/nemotron/.test(both)) return 'nemotron'
-      if (/step/.test(both)) return 'stepfun'
-      if (/sensenova/.test(both)) return 'sensenova'
-      if (/flint/.test(both)) return 'flint'
-      if (/muse/.test(both)) return 'muse'
-      if (/solar/.test(both)) return 'solar'
-      if (/lfm|liquid/.test(both)) return 'liquid'
-      return guideKey || entry.vendor && entry.vendor.key || 'other'
-    }
-
-    function tierAdjustFor(targetFlags, anchorFlags, targetFree, anchorFree) {
-      let adjust = 0
-      const parts = []
-      if (targetFlags.light && !anchorFlags.light) { adjust += -8; parts.push('轻量档 −8') }
-      if (targetFlags.flagship && !anchorFlags.flagship) { adjust += 4; parts.push('旗舰档 +4') }
-      if (targetFlags.reasoning && !anchorFlags.reasoning) { adjust += 2; parts.push('推理档 +2') }
-      if (targetFlags.coder && !anchorFlags.coder) { adjust += 0; parts.push('代码专精 ±0') }
-      if (targetFree && !anchorFree) { adjust += -4; parts.push('免费通道 −4') }
-      return { adjust, parts }
-    }
-
-    function familyAnchorsFor(view) {
-      if (view.familyAnchors) return view.familyAnchors
-      const map = new Map()
-      for (const row of view.rows.values()) {
-        if (!row.measured || row.composite === null) continue
-        if (row.coverage < 0.6) continue
-        const rowEntry = { model: { id: row.key, name: row.name } }
-        const rowFamily = familyKeyOf(rowEntry, resolveGuideKey(rowEntry))
-        const rowFlags = detectTierFlags(rowEntry)
-        const list = map.get(rowFamily)
-        if (list) list.push({ row, flags: rowFlags })
-        else map.set(rowFamily, [{ row, flags: rowFlags }])
-      }
-      view.familyAnchors = map
-      return map
-    }
-
-    function buildEstimate(entry, view, flags) {
-      const family = familyKeyOf(entry, resolveGuideKey(entry))
-      const rawAnchors = (familyAnchorsFor(view).get(family) || []).slice()
-      const solid = rawAnchors.filter(item => !item.flags.small)
-      const anchors = solid.length ? solid : rawAnchors
-      anchors.sort((a, b) => b.row.composite - a.row.composite)
-      let anchor = null
-      if (anchors.length > 0) {
-        if (flags.light) {
-          const lightAnchors = anchors.filter(item => item.flags.light)
-          const pool = lightAnchors.length ? lightAnchors : anchors
-          anchor = pool[pool.length - 1]
-        } else if (flags.flagship) {
-          anchor = anchors[0]
-        } else {
-          const nonLight = anchors.filter(item => !item.flags.light)
-          anchor = nonLight.length ? nonLight[0] : anchors[0]
-        }
-      }
-      if (anchor) {
-        const anchorRow = anchor.row
-        const anchorFlags = anchor.flags
-        const anchorFree = /free|免费/.test(`${anchorRow.key} ${anchorRow.name}`)
-        const { adjust, parts } = tierAdjustFor(flagsOf(entry, flags), anchorFlags, !!entry.free, anchorFree)
-        const value = Math.round(clampNumber(anchorRow.composite + adjust, 20, 95) * 10) / 10
-        return {
-          value,
-          confidence: anchors.length >= 2 ? 'medium' : 'low',
-          anchorName: anchorRow.name,
-          anchorScore: anchorRow.composite,
-          anchorRank: anchorRow.rank,
-          adjust,
-          adjustParts: parts,
-          family,
-          reason: `${anchorRow.name} 实测 ${anchorRow.composite}${parts.length ? ` · ${parts.join(' · ')}` : ' · 同档位'}`
-        }
-      }
-      const { adjust, parts } = tierAdjustFor(flagsOf(entry, flags), { light: false, flagship: false, reasoning: false, coder: false }, !!entry.free, false)
-      const value = Math.round(clampNumber(45 + adjust, 20, 95) * 10) / 10
-      return {
-        value,
-        confidence: 'low',
-        anchorName: '',
-        anchorScore: null,
-        anchorRank: null,
-        adjust,
-        adjustParts: parts,
-        family,
-        reason: `暂无同族实测模型，按基准 45${parts.length ? ` · ${parts.join(' · ')}` : ''}`
-      }
-    }
-
-    function createMetric(entry, view) {
-      const m = entry.model || {}
-      const keys = entryLookupKeys(entry)
-      const board = findFirstIndexed(view.boardIndex, keys)
-      const orModel = findFirstIndexed(view.orIndex, keys)
-      const row = findEntryRow(entry, view, keys)
-      const nonChat = nonChatInfo(entry)
-      const flags = detectTierFlags(entry)
-      const desc = typeof m.description === 'string' ? m.description : ''
-      const runtimeCtxK = readModelContextK(entry)
-
-      const aa = row && row.aa !== null ? row.aa : (board && board.aa !== null && board.aa !== undefined ? board.aa : (orModel && orModel.aa !== null && orModel.aa !== undefined ? orModel.aa : null))
-      const code = board && board.coding !== null && board.coding !== undefined ? board.coding : (row && row.code !== null ? row.code : null)
-      const arena = board && board.arena !== null && board.arena !== undefined ? board.arena : (row && row.arena !== null ? row.arena : null)
-      const arenaNorm = arena !== null ? clampNumber((arena - 1000) / 6, 0, 100) : null
-      const speed = board ? board.speed : null
-      const priceIn = board && board.priceIn !== null ? board.priceIn : (row && row.priceIn !== null ? row.priceIn : (orModel ? orModel.priceIn : null))
-      const priceOut = board && board.priceOut !== null ? board.priceOut : (row && row.priceOut !== null ? row.priceOut : (orModel ? orModel.priceOut : null))
-      const ctxK = (row && row.ctxK) || (board && board.ctxK) || (orModel && orModel.ctxK) || runtimeCtxK || null
-
-      const measured = !!(row && row.measured && row.composite !== null)
-      const metric = {
-        entryKey: entry.key,
-        name: textOf(m.name) || m.id || '未知模型',
-        keys,
-        board,
-        orModel,
-        row,
-        identityKey: row ? `row:${row.key}` : (keys[0] ? `key:${keys[0]}` : `entry:${entry.key}`),
-        flags,
-        free: !!entry.free,
-        nonChat,
-        aa,
-        code,
-        arena,
-        arenaNorm,
-        speed,
-        priceIn,
-        priceOut,
-        ctxK,
-        composite: measured ? row.composite : null,
-        coverage: measured ? row.coverage : 0,
-        missing: measured ? row.missing.slice() : [],
-        rank: measured ? row.rank : null,
-        measuredTotal: view.measuredTotal,
-        totals: view.totals,
-        aaRank: row ? row.aaRank : null,
-        codeRank: row ? row.codeRank : null,
-        arenaRank: row ? row.arenaRank : null,
-        speedRank: row ? row.speedRank : null,
-        valueScore: measured ? row.valueScore : null,
-        valueRank: measured ? row.valueRank : null,
-        valueFree: measured ? row.valueFree : false,
-        valueRaw: measured ? row.valueRaw : null,
-        measured,
-        estimated: false,
-        estimate: null,
-        metricCount: [aa, code, arena].filter(v => v !== null).length,
-        channelInput: parseChannelInput(desc),
-        runtimeCtxK,
-      }
-
-      if (!nonChat && !measured) {
-        metric.estimated = true
-        metric.estimate = buildEstimate(entry, view, flags)
-      }
-      return metric
-    }
-
-    function buildEntryMetrics(entries, view) {
-      const map = new Map()
-      for (const entry of entries) map.set(entry.key, createMetric(entry, view))
-      return map
-    }
-
-    function scoreText(metric) {
-      if (!metric) return '—'
-      if (metric.nonChat) return '不计分'
-      if (metric.measured) return metric.composite.toFixed(1)
-      if (metric.estimated) return metric.estimate.value.toFixed(1)
-      if (metric.aa !== null) return `AA ${metric.aa}`
-      return '—'
-    }
-
-    function scoreRankText(metric) {
-      if (!metric) return ''
-      if (metric.measured) return `第 ${metric.rank} 名`
-      if (metric.estimated) return metric.estimate.confidence === 'low' ? '低置信估算' : '估算'
-      return ''
-    }
-
-    function formatPrice(value) {
-      if (value === null || value === undefined) return '暂无'
-      if (value <= 0.0001) return '免费'
-      if (value < 0.01) return `$${value.toFixed(4).replace(/0+$/, '').replace(/\.$/, '')}`
-      return `$${Number(value.toFixed(2))}`
-    }
-
-    function formatContext(ctxK) {
-      if (!ctxK) return '未知'
-      if (ctxK >= 1000) return `${Math.round(ctxK / 1024 * 10) / 10}M`
-      return `${Math.round(ctxK)}K`
-    }
-
-    function formatDate(value, withTime) {
-      if (!value) return '未知时间'
-      const d = new Date(value)
-      if (Number.isNaN(d.getTime())) return String(value)
-      const pad = n => String(n).padStart(2, '0')
-      const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-      return withTime ? `${date} ${pad(d.getHours())}:${pad(d.getMinutes())}` : date
-    }
-
-    function modalityCapability(metric) {
-      if (!metric || !metric.orModel) return null
-      return { in: new Set(metric.orModel.in), out: new Set(metric.orModel.out) }
-    }
-
-    function modalityRows(metric) {
-      const cap = modalityCapability(metric)
-      const channel = metric && metric.channelInput ? new Set(metric.channelInput.mods) : null
-      const channelMap = { text: 'text', image: 'image', audio: 'audio', video: 'video', file: 'file' }
-      const names = [
-        ['text', '文本'],
-        ['image', '图片'],
-        ['audio', '音频'],
-        ['video', '视频'],
-        ['file', '文件'],
-      ]
-      const input = names.map(([key, label]) => ({
-        key,
-        label,
-        capability: cap ? cap.in.has(key) : null,
-        channel: channel ? channel.has(key) : null,
-      }))
-      const output = names.map(([key, label]) => ({
-        key,
-        label,
-        capability: cap ? cap.out.has(key) : null,
-        channel: null,
-      }))
-      return {
-        input,
-        output,
-        hasCapability: !!cap,
-        channelRaw: metric && metric.channelInput ? metric.channelInput.raw : '',
-      }
-    }
-
-    /* ---------- Per-model profiles: plain-language background, trade-offs, verdict ---------- */
-
-    const MODEL_PROFILES = {
-      'deepseek-v41-flash': {
-        intro: 'DeepSeek V4.1 Flash 是深度求索面向日常高频使用推出的轻量旗舰：在保持较快输出（榜单约 186–260 tok/s）和极低价格（约 $0.3 / $1.2 每百万 token）的同时，给了 100 万 token 级上下文，并支持图片与文本输入。榜单上它的 AA 智能指数约 31–36、代码分 35–39，属于“够用且便宜”的一档，不是冲榜选手。1214 版是较新的快照，分数比早期版本高约 5 分。',
-        strengths: ['价格极低、速度快，适合每天大量调用', '超长上下文（约 1M）且支持图片输入，读长文、看截图方便', '代码分 35–39，日常脚本、改错和读代码够用'],
-        limits: ['AA 智能指数与 Arena 排名暂时落后于一线模型，复杂推理会吃力', 'Arena 对话评分暂未收录，长链条 Agent 任务表现缺少实测', '免费通道常有限流，重要任务建议走付费 API'],
-        verdict: '性价比和长上下文是它的核心价值：日常问答、整理资料、写小工具非常合适；遇到难题、复杂重构或多步推理，切到 Pro / 旗舰档更稳。',
-      },
-      'deepseek-v4-pro': {
-        intro: 'DeepSeek V4 Pro 是 V4 代的旗舰，渠道描述明确写着“更强的 Agent 编程、知识与困难推理，适合复杂或质量优先的任务，价格更高”。公开榜单目前只收录了它的 Arena Elo（约 1463.8，换算约 77 分），AA 智能指数和代码分还没录入，因此综合分只能靠同族实测推算。',
-        strengths: ['定位为同代旗舰，复杂任务和 Agent 编程能力上限更高', 'Arena 实测约 1463.8，处于中上水平且已有真人偏好数据', '仍走 DeepSeek 的低价路线（约 $1.3 / $4 每百万 token），比海外旗舰便宜很多'],
-        limits: ['AA 与代码分暂缺，综合分是估算值，可信度低于有完整分项的模型', '输出速度约 89 tok/s，不如 Flash 档轻快', '第三方多模态与 Agent 分项目前没有公开数据'],
-        verdict: '如果任务难度和正确率优先，它是 DeepSeek 系里更合理的选择；但在意“分数可核对”时，先知道它的综合分是估算，最好用自己的难题实测后再长期使用。',
-      },
-      'deepseek-v4-flash': {
-        intro: 'DeepSeek V4 Flash 是上一代轻量档，在 DSH 里主要以折扣倍率渠道出现（x0.2），适合几乎零成本地完成简单对话和批量处理。公开榜单没有它的有效分项，因此只能按同族轻量档估算。',
-        strengths: ['折扣倍率低，试错成本很小', 'Flash 定位响应快，适合简单问答与格式化整理', '与 V4.1 系列用法一致，迁移无门槛'],
-        limits: ['属于上一代版本，综合能力弱于 V4.1 Flash', '没有任何实测分项，估算分仅供参考', '复杂任务容易漏条件或答得浅'],
-        verdict: '把它当成“零成本的轻量替补”即可；正式工作和有难度的任务优先选 V4.1 Flash 或更新型号。',
-      },
-      'deepseek-v31-terminus': {
-        intro: 'DeepSeek V3.1 Terminus 是较早一代的通用模型，在 DSH 里有的渠道把它用作代码评审裁判（code-review-judge），说明其代码阅读与判断仍可用。它在公开榜单上没有当前分项，能力按老一代中档估算。',
-        strengths: ['代码阅读、评审类任务有明确使用场景', '老模型接口稳定，适合做固定裁判或批量检查', '中文表达自然'],
-        limits: ['代际较旧，推理和代码上限明显低于 V4 系列', '上下文与多模态不支持当前主流用法', '没有实测数据，无法与其他模型定量比较'],
-        verdict: '只建议在“代码评审裁判”这类固定岗位继续使用；作为日常主力，应换到 V4.1 或同代更强型号。',
-      },
-      'kimi-k32-flash': {
-        intro: 'Kimi K3.2 Flash 是月之暗面新一代轻量模型，也是目前性价比最突出的型号之一：榜单实测 AA 43、代码 47，综合 43.7 分排第 21，几乎追平许多大杯模型，而价格只要约 $0.3 / $1.2 每百万 token，DSH 的 Trae 渠道还提供免费额度。代价是 Arena 对话评分和速度暂未收录。',
-        strengths: ['AA 43 / 代码 47，轻量档里少见的强代码与推理表现', '价格很低且渠道有免费标记，日常使用零负担', '支持图片输入，长上下文约 1M'],
-        limits: ['Arena 评分和输出速度暂无实测，长对话偏好未知', '免费通道容易排队或限流，重要任务不要完全依赖', '比顶级旗舰（AA 60+）仍差一个档次，超难任务不够稳'],
-        verdict: '目前最值得作为默认主力的免费/低价模型之一：写代码、改文档、日常问答都能打；需要极限正确率时再切到 Pro / 旗舰档。',
-      },
-      'kimi-k31-pro': {
-        intro: 'Kimi K3.1 Pro 是 K3 代的旗舰，榜单实测 AA 43、代码 47、Arena 1488（换算 81.3），综合 53.1 分排第 14，是国产模型里实测排名最高的一档。它支持图片和视频输入、1.05M 上下文，但调用价格约 $2 / $10，且输出速度只有约 33 tok/s，是目前测得较慢的型号之一。',
-        strengths: ['综合实测第 14，国产模型中位置最靠前，Arena 1488 说明真人对话偏好也不错', 'AA 43 / 代码 47，复杂写代码和长文分析有底子', '支持图片、视频输入与百万级上下文'],
-        limits: ['价格比 Flash 档高 6–8 倍，重度使用成本明显', '输出速度约 33 tok/s，长回答等待感强', '仍不是 AA 60+ 的海外顶级档，极限任务有差距'],
-        verdict: '想要“国产里最强且数据可核对”，它是当前优先项；适合复杂代码、长文分析等少数高价值任务，日常高频问答还是交给 K3.2 Flash 更划算。',
-      },
-      'kimi-k3': {
-        intro: 'Kimi K3 是 K3 代的标准版，榜单目前只有 Arena 实测：1487.5（换算 81.3），与 K3.1 Pro 几乎持平，说明真人对话偏好很强；但 AA 智能指数和代码分暂缺，综合分为同族估算。价格约 $3 / $15，速度约 53 tok/s。',
-        strengths: ['Arena 1487.5，对话与写作偏好分很高', '标准版定位，综合能力预期与 K3.1 Pro 接近', '长上下文与中文表达继承 Kimi 系列优势'],
-        limits: ['AA 与代码分未录入，综合分只能估算', '价格偏贵且速度只有约 53 tok/s', '缺少多模态与 Agent 的公开分项'],
-        verdict: '对话体验值得肯定，但没有完整实测分时就别把它当“确定性更强”的选择；要可核对的分数优先 K3.1 Pro，要便宜优先 K3.2 Flash。',
-      },
-      'kimi-k26': {
-        intro: 'Kimi K2.6 是上一代通用模型，榜单只有 Arena 实测 1461.6（换算约 77 分），AA 与代码分未收录。价格约 $0.95 / $4、速度约 75 tok/s，属于“老将仍可用，但已不是首选”的位置。',
-        strengths: ['Arena 1461.6，尚可的对话偏好分', '价格比 K3 旗舰低，中文长文能力仍有底子', '支持图片输入'],
-        limits: ['代际落后于 K3 系列，推理和代码上限较低', '缺少 AA 与代码实测，无法精确比较', '上下文与效率不占优'],
-        verdict: '已有配置可以继续用，新任务建议直接上 K3.2 Flash（更便宜更强）或 K3.1 Pro（更强）。',
-      },
-      'kimi-k25': {
-        intro: 'Kimi K2.5 是更早一代的 Kimi 模型，DSH 里同时存在普通版与多模态图片版（multimodal_image_kimi-k2.5）。OpenRouter 档案显示支持图片输入，但没有榜单分项，综合分只能按老一代中档估算。',
-        strengths: ['多模态版本支持图片输入，能处理截图与文档照片', '中文长文写作仍可用', '渠道倍率较低'],
-        limits: ['代际较旧，推理与代码明显弱于 K3 系列', '无实测分项，能力无法量化', '速度和上下文均不突出'],
-        verdict: '仅在需要图片输入且不想换渠道时作为备选；日常任务用 K3.2 Flash 更合适。',
-      },
-      'glm-54': {
-        intro: 'GLM-5.4 是智谱目前的最新主力，榜单实测 AA 37、代码 43，综合 38.0 分排第 26；速度约 100 tok/s，价格约 $1.4 / $4.4，支持图片与视频输入、约 1.05M 上下文。它的分项均衡但没有特别拔尖的一项，Arena 暂未收录。',
-        strengths: ['AA 37 / 代码 43，日常开发与问答都够稳', '支持图片、视频输入，百万级上下文', '速度约 100 tok/s，响应体验不错'],
-        limits: ['综合第 26，明显落后于同榜头部（60+）', 'Arena 未收录，对话偏好缺少实测', '价格不算便宜，性价比不如 Flash 档'],
-        verdict: '适合作为稳定的日常主力或备选；如果追求“更强”，同门的 GLM-5.3 Arena 更高（但 AA 缺失），跨厂则看 Kimi K3.1 Pro / Qwen4 Max。',
-      },
-      'glm-53': {
-        intro: 'GLM-5.3 在榜单上的位置很特殊：Arena 实测高达 1482.7（换算 80.5），代码分 34，但 AA 智能指数暂缺。按已有分项重新归一后综合 65.0 分、排第 5，不过权重覆盖率只有 30%，排名对“缺 AA”非常敏感。它只支持文本输入，价格约 $1.4 / $4.4。',
-        strengths: ['Arena 1482.7，真人对话偏好分处于第一梯队', '代码分 34，基础编程可用', '速度约 96 tok/s，体验流畅'],
-        limits: ['AA 智能指数缺失，综合分覆盖率仅 30%，第 5 名有水分', '仅支持文本输入，不能读图', '价格高于同门 Flash，性价比一般'],
-        verdict: 'Arena 高说明它“聊起来讨喜”，但综合第 5 不能当作真实实力第 5；把它当高质量文本对话模型可以，重要选型请等 AA 数据补齐或参考 GLM-5.4。',
-      },
-      'glm-53-flash': {
-        intro: 'GLM-5.3 Flash 是智谱的轻量档，三项实测齐全：AA 26、代码 32、Arena 1474.1（换算 79.0），综合 40.0 分排第 25。价格约 $0.15 / $0.5（渠道折扣后更低），但速度只有约 63 tok/s，支持图片和视频输入。Arena 明显高于 AA，属于“对话体验好于硬推理”的类型。',
-        strengths: ['价格很低，且实测分项完整、可核对', 'Arena 1474 较高，日常聊天和写作顺滑', '支持图片、视频输入，约 1M 上下文'],
-        limits: ['AA 26 偏低，复杂推理和难题正确率有限', '速度约 63 tok/s，长输出等待偏久', '代码 32，只适合轻量编码'],
-        verdict: '预算敏感、以对话和资料整理为主时很划算；需要硬核推理或复杂代码，换 GLM-5.4 或 Kimi K3.2 Flash。',
-      },
-      'glm-53-flashx': {
-        intro: 'GLM-5.3 FlashX 是 Flash 的衍生轻量档，OpenRouter 档案显示支持图片和视频输入、约 1M 上下文，价格约 $0.37 / $1.25。榜单没有它的任何有效分项，综合分按同族轻量档估算，实际能力需要自己小测。',
-        strengths: ['支持图片、视频输入，上下文长', 'FlashX 定位轻量，价格较低', '同门 GLM-5.3 系列对话体验口碑较好'],
-        limits: ['没有任何实测分项，估算值不确定性高', 'Flash 系 AA 普遍偏低，复杂任务能力有限', '渠道资料较少，稳定性未知'],
-        verdict: '仅建议在需要“便宜 + 看图”时作为备选，先用一两个实际任务验证；不要把它当主力。',
-      },
-      'glm-51': {
-        intro: 'GLM-5.1 是上一代 GLM 主力，榜单仅收录 Arena 1465.1（换算 77.5），AA 与代码分缺失，价格约 $1.19 / $3.74，速度约 105 tok/s。代际上已被 GLM-5.3 / 5.4 取代。',
-        strengths: ['Arena 1465，对话偏好尚可', '速度约 105 tok/s，响应不慢', 'GLM 系中文与工具调用基础较好'],
-        limits: ['缺少 AA 与代码实测，综合分只能估算', '价格接近新旗舰，性价比不高', '代际落后，新任务不建议优先'],
-        verdict: '老配置可继续用；新选择直接看 GLM-5.4（分项完整）或 GLM-5.3（Arena 更高）。',
-      },
-      'glm-5': {
-        intro: 'GLM-5 是更早一代的 GLM 模型，榜单同样只有 Arena 1457.4（换算约 76 分），AA 与代码分缺失，价格约 $1 / $3.2，速度约 106 tok/s。',
-        strengths: ['Arena 1457，基础对话能力仍可用', '速度约 106 tok/s', '中文理解稳定'],
-        limits: ['代际更旧，硬推理与代码较弱', '只有单项实测，综合分为估算', '同价位已有更强的新型号'],
-        verdict: '除非已有固定渠道或脚本依赖，否则不建议作为新任务首选。',
-      },
-      'glm-47': {
-        intro: 'GLM-4.7 是较早一代的智谱模型，在 DSH 里以较低倍率出现。OpenRouter 显示它只支持文本输入，榜单没有分项，综合分按老一代中档估算。',
-        strengths: ['渠道倍率低，成本小', '中文问答与写作仍可用', '文本任务稳定'],
-        limits: ['代际较旧，推理与代码明显落后', '不支持图片输入', '无实测数据，无法定量比较'],
-        verdict: '只适合作为低成本文本备用；需要能力保证时选 GLM-5.4 或 GLM-5.3 Flash。',
-      },
-      'glm-5v-turbo': {
-        intro: 'GLM-5V-Turbo 是智谱的视觉向轻量模型，OpenRouter 档案显示支持图片、文本和视频输入，约 1M 上下文，价格约 $1.2 / $4。榜单没有分项，综合分按视觉轻量档估算。',
-        strengths: ['原生面向图片、视频理解，适合看截图、图表和视频内容', 'Turbo 档响应较快', '上下文长'],
-        limits: ['没有公开实测分，视觉理解准确率未知', '纯文本推理和代码不是它的重点', '价格在轻量档里不算便宜'],
-        verdict: '需要“看视频/看复杂图”时可以针对性地选它；普通文本与代码任务别用它。',
-      },
-      'qwen4-max': {
-        intro: 'Qwen4-Max 是阿里通义的旗舰，实测 AA 39、代码 46，综合 40.2 分排第 24；速度约 84 tok/s，价格约 $1.5 / $4.5，支持图片、视频输入和约 1M 上下文。Arena 对话评分暂未收录，是它综合分没能更高的主要原因。',
-        strengths: ['AA 39 / 代码 46，硬实力在国产旗舰里靠前', '支持图片、视频输入，上下文约 1M', '中英文均衡，通用性好'],
-        limits: ['Arena 未收录，综合分覆盖率仅 60%', '综合排名第 24，与头部 60+ 有明显差距', '价格不算低，性价比不如 Kimi K3.2 Flash'],
-        verdict: '需要国产、支持多模态且代码强的旗舰时可选；但综合分不如 Kimi K3.1 Pro，预算敏感则看 Flash。',
-      },
-      'qwen38-max': {
-        intro: 'Qwen3.8-Max 是上一代 Qwen 旗舰，榜单只有 Arena 1484.1（换算 80.7），AA 与代码分暂缺，价格约 $2 / $6，速度约 70 tok/s。',
-        strengths: ['Arena 1484，对话偏好分很高', '中文表达与知识面扎实', '支持长上下文与多模态（渠道口径）'],
-        limits: ['缺 AA 与代码分，综合分只能估算', '价格比 Qwen4-Max 还高，速度更慢', '代际落后于 Qwen4'],
-        verdict: '已有渠道可以继续用；新任务优先 Qwen4-Max 或 Kimi K3.1 Pro。',
-      },
-      'qwen38-flash': {
-        intro: 'Qwen3.8-Flash 是 Qwen3.8 代的轻量模型，OpenRouter 显示支持图片与视频输入、约 1M 上下文，但榜单没有任何分项，综合分按同族轻量档估算。渠道倍率很低（x0.08），适合零成本试用。',
-        strengths: ['倍率低、价格便宜', '支持图片与视频输入，上下文长', '中文基础能力稳定'],
-        limits: ['无实测分，能力不确定性高', 'Flash 档面对复杂推理与代码会吃力', 'Arena/AA 均未收录'],
-        verdict: '低成本轻任务可试；需要数据可核对时选 Kimi K3.2 Flash。',
-      },
-      'qwen36-plus': {
-        intro: 'Qwen3.6-Plus 是上一代的中杯模型，OpenRouter 显示支持图片与视频输入。榜单没有分项，综合分按老一代中档估算，渠道倍率较低。',
-        strengths: ['中杯定位，均衡且便宜', '支持图片、视频输入', '中文与通用问答稳定'],
-        limits: ['代际较旧，复杂推理与代码上限有限', '没有实测分项', '不适合当高强度主力'],
-        verdict: '作为低价备用可以；主力建议选 Qwen4-Max 或 Kimi K3.2 Flash。',
-      },
-      'qwen35': {
-        intro: 'Qwen3.5-Plus 是更早一代的 Qwen 中杯模型，OpenRouter 档案显示支持图片与视频输入，无榜单分项，综合分按老一代中档估算。',
-        strengths: ['渠道倍率低，成本小', '支持图片、视频输入', '中文基础能力可用'],
-        limits: ['代际较旧，能力落后于 Qwen4 系列', '没有实测分项，无法定量比较', '复杂任务容易答浅'],
-        verdict: '仅建议作为低成本替补，不值得作为主力。',
-      },
-      'mimo-v26-pro': {
-        intro: 'MiMo V2.6 Pro 是小米的大杯模型，榜单三项完整：AA 27、代码 31、Arena 1480.5（换算 80.1），综合 40.8 分排第 23。它的 Arena 很高但 AA 只有 27，说明“对话讨喜、硬推理一般”；价格约 $0.43 / $0.87 很便宜，支持图片、视频、音频输入。',
-        strengths: ['Arena 1480.5，对话与写作偏好分很高', '价格很低，且支持音频、视频、图片多模态输入', '约 1M 上下文'],
-        limits: ['AA 27 / 代码 31 偏低，难题和复杂代码不稳', '输出速度约 50 tok/s，偏慢', '模型规模较小，长链条 Agent 任务吃力'],
-        verdict: '低价多模态与日常聊天的好选择；硬核代码、数学推理请换 Kimi K3.1 Pro 或头部旗舰。',
-      },
-      'mimo-v26-flash': {
-        intro: 'MiMo V2.6 Flash 是 MiMo 的轻量档，榜单只有 Arena 1449.7（换算 75.0），AA 与代码分未收录，价格约 $0.14 / $0.28 很便宜，速度约 39 tok/s 偏慢；支持图片、视频、音频输入，Free 渠道可免费用。',
-        strengths: ['价格极低，免费渠道可零成本使用', '支持音频、视频、图片多模态输入', 'Arena 1449.7，基础对话可用'],
-        limits: ['AA 与代码分缺失，综合分只能估算', '速度约 39 tok/s，等待感明显', '轻量档，复杂推理与代码能力弱'],
-        verdict: '只适合低成本、轻量的多模态问答；不要用于复杂代码或重要决策。',
-      },
-      'minimax-m4': {
-        intro: 'MiniMax-M4 是 MiniMax 的新旗舰，实测 AA 43、代码 46、Arena 1458.6（换算 76.4），综合 51.7 分排第 16；速度约 91 tok/s，价格约 $0.8 / $3.1，支持图片、视频输入和约 1M 上下文，属于国产第一梯队。',
-        strengths: ['AA 43 / 代码 46，硬实力国产靠前，综合第 16', '支持图片、视频输入，速度约 91 tok/s', '价格比 Kimi K3.1 Pro 便宜一半以上'],
-        limits: ['Arena 1458.6 低于 Kimi K3.1 Pro（1488），对话偏好稍弱', 'AA 43 距离海外头部 60+ 仍有差距', '复杂 Agent 场景实测数据有限'],
-        verdict: '国产旗舰里性价比很好的选择：硬分与 Kimi K3.1 Pro 接近、价格更低，适合写代码与通用分析；追求对话体验可对比 Kimi。',
-      },
-      'minimax-m31-flash': {
-        intro: 'MiniMax M3.1 Flash 是轻量档，榜单里只给出价格（约 $0.15 / $0.6）和速度（约 129 tok/s），AA、代码、Arena 全部缺失，因此只能是低置信估算。OpenRouter 显示支持图片与视频输入。',
-        strengths: ['价格低，速度约 129 tok/s 较快', '支持图片、视频输入', '支持约 1M 上下文'],
-        limits: ['三项核心实测全部缺失，估算最不可靠', '轻量档，复杂任务能力有限', '同价位 Kimi K3.2 Flash 有完整实测，明显更值得选'],
-        verdict: '除非你已有稳定免费渠道，否则没有理由优先于 Kimi K3.2 Flash；把它放在备选即可。',
-      },
-      'minimax-m3': {
-        intro: 'MiniMax M3 是上一代模型，榜单只有 Arena 1432.2（换算 72.0），AA 与代码分缺失，价格约 $0.3 / $1.2，速度约 141 tok/s，支持图片、视频输入。',
-        strengths: ['速度约 141 tok/s，响应快', '价格低', '支持多模态输入'],
-        limits: ['Arena 1432 偏低，且没有 AA/代码实测', '代际落后于 M4', '复杂推理与代码能力有限'],
-        verdict: '老配置可留作快速轻任务；新选择优先 MiniMax-M4 或 Kimi K3.2 Flash。',
-      },
-      'minimax-m27': {
-        intro: 'MiniMax M2.7 是较早一代模型，渠道倍率低（x0.27），OpenRouter 显示仅支持文本输入，榜单没有分项，综合分按老一代中档估算。',
-        strengths: ['倍率低，使用成本小', '文本对话基础稳定', '响应较快'],
-        limits: ['代际较旧，推理与代码较弱', '不支持图片输入', '无实测分项'],
-        verdict: '仅适合低成本文本备用，不建议作为主力。',
-      },
-      'doubao-2-0-mini': {
-        intro: '豆包 2.0 Mini 是字节的轻量小模型，在 DSH 的账号渠道出现。公开榜单没有收录豆包系列，OpenRouter 也没有对应档案，因此综合分只能按“无同族实测”的低置信方法估算，模态信息以渠道实际能力为准。',
-        strengths: ['字节豆包系中文口语化好，响应快', 'Mini 定位成本低，适合简单高频任务', '与火山生态集成方便'],
-        limits: ['没有任何公开实测分项，估算置信度低', '小参数模型处理复杂推理和代码吃力', '多模态支持情况需以具体渠道说明为准'],
-        verdict: '当零成本的日常问答助手可以；写代码或做严肃分析请用有实测数据的模型（如 Kimi K3.2 Flash）。',
-      },
-      'doubao-seed-20-code': {
-        intro: 'Doubao-Seed-2.0-Code（含 Seed-Code）是字节面向编程的专精模型，在 DSH 的 Trae 渠道以较低倍率提供。它没有出现在公开榜单中，综合分按“代码专精”低置信估算。',
-        strengths: ['针对代码生成、补全与修复优化', '渠道倍率低，写小项目成本小', '中文注释与文档理解尚可'],
-        limits: ['无公开实测分项，代码能力无法与 Kimi/DeepSeek 定量比较', '专精模型通用写作与多模态较弱', '复杂架构和跨文件重构能力未知'],
-        verdict: '只建议作为低成本代码辅助试用；需要可靠代码能力时，实测代码 47 的 Kimi K3.1 Pro / K3.2 Flash 更稳。',
-      },
-      'doubao-seed-21-pro': {
-        intro: 'Doubao-Seed-2.1-Pro 是字节豆包 Seed 2.1 代的旗舰，渠道倍率约 x0.8。它没有进入公开榜单，OpenRouter 也没有对应数据，综合分只能按旗舰档低置信估算。',
-        strengths: ['豆包 Seed 系旗舰定位，综合能力上限较高', '中文表达和日常任务体验好', '字节生态与工具配套完整'],
-        limits: ['缺少任何公开实测分项，估算不确定性高', '速度与成本可能不如 Flash 档', '硬核代码与数学推理没有第三方数据支撑'],
-        verdict: '想用豆包生态可以试，但在意“更强”需要自己实测对比；可核对的头部选择仍是 Kimi K3.1 Pro、MiniMax-M4 等。',
-      },
-      'doubao-seed-21-turbo': {
-        intro: 'Doubao-Seed-2.1-Turbo 是豆包 Seed 2.1 的轻量加速档，OpenRouter 档案显示支持图片与视频输入、价格约 $0.5 / $2.5，但榜单没有分项，综合分按轻量档低置信估算。',
-        strengths: ['Turbo 定位响应快', '支持图片、视频输入', '豆包系中文交互自然'],
-        limits: ['没有实测分项，估算置信度低', '轻量档硬推理与代码有限', '价格不算特别便宜'],
-        verdict: '适合日常快速问答与轻量多模态；重要任务换有实测分项的模型。',
-      },
-      'doubao-seed-22-turbo': {
-        intro: 'Doubao-Seed-2.2-Turbo 是豆包 Seed 2.2 代的轻量加速档，渠道倍率低（约 x0.22 折后 x0.11）。公开榜单未收录豆包系列，综合分按轻量档低置信估算。',
-        strengths: ['较新代的 Turbo 轻量档，响应快', '渠道倍率很低，成本友好', '中文日常问答与改写顺手'],
-        limits: ['无公开实测分，无法证明比 2.1 更强', '轻量档不擅长复杂推理和长代码', '多模态支持需看渠道说明'],
-        verdict: '低成本日常可用；要能力保证请回到有实测数据的国产轻量强者 Kimi K3.2 Flash。',
-      },
-      'spark-x26': {
-        intro: 'Spark X2.6 是豆包渠道里的 Spark 系轻量模型，倍率低。它没有出现在公开榜单或 OpenRouter 档案里，综合分按轻量档低置信估算。',
-        strengths: ['轻量定位，速度和成本友好', '中文日常对话可用', '适合低风险简单任务'],
-        limits: ['无任何公开实测数据', '能力上限低', '多模态与上下文信息未知'],
-        verdict: '只当随手问答的轻量备用；正式任务不推荐。',
-      },
-      'hy4': {
-        intro: 'Hy4 是腾讯混元的新一代模型，榜单实测 AA 32、代码 38，综合 33.0 分排第 33；Arena 暂未收录。速度约 96 tok/s，价格约 $0.83 / $2.5，OpenRouter 显示支持图片输入。',
-        strengths: ['AA 32 / 代码 38，中上水平且分项可核对', '价格在国产中档里不高', '支持图片输入'],
-        limits: ['综合第 33，落后于同价位 Kimi K3.2 Flash（第 21）', 'Arena 缺失，对话偏好未知', '未进第一梯队，难题能力有限'],
-        verdict: '中规中矩的国产选择；同价位 Kimi K3.2 Flash 明显更强更便宜，除非你有混元渠道偏好。',
-      },
-      'hy4-flash': {
-        intro: 'Hy4 Flash 是混元的轻量档，OpenRouter 有 AA 实测 22（DSH 渠道）；由于只有单项分项，无法形成综合实测分，综合分按同族轻量档估算。支持图片与文本输入。',
-        strengths: ['轻量档，成本低', 'OpenRouter 有 AA 22 的单项实测', '中文对话基础可用'],
-        limits: ['AA 22 偏低，且只有一项实测', '轻量档不擅长代码与复杂推理', 'Arena 与代码分缺失'],
-        verdict: '低成本轻任务备用；不建议作为主力。',
-      },
-      'nemotron-35-super-vl': {
-        intro: 'NVIDIA Nemotron 3.5 Super VL 是开源视觉语言模型，实测 AA 仅 13、代码 22、Arena 1415.5（换算 69.3），综合 28.2 分排第 37；但速度高达约 370 tok/s，价格约 $0.15 / $0.5，且 Kilo 渠道有免费版，支持图片与视频输入。',
-        strengths: ['速度约 370 tok/s，是榜单最快的模型之一', '价格极低且提供免费渠道', '支持图片、视频输入，适合本地/私有化部署（开源权重）'],
-        limits: ['AA 13 / 代码 22，智能水平明显偏低', '不适合复杂推理、数学与严肃代码', '开源模型对部署硬件有要求'],
-        verdict: '它的价值是“快、免费、能看图”，适合批量简单视觉任务；需要智力时别用它。',
-      },
-      'nemotron-35-lightning': {
-        intro: 'Nemotron 3.5 Lightning 是 NVIDIA 的超轻量档，OpenRouter 显示仅支持文本输入、价格极低（约 $0.025 / $0.1，免费渠道），但榜单没有分项，综合分按轻量档估算。',
-        strengths: ['价格几乎可以忽略', 'Lightning 定位速度极快', '开源权重，可本地部署'],
-        limits: ['无实测分项，能力未知', '仅文本输入，不支持图片', '轻量档复杂任务能力弱'],
-        verdict: '只适合极低成本的简单文本处理；不要用于难题或代码。',
-      },
-      'nemotron-3-ultra': {
-        intro: 'Nemotron 3 Ultra 是 NVIDIA 的大杯开源模型（型号名显示 550B 总参 / A55B 激活），榜单仅收录 Arena 1426.8（换算 71.1），AA 与代码分缺失，但提供约 977K 上下文，Kilo 渠道可免费用。',
-        strengths: ['参数规模大，开源可私有化', '上下文接近 1M', '免费渠道可用，零成本'],
-        limits: ['Arena 1426.8 偏低，且缺 AA/代码实测', '速度约 144 tok/s 尚可，但智力表现不明', '仅文本输入'],
-        verdict: '大杯但缺少硬分项支撑，先小测再决定；日常选择没必要优先。',
-      },
-      'nemotron-3-nano-omni': {
-        intro: 'Nemotron 3 Nano Omni 30B A3B 是 NVIDIA 的小尺寸全模态开源模型（型号名含 30B 总参 / A3B 激活、omni、reasoning），支持文本、音频、图片、视频输入，免费渠道提供。榜单无分项，综合分按小尺寸轻量档估算。',
-        strengths: ['支持音频、图片、视频输入，模态最全', '免费且开源，可本地部署', '带 reasoning 能力，适合简单多模态问答'],
-        limits: ['30B 级小模型，知识与复杂推理有限', '无公开实测分项', 'Arena/AA 均未收录'],
-        verdict: '想要“免费 + 多模态”的私有化小模型可以试；复杂任务不要期待。',
-      },
-      'muse-ember-11': {
-        intro: 'Muse Ember 1.1 是 Meta 的轻量模型，榜单实测 AA 37、代码 42，综合 37.8 分排第 27；速度高达约 283 tok/s，价格低至约 $0.07 / $0.35，支持图片、视频、音频、文件输入。DSH 的免费渠道（部分区域受限）也能用到它。',
-        strengths: ['AA 37 / 代码 42，对轻量档来说很强', '价格极低且速度约 283 tok/s，性价比突出', '模态丰富：图片、视频、音频、文件输入'],
-        limits: ['Arena 缺失，覆盖率仅 60%', '综合第 27，距离头部仍有差距', '免费渠道受地区限制'],
-        verdict: '如果你能稳定访问它的免费渠道，它是非常划算的轻量主力；否则 Kimi K3.2 Flash 更稳定。',
-      },
-      'sensenova-69-flash': {
-        intro: 'SenseNova-6.9-Flash 是商汤日日新的轻量模型，在 DSH 里由 Raccoon 渠道免费提供。公开榜单与 OpenRouter 均未收录，综合分按轻量档低置信估算。',
-        strengths: ['免费渠道，零成本', '商汤系中文与视觉背景，日常对话顺', 'Flash 定位响应快'],
-        limits: ['没有任何公开实测分项，估算最不可靠', '轻量档推理与代码能力有限', '第三方资料少'],
-        verdict: '免费尝鲜可以；重要任务选有实测分项的 Kimi K3.2 Flash。',
-      },
-      'sensenova-68-flash-lite': {
-        intro: 'SenseNova-6.8-Flash-Lite 是商汤的上一代超轻量模型，Raccoon 渠道免费。没有任何公开实测数据，综合分按轻量档低置信估算。',
-        strengths: ['免费', '超轻量，响应快', '简单中文对话够用'],
-        limits: ['Lite 档能力很有限', '无实测分项', '复杂任务不可用'],
-        verdict: '只适合零成本简单问答。',
-      },
-      'step-5': {
-        intro: 'Step-5（Preview）是阶跃星辰的新旗舰，榜单三项齐全：AA 36、代码 43、Arena 1448.2（换算 74.7），综合 46.6 分排第 18；速度约 165 tok/s，价格约 $1 / $2.7，支持图片、视频输入和约 1M 上下文。',
-        strengths: ['AA 36 / 代码 43，硬分不错', '速度约 165 tok/s，响应快', '支持图片、视频输入，上下文长'],
-        limits: ['Arena 1448 偏低，对话偏好一般', 'Preview 版本稳定性未知', '综合第 18，与国产头部（Kimi、MiniMax）有差距'],
-        verdict: '性能均衡、速度快的国产中上选择；想要更高综合分看 Kimi K3.1 Pro / MiniMax-M4。',
-      },
-      'flint': {
-        intro: 'Flint 是 Kilo Code 生态里的开源编程模型（V1.1，约 40B 量级），Kilo 渠道免费提供，支持 256K 上下文与多档思考强度。它不在公开榜单中，综合分按代码向、免费档估算。',
-        strengths: ['完全免费，适合随手编程与小脚本', '256K 上下文，能读较大文件', '支持思考档位，简单任务可关掉思考提速'],
-        limits: ['体量较小，复杂架构与长链路推理有限', '无公开实测分项，能力无法量化', '中文与世界知识一般'],
-        verdict: '免费的“随手编码助手”合格；复杂项目请用 Kimi K3.1 Pro / K3.2 Flash。',
-      },
-      'muse-wonder': {
-        intro: 'Muse Wonder 是 Meta 的高阶模型，实测 AA 40、代码 46、Arena 1513.8（换算 85.6），综合 52.2 分排第 15，Arena 是榜单最高之一；价格约 $4 / $20、速度约 115 tok/s，支持图片、视频、音频、文件输入。',
-        strengths: ['Arena 1513.8 很高，对话与写作体验顶尖', 'AA 40 / 代码 46，硬实力也不错', '多模态输入齐全'],
-        limits: ['价格较贵（$4 / $20）', 'AA 40 距离顶级 60+ 有差距', '国内渠道可能不便宜或不可用'],
-        verdict: '如果你重视对话体验且预算够，它是很强的一档；但同榜 GPT-6.3 Astra / Claude 系列综合更高。',
-      },
-      'muse-glimmer': {
-        intro: 'Muse Glimmer 1.5 是 Meta 的轻量模型，实测 AA 31、代码 36，综合 31.8 分排第 34；价格约 $0.3 / $1.2，速度约 72 tok/s，支持图片、视频输入。',
-        strengths: ['价格低，分项完整可核对', '支持图片、视频输入', '轻量档里表现中规中矩'],
-        limits: ['AA 31 / 代码 36 偏低', '速度约 72 tok/s 一般', '无 Arena 实测'],
-        verdict: '普通轻量备用；同价位 Kimi K3.2 Flash 明显更强。',
-      },
-      'router': {
-        intro: '这是渠道提供的自动路由入口，不是你手动指定的一款模型：系统会按可用性、价格或策略把请求转发给不同模型。它的输出质量与速度随转发目标变化，无法给出稳定评分。',
-        strengths: ['不用纠结型号，系统自动选可用渠道', '某些情况下能省去手动切换', '适合无所谓结果一致性的随手提问'],
-        limits: ['每次回答的模型可能不同，结果不可复现', '无法判断实际用了哪款模型及其强弱', '涉及代码、长文、多模态时可能被路由到不合适的模型'],
-        verdict: '仅在完全不想选型、结果也不重要时使用；需要可控和可比较时请直接选择具体模型。',
-      },
-      'seedance-2-0': {
-        intro: 'Seedance 2.0 是字节跳动的视频生成模型，不是对话模型：它根据文字或图片生成视频片段，没有“回答问题、写代码”的能力，因此不参与本插件的综合评分与选型推荐。',
-        strengths: ['文生视频 / 图生视频能力强，适合短片与素材生成', 'Loomy 渠道可直接调用', '与豆包系中文提示词配合好'],
-        limits: ['不是聊天模型，不能用于代码、问答与分析', '生成视频成本高、耗时远长于文本', '内容合规与版权需自行把关'],
-        verdict: '需要生成视频时选它；需要文本、代码或图片理解时请回到对话模型。',
-      },
-      'seedance-2-0-fast': {
-        intro: 'Seedance 2.0 Fast 是 Seedance 2.0 的加速版视频生成模型，用画质和细节换取更快的出片速度；同样不是对话模型，不参与综合评分。',
-        strengths: ['出片速度比标准版快', '适合快速预览提示词效果', '成本相对标准版低'],
-        limits: ['画质与细节弱于 Seedance 2.0', '非对话模型，不参与评分', '仍比文本模型慢很多'],
-        verdict: '先用它快速试提示词，确定方向后再用标准版/2.5 出成片。',
-      },
-      'seedance-2-5': {
-        intro: 'Seedance 2.5 是字节最新一代视频生成模型，定位更高画质与更强镜头控制，同样属于视频生成而非对话模型，不参与本插件的综合评分。',
-        strengths: ['新一代视频生成，画质与运动一致性更好', '适合正式成片与广告素材', 'Loomy 渠道可用'],
-        limits: ['非对话模型，不能用于问答与代码', '成本与耗时最高', '需要自己把控提示词与合规'],
-        verdict: '要成片质量选它；日常文本任务请用对话模型。',
-      },
-      'big-pickle': {
-        intro: 'Big Pickle 是免费渠道里的匿名/实验模型代号，公开资料很少。渠道说明显示它支持图片与文本输入、256K 上下文、可调思考预算，但没有公开榜单数据，综合分只能按免费轻量档低置信估算。',
-        strengths: ['完全免费', '支持图片输入，256K 上下文', '可调思考预算，简单任务可提速'],
-        limits: ['身份、厂商与真实能力都不透明', '无任何公开实测分项', '免费通道限流，稳定性未知'],
-        verdict: '尝鲜可以；不要把它当作可依赖的主力。',
-      },
-      'iceman-free': {
-        intro: 'Iceman Free 是免费渠道里的匿名文本模型，说明显示支持文本输入、256K 上下文、可调思考预算，没有公开评测数据，综合分按免费轻量档估算。',
-        strengths: ['免费使用', '256K 上下文', '可调思考预算'],
-        limits: ['模型身份与能力未知', '仅文本输入，不支持图片', '无实测分项，结果不稳定'],
-        verdict: '只适合零成本简单文本任务。',
-      },
-      'jev-1-13-free': {
-        intro: 'Jev 1.13 Free 是免费渠道提供的匿名模型，支持图片与文本输入，但上下文只有约 63K，且没有公开评测数据，综合分按免费轻量档估算。',
-        strengths: ['免费', '支持图片输入', '轻量响应快'],
-        limits: ['上下文仅约 63K，读长文受限', '身份与能力不透明', '无实测分项'],
-        verdict: '短问答尝鲜可用，不适合长文与正式任务。',
-      },
-      'beam-contributor': {
-        intro: 'Kilo Beam 1.0 Contributor（reflection/beam-contributor）是 Kilo 生态里的免费/贡献者模型，说明显示支持约 1M 上下文、文本输入和多档思考强度。榜单没有分项，综合分按免费档低置信估算。',
-        strengths: ['上下文约 1M，适合长文本', '免费渠道可用', '可调思考强度'],
-        limits: ['无公开实测数据', '仅文本输入', '模型背景资料少，稳定性未知'],
-        verdict: '长文摘要类轻任务可以试；重要任务选有数据支撑的型号。',
-      },
-      'glyph-cluster': {
-        intro: 'Kilo Glyph Cluster（stealth/glyph-cluster）是 Kilo 提供的匿名/隐身模型，说明显示文本输入、250K 上下文、思考档位可调。没有公开榜单数据，综合分按低置信估算。',
-        strengths: ['免费试用', '250K 上下文', '支持多档思考强度'],
-        limits: ['匿名模型，能力无法验证', '仅文本输入', '可能随时下线或变更'],
-        verdict: '仅作尝鲜，不建议用于正式任务。',
-      },
-      'intellect-4': {
-        intro: 'Kilo INTELLECT-4（prime-intellect/intellect-4）是 Prime Intellect 的开源模型，免费提供，说明显示支持约 1M 上下文、文本输入和多档思考强度。榜单无分项，综合分按免费档估算。',
-        strengths: ['免费且开源', '上下文约 1M', '支持思考档位调节'],
-        limits: ['无公开实测分项', '仅文本输入', '推理与代码水平未知'],
-        verdict: '长文处理可尝鲜；需要稳定能力选 Kimi K3.2 Flash。',
-      },
-      'lfm-3-1-7b': {
-        intro: 'Kilo LFM3-1.7B 是 Liquid AI 的 1.7B 超小模型，免费提供，说明显示支持 256K 上下文与多档思考强度。体量极小，榜单无分项，综合分按超轻量档估算。',
-        strengths: ['参数量仅 1.7B，极轻、可在端侧运行', '免费', '上下文 256K'],
-        limits: ['1.7B 体量，知识、推理与代码能力都很有限', '仅文本输入', '无实测分项'],
-        verdict: '只适合端侧演示或极简单任务，不要用于正式工作。',
-      },
-      'solar-mini-45': {
-        intro: 'Kilo Solar Mini 4.5 是 Upstage 的轻量模型，OpenRouter 有 AA 单项实测 23（无代码与 Arena，故没有综合实测分），免费提供，说明显示支持 512K 上下文。综合分按低置信估算。',
-        strengths: ['免费', 'AA 23 有单项实测，比纯黑盒稍可靠', '512K 上下文'],
-        limits: ['AA 23 偏低，且只有一项实测', '仅文本输入', '轻量档复杂任务能力弱'],
-        verdict: '免费轻量备用；不要用于难题。',
-      },
-      'particle-1': {
-        intro: 'Kilo Particle-1（particle-ai/particle-1）是免费提供的轻量多模态模型，说明显示支持图片与文本输入、约 1M 上下文与多档思考强度。榜单无分项，综合分按免费轻量档估算。',
-        strengths: ['免费', '支持图片输入', '上下文约 1M'],
-        limits: ['无公开实测数据', '轻量定位，推理与代码能力未知', '输出仅文本'],
-        verdict: '免费看图/长文尝鲜可用，正式任务请选有实测的模型。',
-      },
-      'toolcall': {
-        intro: 'Kilo Toolcall（scaledown/toolcall）是 ScaleDown 的工具调用向模型，免费提供，说明显示支持约 977K 上下文、思考常开、默认 16K 输出上限。榜单无分项，综合分按免费档估算。',
-        strengths: ['免费', '专门面向工具/函数调用', '上下文约 977K'],
-        limits: ['思考常开且输出上限 16K，速度与长度受限', '无公开实测分项', '通用问答与写作能力未知'],
-        verdict: '只在搭工具调用原型时试；日常主力选通用模型。',
-      },
-      'kilo-flint': {
-        intro: 'Flint 是 Kilo Code 生态里的开源编程模型（V1.1，约 40B 量级），Kilo 渠道免费提供，支持 256K 上下文与多档思考强度。它不在公开榜单中，综合分按代码向、免费档估算。',
-        strengths: ['完全免费，适合随手编程与小脚本', '256K 上下文，能读较大文件', '支持思考档位，简单任务可关掉思考提速'],
-        limits: ['体量较小，复杂架构与长链路推理有限', '无公开实测分项，能力无法量化', '中文与世界知识一般'],
-        verdict: '免费的“随手编码助手”合格；复杂项目请用 Kimi K3.1 Pro / K3.2 Flash。',
-      },
-    }
-
-    const PROFILE_RULES = [
-      [/seedance[-_ ]?2[-_.]?5/, 'seedance-2-5'],
-      [/seedance[-_ ]?2[-_.]?0[-_ ]?fast/, 'seedance-2-0-fast'],
-      [/seedance/, 'seedance-2-0'],
-      [/qwen4[-_ ]?max|sn[-_]?qwen4/, 'qwen4-max'],
-      [/qwen3[-_.]?8[-_ ]?max/, 'qwen38-max'],
-      [/qwen3[-_.]?8[-_ ]?flash/, 'qwen38-flash'],
-      [/qwen3[-_.]?6[-_ ]?plus/, 'qwen36-plus'],
-      [/qwen3[-_.]?5/, 'qwen35'],
-      [/glm[-_ ]?5[-_.]?3[-_ ]?flashx/, 'glm-53-flashx'],
-      [/glm[-_ ]?5[-_.]?3[-_ ]?flash/, 'glm-53-flash'],
-      [/glm[-_ ]?5[-_.]?4/, 'glm-54'],
-      [/glm[-_ ]?5[-_.]?3/, 'glm-53'],
-      [/glm[-_ ]?5[-_.]?1/, 'glm-51'],
-      [/glm[-_ ]?5v/, 'glm-5v-turbo'],
-      [/glm[-_ ]?5(?![\d.])/, 'glm-5'],
-      [/glm[-_ ]?4[-_.]?7/, 'glm-47'],
-      [/deepseek[-_ ]?(?:v)?4[-_.]?1[-_ ]?flash[-_ ]?1214|sn[-_]?deepseek[-_ ]?(?:v)?4[-_.]?1[-_ ]?flash[-_ ]?1214/, 'deepseek-v41-flash'],
-      [/deepseek[-_ ]?(?:v)?4[-_.]?1[-_ ]?flash|deepseek[-_ ]?flash/, 'deepseek-v41-flash'],
-      [/deepseek[-_ ]?(?:v)?4[-_ ]?pro/, 'deepseek-v4-pro'],
-      [/deepseek[-_ ]?(?:v)?4[-_ ]?flash/, 'deepseek-v4-flash'],
-      [/deepseek[-_ ]?(?:v)?3[-_.]?1|code[-_ ]?review[-_ ]?judge/, 'deepseek-v31-terminus'],
-      [/kimi[-_ ]?k?3[-_.]?2[-_ ]?flash/, 'kimi-k32-flash'],
-      [/kimi[-_ ]?k?3[-_.]?1[-_ ]?pro/, 'kimi-k31-pro'],
-      [/kimi[-_ ]?k3(?![\d.])/, 'kimi-k3'],
-      [/kimi[-_ ]?k?2[-_.]?6/, 'kimi-k26'],
-      [/kimi[-_ ]?k?2[-_.]?5/, 'kimi-k25'],
-      [/mimo[-_ ]?v?2[-_.]?6[-_ ]?pro/, 'mimo-v26-pro'],
-      [/mimo[-_ ]?v?2[-_.]?6[-_ ]?flash/, 'mimo-v26-flash'],
-      [/(^|[^a-z0-9])minimax[-_ ]?m?4([^0-9]|$)|(^|[^a-z0-9])m4([^0-9]|$)/, 'minimax-m4'],
-      [/(^|[^a-z0-9])minimax[-_ ]?m?3[-_.]?1[-_ ]?flash|(^|[^a-z0-9])m3[-_.]?1[-_ ]?flash/, 'minimax-m31-flash'],
-      [/(^|[^a-z0-9])minimax[-_ ]?m?3([^0-9.]|$)|(^|[^a-z0-9])m3([^0-9.]|$)/, 'minimax-m3'],
-      [/minimax[-_ ]?m?2[-_.]?7/, 'minimax-m27'],
-      [/seed[-_ ]?2[-_.]?2[-_ ]?turbo/, 'doubao-seed-22-turbo'],
-      [/seed[-_ ]?2[-_.]?1[-_ ]?pro/, 'doubao-seed-21-pro'],
-      [/seed[-_ ]?2[-_.]?1[-_ ]?turbo/, 'doubao-seed-21-turbo'],
-      [/seed[-_ ]?2[-_.]?0[-_ ]?code|doubao[-_ ]?seed[-_ ]?code/, 'doubao-seed-20-code'],
-      [/doubao[-_ ]?2[-_.]?0[-_ ]?mini/, 'doubao-2-0-mini'],
-      [/spark[-_ ]?x?2[-_.]?6/, 'spark-x26'],
-      [/hy4[-_ ]?flash/, 'hy4-flash'],
-      [/hy4(?![\d.])/, 'hy4'],
-      [/nemotron[-_ ]?3[-_.]?5[-_ ]?super[-_ ]?vl/, 'nemotron-35-super-vl'],
-      [/nemotron[-_ ]?3[-_.]?5[-_ ]?lightning/, 'nemotron-35-lightning'],
-      [/nemotron[-_ ]?3[-_ ]?ultra/, 'nemotron-3-ultra'],
-      [/nemotron[-_ ]?3[-_ ]?nano[-_ ]?omni/, 'nemotron-3-nano-omni'],
-      [/muse[-_ ]?ember/, 'muse-ember-11'],
-      [/muse[-_ ]?wonder/, 'muse-wonder'],
-      [/muse[-_ ]?glimmer/, 'muse-glimmer'],
-      [/sensenova[-_ ]?6[-_.]?9/, 'sensenova-69-flash'],
-      [/sensenova[-_ ]?6[-_.]?8/, 'sensenova-68-flash-lite'],
-      [/step[-_ ]?5/, 'step-5'],
-      [/flint/, 'flint'],
-      [/big[-_ ]?pickle/, 'big-pickle'],
-      [/iceman/, 'iceman-free'],
-      [/jev[-_ ]?1[-_.]?13/, 'jev-1-13-free'],
-      [/beam[-_ ]?contributor|reflection.*beam/, 'beam-contributor'],
-      [/glyph[-_ ]?cluster/, 'glyph-cluster'],
-      [/intellect[-_ ]?4/, 'intellect-4'],
-      [/lfm[-_ ]?3|1[-_.]?7b/, 'lfm-3-1-7b'],
-      [/solar[-_ ]?mini/, 'solar-mini-45'],
-      [/particle[-_ ]?1/, 'particle-1'],
-      [/toolcall/, 'toolcall'],
-    ]
-
-    function resolveProfileKey(entry) {
-      const m = entry.model || {}
-      const nonChat = nonChatInfo(entry)
-      if (nonChat && nonChat.kind === 'router') return 'router'
-      const cleanText = s => lower(s)
-        .replace(/[·•]\s*x[\d.]+(?:\s*→\s*x?[\d.]+)?/g, '')
-        .replace(/[·•]\s*免费/g, '')
-      const variants = []
-      for (const raw of [m.id, m.name]) {
-        const text = cleanText(raw).replace(/[_\s]+/g, '-')
-        if (text) variants.push(text)
-        const norm = normModelKey(raw)
-        if (norm) variants.push(norm)
-      }
-      const hay = variants.join(' ')
-      for (const [re, key] of PROFILE_RULES) {
-        if (re.test(hay)) return key
-      }
-      return ''
-    }
-
-    function resolveProfile(entry) {
-      const key = resolveProfileKey(entry)
-      return key ? MODEL_PROFILES[key] || null : null
-    }
-
-    function familyFallbackGuide(entry) {
-      const guideKey = resolveGuideKey(entry)
-      const family = guideKey ? MODEL_GUIDES[guideKey] : null
-      const m = entry.model || {}
-      const flags = detectTierFlags(entry)
-      const free = !!entry.free
-      const name = textOf(m.name) || m.id || '未知模型'
-      const vendorName = textOf(entry.vendor && entry.vendor.name)
-        || textOf(entry.classification && entry.classification.platformName)
-        || '未知厂商'
-      const tierLabel = tierLabelOf(flags, free)
-      const tierIntro = flags.light
-        ? '这一款是轻量快速档（名称带 Flash / Mini / Lightning 等标识）：优先响应速度和低成本，复杂推理会做取舍。'
-        : flags.flagship
-          ? '这一款是旗舰档（名称带 Pro / Max / Ultra / Opus 等标识）：能力上限更高，通常更慢、更贵。'
-          : flags.reasoning
-            ? '这一款偏深度推理（名称带 R1 / Thinking / Reasoner 等标识）：先推理再作答，适合难题，等待更久。'
-            : flags.coder
-              ? '这一款偏代码（名称带 Coder / Codex 等标识）：针对编程场景做过优化。'
-              : ''
-      const strengths = []
-      const limits = []
-      if (family) {
-        strengths.push(...family.strengths)
-        limits.push(...family.limits)
-      } else {
-        strengths.push('可完成日常对话与常规任务')
-        limits.push('内置资料库暂无该型号的详细口碑，中文、代码等具体表现需要实测')
-      }
-      if (flags.light) {
-        strengths.push('响应快、单次成本低，适合高频使用')
-        limits.push('复杂推理、长链路规划或大型重构不如同系列旗舰档')
-      } else if (flags.flagship) {
-        strengths.push('系列里能力上限较高，适合难任务')
-        limits.push('响应相对慢，费用消耗更快')
-      } else if (flags.reasoning) {
-        strengths.push('更愿意分步推理，难题正确率更高')
-        limits.push('输出更长、等待更久，简单问题会显得啰嗦')
-      } else if (flags.coder) {
-        strengths.push('针对编程、代码补全与修错优化')
-        limits.push('通用写作和多模态能力可能被弱化')
-      }
-      if (free) {
-        strengths.push('免费使用，零成本试错')
-        limits.push('免费通道常有限流或排队，不适合关键任务')
-      }
-      return {
-        intro: `${family ? family.intro + ' ' : ''}「${name}」来自${vendorName}，定位为${tierLabel}。${tierIntro}`,
-        strengths: [...new Set(strengths)].slice(0, 4),
-        limits: [...new Set(limits)].slice(0, 4),
-        verdict: family ? family.verdict : `对这款模型保持“先试再用”的态度：先用一两件低风险任务（总结、改错、简单脚本）观察输出质量，再决定是否长期使用。`,
-        known: !!family,
-      }
-    }
-
-    const GUIDE_CACHE = new WeakMap()
-
-    function buildModelGuide(entry, metric) {
-      if (entry && typeof entry === 'object') {
-        const hit = GUIDE_CACHE.get(entry)
-        if (hit && hit.metric === metric) return hit.guide
-      }
-      const guide = computeModelGuide(entry, metric)
-      if (entry && typeof entry === 'object') GUIDE_CACHE.set(entry, { metric, guide })
-      return guide
-    }
-
-    function computeModelGuide(entry, metric) {
-      const m = entry.model || {}
-      const desc = typeof m.description === 'string' ? m.description : ''
-      const name = textOf(m.name) || m.id || '未知模型'
-      const vendorName = textOf(entry.vendor && entry.vendor.name)
-        || textOf(entry.classification && entry.classification.platformName)
-        || '未知厂商'
-      const profileKey = resolveProfileKey(entry)
-      const profile = profileKey ? MODEL_PROFILES[profileKey] || null : null
-      const fallback = familyFallbackGuide(entry)
-      const flags = detectTierFlags(entry)
-      const free = !!entry.free
-      const guideKey = resolveGuideKey(entry)
-      const usageFeel = usageFeelFor(profileKey, guideKey, metric, flags, free, entry)
-      const tierLabel = tierLabelOf(flags, free)
-      const effortNames = (m.reasoning && Array.isArray(m.reasoning.efforts) ? m.reasoning.efforts : [])
-        .map(level => textOf(level.name) || humanizeId(level.id))
-        .filter(Boolean)
-      const contextK = metric && metric.ctxK ? metric.ctxK : readModelContextK(entry)
-      const modalities = modalityRows(metric)
-      const facts = [
-        ['来源', entry.classification?.platformName || vendorName],
-        contextK ? ['上下文', formatContext(contextK)] : null,
-        effortNames.length ? ['推理强度', effortNames.join(' / ')] : null,
-        ['计费', free ? '免费通道' : (metric && metric.priceIn !== null ? `${formatPrice(metric.priceIn)} / ${formatPrice(metric.priceOut)} 每百万` : '按渠道计费')],
-      ].filter(Boolean)
-      const tagline = `${profile ? vendorName : (textOf(entry.vendor && entry.vendor.name) || vendorName)} · ${tierLabel}${free ? ' · 免费' : ''}`
-      return {
-        name,
-        tagline,
-        intro: profile ? profile.intro : fallback.intro,
-        strengths: profile ? profile.strengths : fallback.strengths,
-        limits: profile ? profile.limits : fallback.limits,
-        verdict: profile ? profile.verdict : fallback.verdict,
-        known: !!profile,
-        facts,
-        familyKey: guideKey,
-        modalityInfo: modalities,
-        contextK,
-        usageFeel,
-        note: profile
-          ? '评价综合公开榜单与型号定位整理，尽量不吹不黑；模型版本迭代快，请以实际体验为准。'
-          : '该型号暂无逐型号档案，以上由同系列资料与档位推断，仅供参考。',
-      }
-    }
-
-    function siblingModels(entry, metric, view, entries) {
-      if (!metric || !view) return []
-      const family = familyKeyOf(entry, resolveGuideKey(entry))
-      const seen = new Set([metric.identityKey])
-      const peers = []
-      for (const other of entries) {
-        const om = view.entryMetrics && view.entryMetrics.get(other.key)
-        if (!om || om.nonChat || !om.measured || om.identityKey === metric.identityKey) continue
-        const of = familyKeyOf(other, resolveGuideKey(other))
-        if (of !== family) continue
-        if (seen.has(om.identityKey)) continue
-        seen.add(om.identityKey)
-        peers.push({ name: other.model.name, composite: om.composite, rank: om.rank })
-      }
-      peers.sort((a, b) => b.composite - a.composite)
-      return peers.slice(0, 5)
-    }
-
-    /* ---------- Selection advisor: measured first, estimates listed separately ---------- */
-
-    const ADVISOR_SCENARIOS = [
-      {
-        key: 'balanced',
-        label: '不知道选啥，按综合最强',
-        note: '直接按实测综合分排序（AA 50% + Arena 20% + 代码 10%，Agent 暂无数据源后按已有权重重新归一）。只推荐有完整实测的模型，估算模型单列。',
-        score: m => m.measured ? m.composite : null,
-        reason: m => `综合 ${m.composite.toFixed(1)} 分 · 第 ${m.rank}/${m.measuredTotal}`,
-      },
-      {
-        key: 'coding',
-        label: '写代码 / 改 bug',
-        note: '代码分项占 55%、综合分占 45%；只推荐代码分有实测的模型。代码分来自公开 Coding Index。',
-        score: m => m.measured && m.code !== null ? m.code * 0.55 + m.composite * 0.45 : null,
-        reason: m => `代码 ${m.code}（第 ${m.codeRank}） · 综合 ${m.composite.toFixed(1)}（第 ${m.rank}）`,
-      },
-      {
-        key: 'reasoning',
-        label: '难题 / 数学推理',
-        note: 'AA 智能指数占 70%、综合分占 30%；只推荐 AA 有实测的模型。',
-        score: m => m.measured && m.aa !== null ? m.aa * 0.7 + m.composite * 0.3 : null,
-        reason: m => `AA ${m.aa}（第 ${m.aaRank}） · 综合 ${m.composite.toFixed(1)}（第 ${m.rank}）`,
-      },
-      {
-        key: 'docs',
-        label: '读长文 / 总结资料',
-        note: '综合分与上下文长度各占一半；上下文越长越适合整本书、整仓库级别的输入。',
-        score: m => {
-          if (!m.measured || !m.ctxK) return null
-          const ctxNorm = clampNumber(Math.log(Math.max(m.ctxK, 32) / 32) / Math.log(1024 / 32), 0, 1) * 100
-          return m.composite * 0.5 + ctxNorm * 0.5
-        },
-        reason: m => `综合 ${m.composite.toFixed(1)}（第 ${m.rank}） · 上下文 ${formatContext(m.ctxK)}`,
-      },
-      {
-        key: 'vision',
-        label: '看图 / 理解图片',
-        note: '只列出明确支持图片输入的模型，再按实测综合分排序；渠道声明 vision 也计入。',
-        requireImage: true,
-        score: m => m.measured ? m.composite : null,
-        reason: m => `综合 ${m.composite.toFixed(1)}（第 ${m.rank}） · 支持图片输入`,
-      },
-      {
-        key: 'cheap',
-        label: '省钱 / 高性价比',
-        note: '性价比 = 综合分 ÷ 混合价（输入 3 : 输出 1）后归一化到 0–100，并优先免费渠道。',
-        score: m => m.measured && m.valueScore !== null ? m.valueScore : null,
-        reason: m => `性价比 ${m.valueScore}${m.valueFree ? '（免费）' : ''}（第 ${m.valueRank}） · 综合 ${m.composite.toFixed(1)} · 输入 ${formatPrice(m.priceIn)} / 输出 ${formatPrice(m.priceOut)}`,
-      },
-      {
-        key: 'free',
-        label: '不花钱，只挑免费的',
-        note: '只在带“免费”标签或渠道标免费的模型里按实测综合分排序；没有实测的免费模型单列在下方。',
-        freeOnly: true,
-        score: m => m.measured ? m.composite : null,
-        reason: m => `综合 ${m.composite.toFixed(1)}（第 ${m.rank}） · 免费渠道`,
-      },
-      {
-        key: 'quick',
-        label: '日常快问快答',
-        note: '输出速度占 55%、综合分占 45%；只推荐速度有实测的模型，适合随手问两句。',
-        score: m => {
-          if (!m.measured || m.speed === null) return null
-          const speedNorm = clampNumber(m.speed / 300, 0, 1) * 100
-          return speedNorm * 0.55 + m.composite * 0.45
-        },
-        reason: m => `${Math.round(m.speed)} tok/s（第 ${m.speedRank}） · 综合 ${m.composite.toFixed(1)}（第 ${m.rank}）`,
-      },
-    ]
-
-    function entrySupportsImage(entry, metric) {
-      if (metric.channelInput && metric.channelInput.mods.includes('image')) return true
-      if (metric.orModel && metric.orModel.in.includes('image')) return true
-      const desc = lower(entry.model && entry.model.description || '')
-      return /vision|image|图片|视觉/.test(desc)
-    }
-
-    function recommendModels(entries, scenario, currentKey, view, limit = 4) {
-      if (!view || !view.entryMetrics) return { measured: [], estimated: [] }
-      const scored = []
-      const estimated = []
-      for (const entry of entries) {
-        const metric = view.entryMetrics.get(entry.key)
-        if (!metric || metric.nonChat) continue
-        if (scenario.freeOnly && !entry.free) continue
-        if (scenario.requireImage && !entrySupportsImage(entry, metric)) continue
-        if (metric.measured) {
-          const score = scenario.score(metric)
-          if (score === null || !Number.isFinite(score)) continue
-          scored.push({ entry, metric, score, reason: scenario.reason(metric) })
-        } else if (metric.estimated) {
-          estimated.push({ entry, metric, score: metric.estimate.value, reason: metric.estimate.reason })
-        }
-      }
-      const channelBonus = (item) => (item.entry.key === currentKey ? 0.6 : 0) + (item.entry.free ? 0.25 : 0)
-      scored.sort((a, b) => (b.score - a.score) || (channelBonus(b) - channelBonus(a)))
-      const seen = new Set()
-      const picked = []
-      for (const item of scored) {
-        if (seen.has(item.metric.identityKey)) continue
-        seen.add(item.metric.identityKey)
-        picked.push(item)
-        if (picked.length >= limit) break
-      }
-      estimated.sort((a, b) => b.score - a.score)
-      const estSeen = new Set(seen)
-      const estPicked = []
-      for (const item of estimated) {
-        if (estSeen.has(item.metric.identityKey)) continue
-        estSeen.add(item.metric.identityKey)
-        // Skip estimates that duplicate a model family already recommended by a measured score.
-        if (picked.some(p => familyKeyOf(p.entry, resolveGuideKey(p.entry)) === familyKeyOf(item.entry, resolveGuideKey(item.entry))
-          && lower(p.entry.model.name).replace(/[^a-z0-9]/g, '') === lower(item.entry.model.name).replace(/[^a-z0-9]/g, ''))) continue
-        estPicked.push(item)
-        if (estPicked.length >= 3) break
-      }
-      return { measured: picked, estimated: estPicked }
-    }
-
-    const GUIDE_NOTE = '评估基于厂商定位、模型档位、公开资料与常见使用体验整理，是定性参考而非精确跑分；模型版本迭代快，请以实际体验为准。'
-
-    const MODEL_GUIDES = {
-      deepseek: {
-        label: 'DeepSeek · 深度求索',
-        intro: 'DeepSeek 是深度求索推出的模型系列，靠开源权重和很低的 API 价格出圈。V3/V4 代起在数学、代码和中文长文上表现稳定，常被当作高性价比的日常主力。',
-        strengths: ['数学与逻辑推理扎实，擅长分步骤分析问题', '代码生成、改错和阅读代码的能力突出', '中文表达自然，写作、总结不僵硬', 'API 价格低，开源权重可自行部署'],
-        limits: ['以文本为主，图片理解能力弱', '官方服务高峰期容易限流或变慢', '知识截止时间较早，最新信息需要靠搜索工具补足'],
-        ratings: { reasoning: 4.6, coding: 4.5, chinese: 4.6, multimodal: 1.5, speed: 4.0, value: 4.8 },
-        verdict: '综合能力接近一线闭源模型，但成本和门槛低很多，适合写代码、改文档、做分析。如果任务强依赖图片或实时资讯，需要搭配多模态或搜索能力。',
-      },
-      zhipu: {
-        label: '智谱 AI · GLM / Z.ai',
-        intro: '智谱 AI 源自清华系团队，GLM 系列是国产大模型里迭代最勤的系列之一，覆盖闭源 API、开源权重和 Z.ai 海外版，主打中文理解与工具调用。',
-        strengths: ['中文理解、写作与知识问答稳', '函数调用 / 工具调用（Agent 场景）成熟', '开源型号丰富，价格亲民'],
-        limits: ['极限逻辑推理通常略逊于 DeepSeek 等头部', '不同 GLM 版本能力差距较大，要看具体型号', '纯文本版不支持图片，多模态需选专门的视觉版'],
-        ratings: { reasoning: 4.2, coding: 4.0, chinese: 4.5, multimodal: 2.8, speed: 4.0, value: 4.4 },
-        verdict: '务实型“全能选手”：中文和工具调用是强项，价格友好。日常办公、写报告和搭 Agent 工具链都很合适；高难度数学或算法题不如头部推理模型稳。',
-      },
-      kimi: {
-        label: '月之暗面 · Kimi',
-        intro: 'Kimi 是月之暗面（Moonshot AI）的模型系列，以长上下文和中文写作出名。K2/K3 代加强了推理与 Agent 工具调用能力，并开放了部分权重。',
-        strengths: ['长文、长对话和资料整理能力强', '中文写作自然，语气稳', '针对 Agent 工具调用做了优化'],
-        limits: ['多模态能力一般，图片理解有限', '代码能力中上，极致算法题不如专业推理模型', '热门时段容易排队或限流'],
-        ratings: { reasoning: 4.2, coding: 3.9, chinese: 4.6, multimodal: 2.4, speed: 3.8, value: 4.2 },
-        verdict: '适合“读长文 + 写中文 + 调工具”的组合任务，是处理报告、论文、合同的好选择；纯代码竞赛或重度数学推理不是它的主场。',
-      },
-      qwen: {
-        label: '阿里通义 · Qwen',
-        intro: '通义千问（Qwen）是阿里的大模型系列，开源型号从端侧小尺寸到旗舰大模型一应俱全，是国内开源生态最完整的一支。',
-        strengths: ['中英文都扎实，能力均衡、没有明显短板', 'Qwen-Coder 等代码模型口碑好', '尺寸档位多，从本地小模型到云端旗舰都有'],
-        limits: ['不同尺寸差距极大，小参数版处理复杂任务吃力', '多模态要选 VL / Omni 等专门版本', '系列型号太多，选择成本高'],
-        ratings: { reasoning: 4.2, coding: 4.3, chinese: 4.5, multimodal: 3.4, speed: 4.1, value: 4.6 },
-        verdict: '能力均衡、生态最全，适合把中文、代码和工具调用放在一起用；只要挑对尺寸档（小参数偏轻量、Max/Plus 偏强），是通用性很强的选择。',
-      },
-      doubao: {
-        label: '字节跳动 · 豆包',
-        intro: '豆包（Doubao）是字节跳动的大模型系列，背靠火山引擎，主打中文日常交互、多模态和低延迟，App 端用户量很大。',
-        strengths: ['中文口语化和日常问答自然', '响应快，视觉、语音等多模态配套全', '与字节生态结合方便'],
-        limits: ['开放权重少，第三方评测相对少', '复杂推理和长链条任务不算顶尖'],
-        ratings: { reasoning: 4.0, coding: 3.8, chinese: 4.5, multimodal: 4.0, speed: 4.3, value: 4.2 },
-        verdict: '偏“大众助手”定位：日常问答、内容创作和多模态体验顺手；硬核代码与复杂推理建议和头部推理模型配合使用。',
-      },
-      minimax: {
-        label: 'MiniMax',
-        intro: 'MiniMax 是国产大模型公司，系列模型以长上下文、推理和 Agent 能力见长，同时做语音、视频和陪伴类产品。',
-        strengths: ['长上下文与复杂指令跟随不错', '中文创意写作、角色对话自然', '多模态产品线齐全'],
-        limits: ['代码与严谨逻辑推理中上，不算最顶尖', '不同产品线命名容易混'],
-        ratings: { reasoning: 4.0, coding: 3.8, chinese: 4.3, multimodal: 3.6, speed: 3.8, value: 4.1 },
-        verdict: '适合长文本、创意写作和需要多模态配套的场景；纯工程编码或极限推理可以换更专精的模型。',
-      },
-      stepfun: {
-        label: '阶跃星辰 · StepFun',
-        intro: '阶跃星辰是国产“多模态 + 端侧”路线的代表之一，Step 系列覆盖语言、视觉、语音和图像生成。',
-        strengths: ['多模态与语音结合好', '响应速度较快', '中文理解流畅'],
-        limits: ['纯文本复杂推理和代码属于中上水平', '生态与第三方评测数量不及头部'],
-        ratings: { reasoning: 3.8, coding: 3.6, chinese: 4.2, multimodal: 3.8, speed: 4.0, value: 4.1 },
-        verdict: '偏多模态和实时交互的实用型模型，用来做语音、视觉类应用省事；纯代码和深度推理表现中规中矩。',
-      },
-      hunyuan: {
-        label: '腾讯 · 混元',
-        intro: '混元（Hunyuan）是腾讯的大模型系列，覆盖开源轻量型号（Hy 系列）到云端大模型，中文内容与腾讯生态整合较多。',
-        strengths: ['中文表达稳定，适合内容与办公场景', '有开源轻量型号，推理成本低', '微信、腾讯云生态资源多'],
-        limits: ['复杂推理和代码不是第一梯队', '开源型号偏轻量，能力上限有限'],
-        ratings: { reasoning: 3.8, coding: 3.7, chinese: 4.3, multimodal: 3.2, speed: 3.9, value: 4.1 },
-        verdict: '中文办公和内容生成够用，轻量开源版适合本地或低成本部署；需要高难度推理或编码时建议搭配其他模型。',
-      },
-      mimo: {
-        label: '小米 · MiMo',
-        intro: 'MiMo 是小米推出的模型系列，走轻量高效路线，尺寸不大，但推理与代码能力在同量级里比较能打；Flash 版本偏快速响应。',
-        strengths: ['同尺寸里推理、代码表现不错', '响应快、资源占用低', '适合端侧或高并发轻量任务'],
-        limits: ['上下文窗口和综合知识广度不如大杯模型', '多模态能力有限', '较新的系列，长期稳定性数据还不多'],
-        ratings: { reasoning: 3.7, coding: 3.8, chinese: 3.9, multimodal: 2.6, speed: 4.3, value: 4.3 },
-        verdict: '“小而快”的代表：日常问答、简单代码补全和批量小任务性价比高；复杂的多步骤推理或超大项目建议换更大模型。',
-      },
-      longcat: {
-        label: '美团 · LongCat',
-        intro: 'LongCat 是美团推出的大模型系列，主打超长上下文（可达百万 token 级）和通用对话，在免费通道里也能用到。',
-        strengths: ['超长上下文，适合整本书或大仓库级别的输入', '中文与通用对话均衡', '免费渠道可零成本试用'],
-        limits: ['视觉能力弱或不可靠（部分渠道标称支持但实际可能报错）', '生态和第三方评测较少，稳定性需实测'],
-        ratings: { reasoning: 3.7, coding: 3.6, chinese: 4.0, multimodal: 2.6, speed: 3.8, value: 4.2 },
-        verdict: '长文档处理是最大卖点；普通问答和写代码中规中矩。要喂长资料且预算有限时值得一试，做多模态任务先小测。',
-      },
-      openai: {
-        label: 'OpenAI · GPT',
-        intro: 'OpenAI 的 GPT 系列是目前综合能力最强的闭源模型之一，工具生态（函数调用、代码解释器、多模态）最成熟。',
-        strengths: ['综合能力全面，推理、代码、写作都强', '多模态、语音与工具生态成熟', '指令遵循稳定'],
-        limits: ['价格相对较高', '国内直连成本高，通常要 API 或聚合渠道', '高峰期偶尔会变慢或表现波动'],
-        ratings: { reasoning: 4.8, coding: 4.6, chinese: 4.3, multimodal: 4.5, speed: 3.9, value: 3.0 },
-        verdict: '预算充足且需要“什么都行”的稳定表现，GPT 系列是省心选择；如果只是中文日常或轻量编码，国产模型性价比更高。',
-      },
-      anthropic: {
-        label: 'Anthropic · Claude',
-        intro: 'Claude 是 Anthropic 的模型系列，在编码、长文理解和复杂指令遵循上口碑极好，很多开发者把它当作写代码的首选。',
-        strengths: ['代码生成、重构与调试能力顶尖', '长文阅读与写作细腻', '指令遵循和安全性好'],
-        limits: ['价格偏贵，订阅额度容易触顶', '部分敏感话题会更保守地拒绝', '多模态以图片理解为主，弱于 Gemini'],
-        ratings: { reasoning: 4.7, coding: 4.9, chinese: 4.3, multimodal: 4.0, speed: 3.6, value: 2.9 },
-        verdict: '重度写代码、改大项目或处理长文档时非常值得；但成本和配额要规划，日常小任务用国产模型更划算。',
-      },
-      google: {
-        label: 'Google · Gemini',
-        intro: 'Gemini 是 Google DeepMind 的多模态原生模型系列，以超大上下文窗口、图片/视频理解和快速度著称。',
-        strengths: ['原生多模态，图像、视频、文档理解强', '上下文窗口大，适合超长输入', 'Flash 档速度快、价格低'],
-        limits: ['中文表达偶有翻译腔', '复杂代码细节有时不如 Claude', '国内访问和合规门槛高'],
-        ratings: { reasoning: 4.5, coding: 4.3, chinese: 4.1, multimodal: 4.8, speed: 4.3, value: 3.9 },
-        verdict: '需要看图、看视频或一次性塞大量资料时最合适；纯中文写作或精细改代码，建议和 Claude、DeepSeek 对比着用。',
-      },
-      meta: {
-        label: 'Meta · Llama',
-        intro: 'Llama 是 Meta 的开源权重模型系列，生态庞大、可自部署，很多第三方服务都基于它微调。',
-        strengths: ['开源可自托管，数据可控、边际成本低', '社区微调版本多', '英文能力扎实'],
-        limits: ['中文与复杂推理通常不如一线闭源模型', '官方版本多模态能力有限', '需要自己准备算力'],
-        ratings: { reasoning: 3.9, coding: 3.8, chinese: 3.6, multimodal: 3.1, speed: 4.0, value: 4.4 },
-        verdict: '适合有私有化部署需求或想自己微调的团队；直接拿来当日常中文助手，体验一般不如国产或闭源模型。',
-      },
-      mistral: {
-        label: 'Mistral AI',
-        intro: 'Mistral 是欧洲的开源模型公司，模型偏“小而高效”，Mixtral 等 MoE 架构很有代表性。',
-        strengths: ['轻量高效，推理成本低', '英文和欧洲语言好', '开源协议较宽松'],
-        limits: ['中文能力明显弱于国产模型', '复杂推理和代码一般', '生态以海外为主'],
-        ratings: { reasoning: 3.8, coding: 3.7, chinese: 3.3, multimodal: 3.1, speed: 4.2, value: 4.2 },
-        verdict: '适合英文、多语言或预算敏感的轻量任务；中文场景不建议作为主力。',
-      },
-      xai: {
-        label: 'xAI · Grok',
-        intro: 'Grok 是 xAI 的模型系列，接入 X 平台实时信息，以推理能力和鲜明的个性出名。',
-        strengths: ['推理与知识面广，能用 X 平台实时信息', '响应较快', '多模态在逐步完善'],
-        limits: ['生态和工具链不如 OpenAI、Anthropic 成熟', '中文表达不如国产模型自然', '稳定性与合规政策多变'],
-        ratings: { reasoning: 4.3, coding: 4.0, chinese: 3.9, multimodal: 3.6, speed: 4.0, value: 3.5 },
-        verdict: '关注海外实时话题或 X 生态时值得用；中文写作、国内开发场景不是首选。',
-      },
-      nvidia: {
-        label: 'NVIDIA · Nemotron',
-        intro: 'Nemotron 是 NVIDIA 发布的开源模型系列，面向企业私有化与本地推理，常搭配 RTX 显卡部署。',
-        strengths: ['开源可控，方便本地部署', '英文和代码基础不错', '与 NVIDIA 推理栈适配好'],
-        limits: ['中文优化一般', '生态以英文为主', '轻量型号复杂推理有限'],
-        ratings: { reasoning: 3.7, coding: 3.6, chinese: 3.5, multimodal: 3.3, speed: 3.9, value: 4.2 },
-        verdict: '有 NVIDIA 硬件或私有部署需求时合适；直接用于中文日常办公表现一般。',
-      },
-      groq: {
-        label: 'Groq',
-        intro: 'Groq 是以 LPU 硬件提供超高速推理的服务平台，上面通常跑开源模型（如 Llama、Qwen 等），速度是最大卖点。',
-        strengths: ['响应极快，适合实时交互', '价格通常较低', '接口兼容 OpenAI 格式'],
-        limits: ['实际能力取决于所跑的模型本身', '可选模型和上下文受平台限制', '中文和多模态支持看具体模型'],
-        ratings: { reasoning: 3.7, coding: 3.6, chinese: 3.6, multimodal: 3.0, speed: 4.9, value: 4.1 },
-        verdict: '对速度敏感（如语音对话、批量生成）时体验很好；模型能力上限取决于它背后跑的那款开源模型。',
-      },
-      yi: {
-        label: '零一万物 · Yi',
-        intro: 'Yi 系列是零一万物推出的模型，早期以中英双语和开源著称，后续更新节奏放缓。',
-        strengths: ['中英双语均衡', '开源版可自行部署', '长文写作尚可'],
-        limits: ['版本更新慢，已不是第一梯队', '多模态和工具调用偏弱', '生态活跃度下降'],
-        ratings: { reasoning: 3.6, coding: 3.5, chinese: 3.9, multimodal: 2.4, speed: 4.0, value: 4.0 },
-        verdict: '老牌的“够用型”模型，已有部署可以继续用；新项目建议优先考虑更新更活跃的系列。',
-      },
-      flint: {
-        label: 'Flint · Kilo 生态',
-        intro: 'Flint 是 Kilo Code（开源 AI 编程工具）生态里提供的模型，常见为 40B 量级的免费版本，定位偏代码与通用对话。',
-        strengths: ['代码补全、解释和小范围改错较顺手', '免费可用，成本低', '响应较快'],
-        limits: ['40B 级体量，复杂架构设计和长链条推理能力有限', '中文和世界知识一般', '生态较新，第三方评测少'],
-        ratings: { reasoning: 3.4, coding: 3.7, chinese: 3.0, multimodal: 1.3, speed: 4.1, value: 4.4 },
-        verdict: '作为免费用用的“随手编码助手”合格，适合小脚本、小改动和代码解释；复杂项目仍需换更大的模型。',
-      },
-      muse: {
-        label: 'Muse · 实验向轻量模型',
-        intro: 'Muse 是免费通道里的实验 / 轻量模型代号，公开资料很少，定位偏快速对话。',
-        strengths: ['响应轻快', '免费使用'],
-        limits: ['公开评测与文档少', '复杂任务能力未知'],
-        ratings: { reasoning: 3.5, coding: 3.6, chinese: 3.5, multimodal: 2.0, speed: 4.0, value: 4.2 },
-        verdict: '当作“尝鲜型”模型更合适：简单对话可以，重要任务建议选择资料透明的主流模型。',
-      },
-    }
-
-    /* ---------- Concise real-world usage feel: curated first, evidence-based inference for the rest ---------- */
-
-    const FEEL_UPDATED = '2026-12'
-    const FEEL_LEVELS = {
-      high: { label: '多源印证', evidence: '官方 / 榜单 / 社区口碑' },
-      mid: { label: '有依据推断', evidence: '官方资料 / 榜单 / 同系列口碑' },
-      infer: { label: '推断', evidence: '官方规格 / 同系列资料' },
-      limited: { label: '资料有限', evidence: '公开规格' },
-      rules: { label: '榜单 + 官方资料' },
-      product: { label: '产品机制' },
-    }
-
-    const USAGE_FEELS = {
-      'deepseek-v41-flash': {
-        feel: '便宜、快、上下文大，读长文、整理资料、改小脚本很顺手，是典型的高频主力替补；难题容易答得浅，长链路任务别硬撑。',
-        bestFor: '日常问答、长文档总结、脚本与代码小改',
-        avoid: '高难度推理、复杂重构和多步 Agent 任务',
-        level: 'high',
-      },
-      'deepseek-v4-pro': {
-        feel: '同代旗舰，复杂任务和 Agent 编程更有底气，输出比 Flash 慢一些；实测分项不全，实际强度建议自己拿难题验一下。',
-        bestFor: '复杂代码、Agent 编程、质量优先任务',
-        avoid: '高频简单问答（成本与速度不划算）',
-        level: 'mid',
-        evidence: '官方定位 / Arena / 同系列资料',
-      },
-      'deepseek-v4-flash': {
-        feel: '上一代轻量档，低价渠道下当零成本替补很合适；简单问答和格式整理够用，复杂任务容易漏条件。',
-        bestFor: '简单问答、批量文本整理、低风险试错',
-        avoid: '正式工作、复杂推理与长代码',
-        level: 'mid',
-        evidence: '官方定位 / 同系列推断',
-      },
-      'deepseek-v31-terminus': {
-        feel: '老一代通用模型，代码阅读和评审场景还稳，接口成熟；作为日常主力已经明显偏旧。',
-        bestFor: '代码评审裁判、固定批量检查',
-        avoid: '日常主力、复杂推理与多模态',
-        level: 'mid',
-        evidence: '官方定位 / 渠道用途',
-      },
-      'kimi-k32-flash': {
-        feel: '轻量档里少见的强代码与推理，价格低、支持图片和 1M 上下文，写代码和改文档都很能打；免费通道容易排队，极限难题仍差一档。',
-        bestFor: '日常写代码、改文档、长上下文问答',
-        avoid: '超难推理、对可用性要求极高的关键任务',
-        level: 'high',
-      },
-      'kimi-k31-pro': {
-        feel: '国产里硬实力和数据都靠前，复杂代码、长文分析稳；速度慢、价格比 Flash 贵不少，适合高价值任务而不是高频聊天。',
-        bestFor: '复杂代码、长文分析、质量优先任务',
-        avoid: '高频日常问答、预算敏感场景',
-        level: 'high',
-      },
-      'kimi-k3': {
-        feel: '对话和中文写作体验讨喜，长文能力继承 Kimi 优势；实测分项缺失、价格偏贵且速度一般，选型时不如 K3.1 Pro / K3.2 Flash 确定。',
-        bestFor: '中文长文写作、对话体验',
-        avoid: '需要可核对硬指标的选型、重度高频调用',
-        level: 'mid',
-        evidence: '官方定位 / Arena',
-      },
-      'kimi-k26': {
-        feel: '上一代 Kimi，中文长文底子还在，也能读图；推理和代码已落后于 K3 系，新任务没必要优先。',
-        bestFor: '已有配置下的中文长文、轻度看图',
-        avoid: '新项目选型、复杂代码与推理',
-        level: 'infer',
-        evidence: '官方资料 / 历史口碑',
-      },
-      'kimi-k25': {
-        feel: '偏老的多模态 Kimi，截图和文档照片能看，中文写作仍可用；推理、代码和速度都不占优，只适合当备选。',
-        bestFor: '需要图片输入且不想换渠道的中文任务',
-        avoid: '复杂推理、代码和追求效率的场景',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'glm-54': {
-        feel: '中文、工具调用和日常开发都稳，支持图片/视频和百万级上下文，响应也顺；综合实力离头部还有距离，价格不算便宜。',
-        bestFor: '中文办公、工具调用、日常开发',
-        avoid: '追求极限推理或极致性价比',
-        level: 'high',
-      },
-      'glm-53': {
-        feel: '文本对话很讨喜，Arena 偏好分高，中文交流顺；只支持纯文本、价格偏高，综合排名有数据缺失水分。',
-        bestFor: '高质量中文对话、文本写作',
-        avoid: '看图、多模态、追求硬核推理',
-        level: 'mid',
-        evidence: '榜单（Arena）/ 官方资料',
-      },
-      'glm-53-flash': {
-        feel: '便宜、能看图/视频、上下文长，日常聊天和资料整理顺滑；复杂推理和代码偏弱，速度也一般，适合预算敏感用户。',
-        bestFor: '中文对话、资料整理、轻量多模态',
-        avoid: '复杂推理、难题、重度代码',
-        level: 'high',
-      },
-      'glm-53-flashx': {
-        feel: '轻量便宜、支持看图，想低成本用多模态可以试；缺少实测数据，稳定性和复杂任务能力未知，别当主力。',
-        bestFor: '低成本轻量看图、日常问答',
-        avoid: '主力使用、复杂任务与关键决策',
-        level: 'infer',
-        evidence: '官方定位 / 同系列推断',
-      },
-      'glm-51': {
-        feel: '老一代 GLM，对话底子还在，速度不慢；缺硬分项、价格接近新旗舰，新任务直接看 5.4 / 5.3 更合适。',
-        bestFor: '已有配置下的中文问答、工具调用',
-        avoid: '新项目选型、性价比敏感场景',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'glm-5': {
-        feel: '更老的 GLM，中文理解和基础对话还能用，速度尚可；推理和代码偏弱，同价位有更新选择。',
-        bestFor: '低成本中文文本备用',
-        avoid: '复杂推理、代码、新任务首选',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'glm-47': {
-        feel: '低价文本备用，中文问答写作还能应付；不支持图片，推理和代码明显落后，对能力有要求就别用。',
-        bestFor: '低成本纯文本问答、简单写作',
-        avoid: '图片、复杂推理、代码',
-        level: 'infer',
-        evidence: '官方资料 / 历史定位',
-      },
-      'glm-5v-turbo': {
-        feel: '专攻图片和视频理解的视觉模型，看截图、图表、视频内容合适，响应较快；纯文本推理和代码不是它的事。',
-        bestFor: '图片/视频理解、截图与图表分析',
-        avoid: '纯文本推理、代码、通用主力',
-        level: 'mid',
-        evidence: '官方定位 / 同系列口碑',
-      },
-      'qwen4-max': {
-        feel: '国产旗舰里硬实力靠前，中英文均衡，代码和图片/视频都支持，约 1M 上下文；价格不低，综合分数据不完整。',
-        bestFor: '多模态通用任务、复杂代码、长文',
-        avoid: '预算极敏感、只需要简单问答',
-        level: 'high',
-        evidence: '榜单 / 官方资料',
-      },
-      'qwen38-max': {
-        feel: '上一代 Qwen 旗舰，对话偏好和中文知识面不错，长上下文与多模态有基础；价格更高、速度更慢，新任务优先 Qwen4-Max。',
-        bestFor: '已有渠道下的中文长文、多模态任务',
-        avoid: '新任务首选、追求性价比与速度',
-        level: 'mid',
-        evidence: '榜单（Arena）/ 官方资料',
-      },
-      'qwen38-flash': {
-        feel: '便宜、支持图片/视频和长上下文，中文基础稳；缺实测分、复杂任务会吃力，适合低风险轻任务。',
-        bestFor: '低成本中文问答、轻量多模态',
-        avoid: '复杂推理、代码、关键任务',
-        level: 'infer',
-        evidence: '官方定位 / 同系列推断',
-      },
-      'qwen36-plus': {
-        feel: '中杯均衡型，中文问答稳、看图看视频、价格便宜；代际较旧且无实测，复杂任务上限有限。',
-        bestFor: '低成本中文通用问答、轻量多模态',
-        avoid: '高强度主力、复杂推理与代码',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'qwen35': {
-        feel: '老一代 Qwen，便宜且支持多模态输入，中文基础可用；推理和代码落后，只适合当替补。',
-        bestFor: '低成本中文基础问答',
-        avoid: '复杂任务、新任务主力',
-        level: 'infer',
-        evidence: '官方资料 / 历史定位',
-      },
-      'mimo-v26-pro': {
-        feel: '价格低、多模态齐全（图/音/视频）、约 1M 上下文，日常聊天和写作很顺手；硬推理和复杂代码偏弱，速度也偏慢。',
-        bestFor: '低价多模态问答、日常聊天与写作',
-        avoid: '硬核代码、数学推理、长链路 Agent',
-        level: 'high',
-        evidence: '榜单 / 官方资料',
-      },
-      'mimo-v26-flash': {
-        feel: '价格极低甚至免费，能看音频/视频/图片，基础对话可用；速度偏慢，复杂任务能力弱，只适合轻量问答。',
-        bestFor: '零成本轻量多模态问答',
-        avoid: '复杂代码、推理、重要决策',
-        level: 'mid',
-        evidence: '榜单（Arena）/ 官方资料',
-      },
-      'minimax-m4': {
-        feel: '国产旗舰里性价比很突出，硬分接近 Kimi K3.1 Pro，支持图/视频、速度约 91 tok/s，价格更低；对话偏好稍弱，Agent 实测有限。',
-        bestFor: '写代码、通用分析、性价比旗舰',
-        avoid: '极度看重对话偏好或 Agent 实测',
-        level: 'high',
-      },
-      'minimax-m31-flash': {
-        feel: '便宜、快、支持图/视频和约 1M 上下文；核心实测缺失，同价位 Kimi K3.2 Flash 更确定，适合已有稳定渠道时备用。',
-        bestFor: '低成本轻量多模态、快速问答',
-        avoid: '关键任务、需要硬指标支撑的选型',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'minimax-m3': {
-        feel: '上一代 MiniMax，响应快、便宜、支持多模态；对话偏好与复杂任务偏弱，新选择优先 M4。',
-        bestFor: '快速轻任务、低成本多模态问答',
-        avoid: '复杂推理、代码、新任务主力',
-        level: 'infer',
-        evidence: '榜单 / 官方资料',
-      },
-      'minimax-m27': {
-        feel: '老一代 MiniMax，低价文本备用，响应较快；不支持图片，推理和代码弱。',
-        bestFor: '低成本文本问答备用',
-        avoid: '图片、复杂任务、主力使用',
-        level: 'infer',
-        evidence: '官方资料 / 历史定位',
-      },
-      'doubao-2-0-mini': {
-        feel: '豆包中文口语化好、响应快，适合零成本日常问答；没有实测分，复杂推理和代码吃力。',
-        bestFor: '日常中文问答、简单高频任务',
-        avoid: '代码、严肃分析、复杂推理',
-        level: 'infer',
-        evidence: '官方定位 / 豆包系口碑',
-      },
-      'doubao-seed-20-code': {
-        feel: '面向代码生成和修复的专精模型，写小项目、补全改错成本低；无公开实测，复杂架构和多模态能力未知。',
-        bestFor: '低成本代码补全、小项目、改错',
-        avoid: '复杂跨文件重构、通用写作、多模态',
-        level: 'infer',
-        evidence: '官方定位 / 渠道资料',
-      },
-      'doubao-seed-21-pro': {
-        feel: '豆包 Seed 系旗舰，中文表达和日常任务体验好，工具生态完整；缺公开硬分，硬核代码和数学能力要自己实测。',
-        bestFor: '豆包生态、中文任务、综合日常使用',
-        avoid: '需要硬指标保证的代码/数学难题',
-        level: 'infer',
-        evidence: '官方定位 / 生态资料',
-      },
-      'doubao-seed-21-turbo': {
-        feel: '响应快、支持图/视频，中文交互自然；无实测分且轻量档硬推理与代码有限，适合日常快速问答。',
-        bestFor: '快速中文问答、轻量多模态',
-        avoid: '复杂推理、长代码、关键任务',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'doubao-seed-22-turbo': {
-        feel: '较新的豆包轻量档，中文问答和改写顺手，渠道倍率低；缺实测分，复杂推理和长代码弱。',
-        bestFor: '低成本中文问答、改写、轻任务',
-        avoid: '复杂推理、长代码、质量优先任务',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'spark-x26': {
-        feel: '讯飞星火轻量档，速度和成本友好，中文日常对话可用；资料少、能力上限低，只当随手备用。',
-        bestFor: '轻量中文问答、低风险简单任务',
-        avoid: '正式任务、复杂推理与代码',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'hy4': {
-        feel: '混元上一代通用模型，AA 32 / 代码 38 在中档里可核对，价格不高、能看图；同价位 Kimi K3.2 Flash 更强更便宜，除非偏好混元渠道。',
-        bestFor: '混元渠道下的中文通用问答、轻量看图',
-        avoid: '高性价比选型、难题与复杂代码',
-        level: 'high',
-        evidence: '榜单 / 官方资料',
-      },
-      'hy4-flash': {
-        feel: '混元轻量档，成本低、中文对话基础可用；AA 22 偏低且数据少，适合当低成本备用而非主力。',
-        bestFor: '低成本中文轻任务',
-        avoid: '主力使用、代码与复杂推理',
-        level: 'mid',
-        evidence: '榜单（AA）/ 官方资料',
-      },
-      'nemotron-35-super-vl': {
-        feel: '速度极快、价格极低/免费、能看图看视频，还开源可私有化；智能水平偏低，适合批量简单视觉任务。',
-        bestFor: '批量简单视觉识别、私有化部署、高速轻任务',
-        avoid: '复杂推理、数学、严肃代码',
-        level: 'high',
-        evidence: '榜单 / 开源资料',
-      },
-      'nemotron-35-lightning': {
-        feel: '几乎免费、速度取向的极轻模型，只适合简单文本处理；能力未知且不支持图片。',
-        bestFor: '极低成本简单文本处理',
-        avoid: '难题、代码、多模态',
-        level: 'infer',
-        evidence: '官方资料 / 同系列推断',
-      },
-      'nemotron-3-ultra': {
-        feel: '参数大、开源可私有化、上下文长且可免费使用；但 Arena 偏低、缺硬分，属于“大杯但表现待验证”。',
-        bestFor: '开源私有化、长上下文试水',
-        avoid: '需要硬指标保证的主力任务',
-        level: 'mid',
-        evidence: '榜单（Arena）/ 官方资料',
-      },
-      'nemotron-3-nano-omni': {
-        feel: '免费开源的小型全模态模型，能看音频/图片/视频，简单多模态问答够用；知识与复杂推理有限。',
-        bestFor: '免费/私有化的简单多模态问答',
-        avoid: '复杂任务、严肃代码、知识密集任务',
-        level: 'infer',
-        evidence: '官方资料 / 开源资料',
-      },
-      'muse-ember-11': {
-        feel: '轻量档里 AA 37 / 代码 42 很能打，价格低、速度约 283 tok/s，模态齐全；免费渠道有地区限制，Arena 数据缺失。',
-        bestFor: '高性价比轻量主力、多模态日常任务',
-        avoid: '对可用性和地区稳定性要求高的关键任务',
-        level: 'high',
-        evidence: '榜单 / 官方资料',
-      },
-      'sensenova-69-flash': {
-        feel: '商汤 Flash 轻量模型，免费渠道零成本，中文对话和日常问答顺；没有实测分，推理和代码有限。',
-        bestFor: '免费中文日常问答、轻任务',
-        avoid: '复杂推理、代码、关键任务',
-        level: 'infer',
-        evidence: '官方资料 / 免费渠道信息',
-      },
-      'sensenova-68-flash-lite': {
-        feel: '超轻量免费模型，响应快，只适合简单中文对话；能力上限低，复杂任务不要用。',
-        bestFor: '零成本简单中文问答',
-        avoid: '任何复杂或正式任务',
-        level: 'infer',
-        evidence: '官方资料 / 渠道信息',
-      },
-      'step-5': {
-        feel: '阶跃星辰均衡型，AA 36 / 代码 43、速度约 165 tok/s、支持图片/视频和长上下文；对话偏好和稳定性一般，离国产头部还有差距。',
-        bestFor: '快速通用问答、轻中度代码、多模态',
-        avoid: '高难推理、对对话体验要求高的场景',
-        level: 'high',
-        evidence: '榜单 / 官方资料',
-      },
-      'flint': {
-        feel: '免费的随手编码助手，256K 上下文、可调思考档位；体量小，复杂架构和长链路推理有限，中文知识一般。',
-        bestFor: '免费写小脚本、代码问答、读中等文件',
-        avoid: '复杂项目架构、长链路推理、中文长文',
-        level: 'mid',
-        evidence: '官方资料 / 免费渠道信息',
-      },
-      'muse-wonder': {
-        feel: '对话和写作体验顶尖（Arena 1513.8），AA 40 / 代码 46，多模态齐全；价格偏贵，综合实力仍低于顶级旗舰。',
-        bestFor: '高质量对话、写作、多模态创作',
-        avoid: '预算敏感、追求最高综合硬分',
-        level: 'high',
-      },
-      'muse-glimmer': {
-        feel: '低价轻量多模态模型，分项完整、能看图/视频；AA 31 / 代码 36 偏低，速度一般，属于普通备用档。',
-        bestFor: '低成本轻量看图、普通问答',
-        avoid: '复杂推理、代码、主力使用',
-        level: 'mid',
-        evidence: '榜单 / 官方资料',
-      },
-      'router': {
-        feel: '自动路由省心，不用自己选型号；但每次实际模型可能不同，结果不可复现，重要任务很难判断和追责。',
-        bestFor: '完全不想选型、结果不重要的随手提问',
-        avoid: '代码、长文、关键任务、需要可复现结果',
-        level: 'product',
-      },
-      'seedance-2-0': {
-        feel: '文生/图生视频能力不错，适合短片与素材生成；不是聊天模型，成本高、耗时久，合规和版权要自己把关。',
-        bestFor: '短视频、图生视频、素材生成',
-        avoid: '文本问答、代码、分析',
-        level: 'mid',
-        evidence: '官方资料 / 渠道信息',
-      },
-      'seedance-2-0-fast': {
-        feel: '视频生成快速预览档，出片快、成本低，适合先试提示词；画质细节弱于标准版，仍比文本模型慢很多。',
-        bestFor: '提示词快速试错、草稿预览',
-        avoid: '正式成片、高质量细节要求',
-        level: 'mid',
-        evidence: '官方资料 / 渠道信息',
-      },
-      'seedance-2-5': {
-        feel: '新一代视频生成，画质和运动一致性更好，适合正式成片；成本和耗时长，非对话模型。',
-        bestFor: '正式成片、广告素材',
-        avoid: '日常文本问答、代码、低成本草稿',
-        level: 'mid',
-        evidence: '官方资料 / 渠道信息',
-      },
-      'big-pickle': {
-        feel: '完全免费、能看图、256K 上下文，还能调思考预算；身份与能力不透明、无实测，免费通道稳定性未知，只适合尝鲜。',
-        bestFor: '零成本尝鲜、简单看图问答',
-        avoid: '正式任务、需要可信来源与稳定性的场景',
-        level: 'infer',
-        evidence: '官方资料 / 免费渠道信息',
-      },
-      'iceman-free': {
-        feel: '免费、256K 上下文、可调思考预算，但只支持文本且身份不明、无实测；适合零成本简单任务。',
-        bestFor: '零成本简单文本处理',
-        avoid: '正式任务、图片、需要可靠结果',
-        level: 'infer',
-        evidence: '免费渠道信息',
-      },
-      'jev-1-13-free': {
-        feel: '免费、能看图、响应轻快；上下文仅约 63K，身份与能力不透明，只适合短问答尝鲜。',
-        bestFor: '免费短问答、轻量看图',
-        avoid: '长文、正式任务、可靠结果',
-        level: 'infer',
-        evidence: '免费渠道信息',
-      },
-      'beam-contributor': {
-        feel: '约 1M 上下文、免费、可调思考强度，适合长文本摘要试水；无实测、仅文本、背景资料少，稳定性未知。',
-        bestFor: '免费长文本摘要、轻量尝试',
-        avoid: '重要任务、图片、需要可验证能力',
-        level: 'infer',
-        evidence: '免费渠道信息 / 官方规格',
-      },
-      'glyph-cluster': {
-        feel: '免费试用、250K 上下文、多档思考强度；匿名模型能力无法验证，且可能随时下线，只适合尝鲜。',
-        bestFor: '尝鲜体验、简单文本问答',
-        avoid: '正式任务、长期依赖',
-        level: 'infer',
-        evidence: '免费渠道信息',
-      },
-      'intellect-4': {
-        feel: '免费开源、约 1M 上下文、可调思考档位，长文处理可以试；缺实测、仅文本，推理和代码水平未知。',
-        bestFor: '长文试水、开源/免费探索',
-        avoid: '需要可靠能力保证的代码与推理',
-        level: 'infer',
-        evidence: '官方资料 / 开源信息',
-      },
-      'lfm-3-1-7b': {
-        feel: '1.7B 极轻模型，可端侧运行、免费、256K 上下文；知识、推理和代码都很有限，只适合演示或极简单任务。',
-        bestFor: '端侧演示、极简单文本任务',
-        avoid: '正式工作、知识问答、代码',
-        level: 'infer',
-        evidence: '官方资料 / 开源规格',
-      },
-      'solar-mini-45': {
-        feel: '免费轻量模型，AA 23 有单项实测、512K 上下文；只有文本、能力偏低，适合免费备用。',
-        bestFor: '免费轻量文本问答',
-        avoid: '难题、代码、多模态',
-        level: 'mid',
-        evidence: '榜单（AA）/ 官方资料',
-      },
-      'particle-1': {
-        feel: '免费、能看图、约 1M 上下文，适合免费看图与长文本尝鲜；无实测、轻量定位，推理和代码未知。',
-        bestFor: '免费看图、长文轻量试水',
-        avoid: '正式任务、复杂推理与代码',
-        level: 'infer',
-        evidence: '官方资料 / 免费渠道信息',
-      },
-      'toolcall': {
-        feel: '专门面向工具/函数调用的免费模型，约 977K 上下文；思考常开、输出上限 16K，通用问答和写作能力未知，只适合工具调用原型。',
-        bestFor: '工具调用原型、函数调用实验',
-        avoid: '日常聊天、写作、长输出任务',
-        level: 'mid',
-        evidence: '官方定位 / 渠道资料',
-      },
-      'kilo-flint': {
-        feel: '完全免费的随手编程助手，256K 上下文、可调思考档位；体量小，复杂架构和长链路推理有限。',
-        bestFor: '免费写脚本、代码问答、读中等文件',
-        avoid: '复杂项目架构、长链路推理',
-        level: 'mid',
-        evidence: '官方资料 / 免费渠道信息',
-      },
-    }
-
-    const FEEL_RULES = [
-      {
-        re: /(^|[^a-z0-9])hy[._-]?4[._-]?1[._-]?flash([^a-z0-9]|$)|hunyuan[^a-z0-9]*4[._-]?1[^a-z0-9]*flash/,
-        data: {
-          feel: '倾向执行型选手：办公文件、网页操作、多步电脑任务很积极，能自己往下推进；但语言组织和长对话一致性较弱，容易答得急、前后对不上。',
-          bestFor: '电脑操作、PPT/Word/表格编辑、多步自动化任务',
-          avoid: '长对话讨论、严谨写作、需要反复推敲的方案',
-          level: 'mid',
-          evidence: '官方发布 / 实测报道 / 社区反馈',
-        },
-      },
-    ]
-
-    const FAMILY_FEELS = {
-      deepseek: { feel: '长文、代码和中文表达稳，价格低，是很多人的日常主力；高峰期偶尔限流，难题上限不如海外顶级旗舰', bestFor: '写代码、改文档、长文分析', avoid: '强依赖图片或实时资讯的任务' },
-      zhipu: { feel: '中文理解、写作和工具调用顺手，价格友好；极限推理通常略逊于头部，版本间差距较大', bestFor: '中文办公、报告撰写、Agent 工具链', avoid: '高难数学或算法题、需要强视觉的任务' },
-      kimi: { feel: '长文阅读、中文写作和 Agent 工具调用是主场；多模态一般，热门时段可能排队', bestFor: '长文资料整理、中文写作、调工具', avoid: '极限代码竞赛、重度看图任务' },
-      qwen: { feel: '中英文均衡、尺寸档位全，代码和工具调用都有底子；不同尺寸差距大，看具体型号再选', bestFor: '中文通用问答、代码、轻量多模态', avoid: '拿小参数版硬扛复杂任务' },
-      doubao: { feel: '中文口语化和日常问答自然，响应快、多模态配套全；复杂推理和长链条任务不算顶尖', bestFor: '中文日常助手、内容创作、多模态体验', avoid: '硬核代码、复杂推理与长链路 Agent' },
-      minimax: { feel: '长上下文、创意写作和 Agent 能力不错，多模态产品线全；代码和严谨推理中上，不算最顶尖', bestFor: '长文本、创意写作、多模态配套', avoid: '纯工程编码、极限推理' },
-      stepfun: { feel: '多模态和实时交互顺手，中文理解流畅、响应较快；纯文本复杂推理和代码中规中矩', bestFor: '语音/视觉交互、中文实时问答', avoid: '深度推理、大型代码工程' },
-      hunyuan: { feel: '中文办公和内容生成稳，轻量开源型号成本低；复杂推理和代码不是第一梯队，不同型号取向差异大', bestFor: '中文办公、内容生成、低成本部署', avoid: '高难推理、复杂编码任务' },
-      mimo: { feel: '同尺寸里推理和代码比较能打，响应快、资源占用低；上下文和知识广度不如大杯，多模态有限', bestFor: '端侧、高并发轻任务、日常问答', avoid: '超大项目、复杂多步推理' },
-      longcat: { feel: '超长上下文是最大卖点，中文和通用对话均衡；视觉较弱，生态和评测少，稳定性要实测', bestFor: '整本书/大仓库级长文处理', avoid: '多模态、需要成熟生态保障的任务' },
-      openai: { feel: '综合能力全面，推理、代码、写作和多模态都成熟，指令跟随稳；价格相对高，偶尔会波动', bestFor: '质量优先的通用任务、复杂工程与多模态', avoid: '预算极紧、只需要中文轻量问答' },
-      anthropic: { feel: '代码、长文写作和指令遵循口碑突出，风格细腻稳健；价格偏高，部分场景速度一般', bestFor: '复杂代码、长文写作、严谨分析', avoid: '追求极低价或极速响应' },
-      google: { feel: '原生多模态和超长上下文强，看图文、视频和整仓资料顺手；不同档位能力差距大，旗舰偏贵', bestFor: '多模态理解、超长输入、通用复杂任务', avoid: '预算敏感、只看纯文本轻任务' },
-      meta: { feel: '开源可自托管、社区微调多，英文和代码基础扎实；中文和部分专业任务不如闭源头部', bestFor: '开源私有化、英文任务、社区生态', avoid: '强中文办公、需要开箱即用的顶尖中文体验' },
-      mistral: { feel: '轻量高效、推理成本低，英文和欧洲语言好，接口兼容性好；中文与超难任务不是强项', bestFor: '低成本英文任务、批量处理、轻量部署', avoid: '中文长文、极限推理' },
-      xai: { feel: '推理与知识面广，能结合 X 平台实时信息，响应较快；多模态还在完善，中文表现不如国产头部稳', bestFor: '实时资讯、通用推理、英文问答', avoid: '强中文写作、复杂多模态任务' },
-      nvidia: { feel: '开源可控、方便本地部署，英文和代码基础不错，与 NVIDIA 推理栈适配好；智能上限和中文一般', bestFor: '本地/私有化部署、批量轻任务、英文问答', avoid: '高难推理、中文写作' },
-      groq: { feel: '响应极快、价格低，适合实时交互和高吞吐批量调用；模型能力取决于具体型号，复杂任务上限有限', bestFor: '实时交互、低延迟批量任务', avoid: '需要深度思考的高难任务' },
-      yi: { feel: '中英双语均衡、开源可自部署，长文写作尚可；生态和更新节奏弱于一线大厂', bestFor: '双语问答、开源部署、长文写作', avoid: '追求最新旗舰能力与完善工具生态' },
-      flint: { feel: '免费的随手编码助手，响应快、成本为零；体量小，复杂架构和长链路推理有限', bestFor: '小脚本、代码解释、轻量改错', avoid: '复杂项目架构、长链路推理' },
-      muse: { feel: '偏实验向的轻量模型，响应轻快、免费尝鲜；公开资料少，复杂任务能力不确定', bestFor: '简单对话、尝鲜试用', avoid: '重要任务、复杂推理与代码' },
-    }
-
-    function feelLevelInfo(level) {
-      return FEEL_LEVELS[level] || FEEL_LEVELS.infer
-    }
-
-    function inferredUsageFeel(guideKey, metric, flags, free) {
-      const fam = FAMILY_FEELS[guideKey] || null
-      const signals = []
-      if (flags.light) signals.push('实际用起来响应快、成本低，适合高频轻任务，复杂推理和长代码容易力不从心')
-      else if (flags.flagship) signals.push('能力上限偏高，适合难题和质量优先任务，代价是更慢、更贵')
-      else if (flags.reasoning) signals.push('更愿意分步推理，难题更稳，但输出偏长、简单问题会显得啰嗦')
-      else if (flags.coder) signals.push('针对代码补全、改错和生成做过优化，通用写作和多模态可能弱一些')
-      else if (metric && metric.measured && metric.composite !== null && metric.composite >= 48) signals.push('综合实测处在第一梯队，复杂任务更有底气')
-      else if (metric && metric.measured && metric.composite !== null && metric.composite >= 34) signals.push('综合实测属于日常够用的一档')
-      else if (metric && metric.aa !== null && metric.aa < 25) signals.push('实测智能指数偏低，适合简单任务而非硬推理')
-      else if (metric && metric.speed !== null && metric.speed >= 150) signals.push('响应速度是明显优点，适合高频调用')
-      if (metric && metric.code !== null && metric.code >= 45) signals.push('代码分项突出，写代码和改错是强项')
-      if (metric && metric.ctxK && metric.ctxK >= 500) signals.push('长上下文适合整本书或大仓库级别的输入')
-      if (free && !signals.some(s => s.includes('免费'))) signals.push('免费通道零成本，但可能限流或排队')
-      if (!fam && (metric == null || !metric.orModel)) {
-        return {
-          feel: '公开资料较少，暂时只能确认它是一款常规对话模型；具体强弱和稳定性建议先用低风险任务实测。',
-          bestFor: '低风险日常问答与简单文本处理',
-          avoid: '关键任务、复杂推理、代码与多模态',
-          level: 'limited',
-          levelLabel: feelLevelInfo('limited').label,
-          evidence: '公开规格',
-          updated: FEEL_UPDATED,
-        }
-      }
-      const base = fam ? fam.feel : '公开资料较少，只能按通用模型看待'
-      const extra = signals.filter(s => !base.includes(s)).slice(0, 1).join('；')
-      let bestFor = fam ? fam.bestFor : '日常问答与简单文本任务'
-      let avoid = fam ? fam.avoid : '关键任务、复杂推理与代码'
-      if (flags.light && !bestFor.includes('轻')) bestFor += '、轻量高频调用'
-      if (flags.flagship && !bestFor.includes('难')) bestFor += '、复杂与质量优先任务'
-      if (flags.reasoning && !bestFor.includes('推理')) bestFor += '、分步推理难题'
-      if (flags.coder && !bestFor.includes('代码')) bestFor += '、代码补全与改错'
-      if (flags.light) avoid += '；复杂推理与长代码'
-      if (flags.flagship) avoid += '；高频简单问答（慢且贵）'
-      if (flags.reasoning) avoid += '；简单问题（输出偏长）'
-      return {
-        feel: `${base}${extra ? '；' + extra : ''}。`,
-        bestFor,
-        avoid,
-        level: fam ? 'infer' : 'limited',
-        levelLabel: feelLevelInfo(fam ? 'infer' : 'limited').label,
-        evidence: fam ? '官方规格 / 同系列资料' : '公开规格',
-        updated: FEEL_UPDATED,
-      }
-    }
-
-    function usageFeelFor(profileKey, guideKey, metric, flags, free, entry) {
-      let item = profileKey && USAGE_FEELS[profileKey] ? USAGE_FEELS[profileKey] : null
-      if (!item) {
-        const m = (entry && entry.model) || {}
-        const hay = lower([m.id, m.name, profileKey || '', guideKey || ''].filter(Boolean).join(' '))
-        for (const rule of FEEL_RULES) {
-          if (rule.re.test(hay)) { item = rule.data; break }
-        }
-      }
-      if (!item) return inferredUsageFeel(guideKey, metric, flags, free)
-      const info = feelLevelInfo(item.level || 'mid')
-      return {
-        feel: item.feel,
-        bestFor: item.bestFor || '',
-        avoid: item.avoid || '',
-        level: item.level || 'mid',
-        levelLabel: info.label || '有依据推断',
-        evidence: item.evidence || info.evidence || '官方资料 / 榜单',
-        updated: FEEL_UPDATED,
-      }
-    }
-
-    const GUIDE_ALIASES = {
-      kilo: 'flint',
-      kilocode: 'flint',
-      'zero-one': 'yi',
-      '01-ai': 'yi',
-      '01ai': 'yi',
-      'meta-llama': 'meta',
-    }
-
-    function detectTierFlags(entry) {
-      const m = entry.model || {}
-      const text = lower([m.name, m.id, m.modelId].filter(Boolean).join(' '))
-      const has = re => re.test(text)
-      const light = has(/(^|[^a-z])(flash|flashx|mini|lite|light|lightning|air|nano|tiny|small|haiku|instant|fast|turbo|spark)([^a-z]|$)/)
-      const flagship = !light && has(/(^|[^a-z])(pro|max|ultra|opus|plus|super|large|heavy)([^a-z]|$)/)
-      const reasoning = has(/(^|[^a-z])(r1|r2|reasoner|reasoning|thinking|think|qwq)([^a-z]|$)/)
-        || /\bo[1-9]\b/.test(text)
-      const coder = has(/(^|[^a-z])(coder|code|coding|devstral|codex)([^a-z]|$)/)
-      const small = has(/(^|[^a-z\d])([1-9]|[1-3][0-9]|40|70)b([^a-z]|$)/)
-      return { light, flagship, reasoning, coder, small }
-    }
-
-    function resolveGuideKey(entry) {
-      const classification = entry.classification || {}
-      const candidates = [
-        entry.vendor && entry.vendor.key,
-        classification.vendor && classification.vendor.key,
-        classification.platformKey,
-        classification.section === 'deepseek' ? 'deepseek' : '',
-      ]
-      for (const candidate of candidates) {
-        const key = normalizeBrandKey(candidate)
-        const guideKey = GUIDE_ALIASES[key] || key
-        if (guideKey && Object.prototype.hasOwnProperty.call(MODEL_GUIDES, guideKey)) return guideKey
-      }
-      const m = entry.model || {}
-      const hay = lower([m.name, m.id, m.modelId, entry.groupName].filter(Boolean).join(' '))
-      for (const [key, , , re] of VENDOR_RULES) {
-        if (re.test(hay)) {
-          const guideKey = GUIDE_ALIASES[key] || key
-          if (Object.prototype.hasOwnProperty.call(MODEL_GUIDES, guideKey)) return guideKey
-        }
-      }
-      return ''
-    }
-
-    function ratingWord(value) {
-      if (value >= 4.5) return '强'
-      if (value >= 3.8) return '较强'
-      if (value >= 3.0) return '中等'
-      if (value >= 2.2) return '偏弱'
-      return '弱'
-    }
-
-    function clampRating(value) {
-      return Math.round(Math.max(0.8, Math.min(5, value)) * 10) / 10
-    }
-
-    /** Context window in K, read from runtime fields or the provider description line. */
-    function readModelContextK(entry) {
-      const m = entry.model || {}
-      const desc = typeof m.description === 'string' ? m.description : ''
-      const match = /(\d+(?:\.\d+)?)\s*([km])\s*(?:token)?\s*context/i.exec(desc)
-      if (match) return Math.round(parseFloat(match[1]) * (match[2].toLowerCase() === 'm' ? 1024 : 1))
-      const raw = Number(m.contextWindow ?? (m.context && m.context.contextWindow))
-      if (Number.isFinite(raw) && raw > 0) return Math.round(raw / 1024)
-      return null
-    }
-
-    /**
-     * Which input modalities this exact route declares.
-     * true = supported, false = explicitly not supported, null = channel did not say.
-     */
-    function readModelModalities(entry) {
-      const m = entry.model || {}
-      const desc = typeof m.description === 'string' ? m.description : ''
-      const arrText = values => Array.isArray(values) ? values.map(x => lower(x)).join(' ') : ''
-      const declared = [
-        arrText(m.inputModalities),
-        arrText(m.input),
-        arrText(m.modalities && m.modalities.input),
-        arrText(m.modalities),
-      ].filter(Boolean).join(' ')
-      const d = lower(desc)
-      let image = null
-      if (/image|vision|图片|视觉|多模态/.test(declared)) image = true
-      else if (/text|文本/.test(declared)) image = false
-      if (image === null) {
-        if (m.vision === true) image = true
-        else if (m.vision === false) image = false
-      }
-      if (image === null) {
-        if (/vision|image|图片|视觉|多模态/i.test(desc)) image = true
-        else if (/text[\s-]*input|text[\s-]*only|仅文本|纯文本/i.test(desc)) image = false
-      }
-      const audio = m.audio === false ? false : (m.audio === true || /audio|音频|语音输入/.test(declared + ' ' + d)) ? true : null
-      const video = m.video === false ? false : (m.video === true || /video|视频输入/.test(declared + ' ' + d)) ? true : null
-      return { text: true, image, audio, video }
-    }
-
-    function modalityWord(value) {
-      if (value === true) return '支持'
-      if (value === false) return '不支持'
-      return '未声明'
-    }
-
-    const NAV_ITEMS = [
-      { key: 'all', label: '全部模型', icon: 'grid' },
-      { key: 'favorites', label: '收藏', icon: 'star' },
-      { key: 'recent', label: '最近使用', icon: 'clock' },
-      { type: 'separator' },
-      { key: 'deepseek', label: 'DeepSeek 账号', icon: 'deepseek' },
-      { key: 'eac', label: 'EAC 账号', icon: 'eac' },
-      { key: 'account', label: '账号渠道', icon: 'account' },
-      { key: 'api', label: '我的 API', icon: 'api' },
-      { key: 'vendor', label: '模型厂商', icon: 'vendor' },
-      { key: 'swarm', label: 'Swarm 编排', icon: 'swarm' },
-    ]
-
-    /** Source directories switch to folders once their model count exceeds 12 (i.e. >= 13). */
-    const ADAPTIVE_FOLDER_SECTIONS = ['deepseek', 'eac', 'account', 'api', 'vendor']
-    const ADAPTIVE_FOLDER_THRESHOLD = 13
-    /** Inside an API provider folder, switch to brand subfolders when the raw model count exceeds 12. */
-    const API_BRAND_FOLDER_THRESHOLD = 12
-    const VIEW_MODE_KEY = 'dsh-model-atlas:view-mode:v1'
-    /** Shared collator: identical zh-CN ordering to localeCompare('zh-CN'), ~8x faster. */
-    const ZH_COLLATOR = (() => {
-      try { return new Intl.Collator('zh-CN') } catch { return null }
-    })()
-
-    function compareZh(a, b) {
-      const sa = String(a || '')
-      const sb = String(b || '')
-      if (sa === sb) return 0
-      return ZH_COLLATOR ? ZH_COLLATOR.compare(sa, sb) : (sa < sb ? -1 : 1)
-    }
-
-    function readStorage(key, fallback) {
-      try {
-        const raw = window.localStorage.getItem(key)
-        if (!raw) return fallback
-        const value = JSON.parse(raw)
-        return Array.isArray(value) ? value : fallback
-      } catch {
-        return fallback
-      }
-    }
-
-    function writeStorage(key, value) {
-      try {
-        window.localStorage.setItem(key, JSON.stringify(value))
-      } catch {
-        /* localStorage is optional; the picker remains usable. */
-      }
-    }
-
-    function readObjectStorage(key) {
-      try {
-        const raw = window.localStorage.getItem(key)
-        if (!raw) return {}
-        const value = JSON.parse(raw)
-        return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-      } catch {
-        return {}
-      }
-    }
-
-    /** Coarse reasoning-strength lane shared across providers (ids/localized names differ). */
-    function effortBucket(level) {
-      const id = lower(level && (level.id ?? level))
-      const name = lower(textOf(level && level.name))
-      const s = `${id} ${name}`
-      if (/(extra[_\s-]?high|xhigh|max|ultra|highest|极[高強强]|最[高強强])/.test(s)) return 'xhigh'
-      if (/(off|none|disabled|关闭|停用)/.test(s)) return 'off'
-      if (/(high|高)/.test(s)) return 'high'
-      if (/(medium|balanced|normal|default|中|均衡|标准)/.test(s)) return 'medium'
-      if (/(low|light|minimal|低|轻)/.test(s)) return 'low'
-      return ''
-    }
-
-    /**
-     * Pick the effort a model switch should submit without a second click:
-     * this model's last choice -> current effort when the target supports it
-     * -> global preferred lane -> catalog default.
-     */
-    function resolveEffort(options) {
-      const { efforts, defaultEffort, modelKey, effortMap, globalPref, currentEffort } = options
-      if (!Array.isArray(efforts) || efforts.length === 0) return undefined
-      const findExact = value => value === undefined || value === null || value === ''
-        ? undefined
-        : efforts.find(level => String(level.id) === String(value))
-      const findBucket = bucket => bucket
-        ? efforts.find(level => effortBucket(level) === bucket)
-        : undefined
-      const saved = effortMap[modelKey]
-      let hit = findExact(saved && saved.id) || findBucket(saved && saved.bucket)
-      if (!hit && currentEffort) {
-        hit = findExact(currentEffort) || findBucket(effortBucket({ id: currentEffort }))
-      }
-      if (!hit && globalPref) {
-        hit = findExact(globalPref.id) || findBucket(globalPref.bucket)
-      }
-      if (!hit) hit = findExact(defaultEffort)
-      if (!hit) hit = efforts[0]
-      return hit ? hit.id : undefined
-    }
-
-    function textOf(value) {
-      if (value === null || value === undefined) return ''
-      if (typeof value === 'string') return value
-      if (typeof value === 'number' || typeof value === 'boolean') return String(value)
-      if (typeof value === 'object') {
-        if (typeof value.zh === 'string') return value.zh
-        if (typeof value['zh-CN'] === 'string') return value['zh-CN']
-        if (typeof value.en === 'string') return value.en
-        if (typeof value.default === 'string') return value.default
-        if (typeof value.text === 'string') return value.text
-      }
-      return ''
-    }
-
-    function lower(value) {
-      return String(value ?? '').toLowerCase()
-    }
-
     function humanizeId(id) {
       const clean = String(id || '')
         .replace(/^https?:\/\//, '')
         .split(/[?#]/)[0]
-        .split('/').filter(Boolean).pop() || clean
+        .split('/').filter(Boolean).pop() || String(id || '')
       const base = clean.replace(/[-_:.]+/g, ' ').trim()
       if (!base) return '未命名平台'
       return base.split(/\s+/).map(word => {
@@ -2722,3160 +826,221 @@ window.__ModuleLoader__.load({
       return ''
     }
 
-    function detectVendor(entry) {
+    /** Identify the model's own vendor (e.g. Claude inside WorkBuddy/TRAE => Anthropic). */
+    function detectVendor(input) {
+      const entry = input || {}
+      const model = entry.model || {}
+      const providerId = entry.providerId || ''
+      const providerName = entry.providerName || ''
       const hay = lower([
-        entry.model.name,
-        entry.model.id,
-        entry.model.modelId,
-        entry.model.providerId,
-        entry.group.name,
+        model.name,
+        model.id,
+        model.modelId,
+        model.providerId,
+        providerName,
+        providerId,
       ].filter(Boolean).join(' '))
       for (const [key, name, color, re] of VENDOR_RULES) {
         if (re.test(hay)) return { key, name, color, short: name.slice(0, 1) }
       }
-      const p = entry.model.providerId || firstPathSegment(entry.model.id) || entry.group.id
-      const label = platformLabel(p, entry.group.name)
+      const pRaw = model.providerId || firstPathSegment(model.id) || providerId || ''
+      // Our Free Model routes share one display label (region-limited / main route)
+      const p = /^our[-_]free[-_]model/.test(lower(pRaw)) ? 'our-free-model' : pRaw
+      const label = platformLabel(p, providerName || providerId)
       return {
         key: lower(p) || 'other',
         name: label,
         color: '#8E8E93',
-        short: label.replace(/[^A-Za-z0-9\u4e00-\u9fa5]/g, '').slice(0, 1).toUpperCase() || 'M',
+        short: String(label).replace(/[^A-Za-z0-9\u4e00-\u9fa5]/g, '').slice(0, 1).toUpperCase() || 'M',
       }
     }
 
-    function isFreeModel(entry, classification) {
-      const m = entry.model
-      const id = String(m.id || '')
-      const name = textOf(m.name)
-      const badgeText = textOf(m.badge?.text)
-      if (/免费|限免|free/i.test(badgeText)) return true
-      if (m.channel === 'kilo') return true
-      if (classification?.section === 'eac') return /(^|[-_/:])free([-_/:]|$)/i.test(id)
-      const bare = id.split('/').pop().replace(/:(free)$/i, '-$1')
-      if (ALWAYS_FREE.has(bare) || ALWAYS_FREE.has(id)) return true
-      if (/(^|[-_/:])free([-_/:]|$)/i.test(id)) return true
-      if (/\(.*free.*\)|免费/i.test(name)) return true
-      return false
+    function resolveBrandIconKey(entry) {
+      if (!entry) return ''
+      const candidates = [
+        entry.vendor && entry.vendor.key,
+        entry.model && entry.model.providerId,
+        entry.providerId,
+      ]
+      for (const candidate of candidates) {
+        const key = normalizeBrandKey(candidate)
+        if (key && Object.prototype.hasOwnProperty.call(BRAND_ICONS, key)) return key
+      }
+      return ''
     }
 
-    function classifyEntry(group, model) {
-      const gid = lower(group.id)
-      const mid = String(model.id || '')
-      const lid = lower(mid)
-      const gname = textOf(group.name)
-      const mname = textOf(model.name)
-      const accountProvider = model.accountProvider || model.subscriptionProvider || ''
-      const providerId = model.providerId || ''
-      const first = firstPathSegment(mid)
-
-      if (gid === 'deepseek-account' || model.accountProvider === 'deepseek-account' || lid.startsWith('deepseek-account:')) {
-        return { section: 'deepseek', platformKey: 'deepseek-account', platformName: 'DeepSeek 账号' }
-      }
-
-      const explicitEac = model.channel === 'eac'
-        || gid === 'eac_models'
-        || providerId === 'eac_models'
-        || /(^|\/)eac_models\//.test(lid)
-        || /(^|\/)eac\//.test(lid)
-        || lid.startsWith('eac:')
-        || /^eac[-_/]/.test(lid)
-      if (explicitEac) {
-        return { section: 'eac', platformKey: 'eac', platformName: 'EAC 账号' }
-      }
-
-      const explicitAccount = model.accountChannel === true
-        || !!accountProvider
-        || model.channel === 'subscription'
-        || !!model.subscriptionId
-        || mid.startsWith('account:')
-        || mid.startsWith('subscription:')
-        || ACCOUNT_PROVIDERS.has(gid)
-        || ACCOUNT_PROVIDERS.has(first)
-        || ACCOUNT_HINTS.test(gid) && ACCOUNT_HINTS.test(gname)
-      if (explicitAccount) {
-        const key = accountProvider || (mid.startsWith('account:') || mid.startsWith('subscription:') ? first : gid) || 'account'
-        return { section: 'account', platformKey: lower(key), platformName: platformLabel(key) }
-      }
-
-      const explicitApi = gid === 'deepseek-official'
-        || model.channel === 'aggregate'
-        || API_PROVIDER_HINTS.test(gid)
-        || API_PROVIDER_HINTS.test(gname)
-        || (providerId && API_PROVIDER_HINTS.test(providerId))
-      if (explicitApi) {
-        const key = providerId
-          || (model.channel === 'aggregate' ? first : '')
-          || (gid === 'deepseek-official' ? 'deepseek' : gid)
-          || first
-          || 'custom-api'
-        return { section: 'api', platformKey: lower(key), platformName: platformLabel(key, gname) }
-      }
-
-      if (gid === 'our-free-model' || gid === 'our_free_model' || model.channel === 'kilo' || model.channel === 'eac') {
-        const vendor = detectVendor({ group, model })
-        return { section: 'vendor', platformKey: vendor.key, platformName: vendor.name, vendor }
-      }
-
-      // DSH native custom providers are API routes. Unknown account plugins are
-      // still caught above by their provider id/name; anything left is grouped
-      // as a connected endpoint rather than duplicated under a fake vendor.
-      if (first && API_PROVIDER_HINTS.test(first)) {
-        return { section: 'api', platformKey: lower(first), platformName: platformLabel(first) }
-      }
-
-      const vendor = detectVendor({ group, model })
-      const looksLikeNativeApi = gid && gid !== 'default' && !/^(dsh|deepseek-harness|agent)/.test(gid)
-      if (looksLikeNativeApi) {
-        return { section: 'api', platformKey: lower(gid), platformName: platformLabel(gid, gname) }
-      }
-      return { section: 'vendor', platformKey: vendor.key, platformName: vendor.name, vendor }
-    }
-
-    function flattenGroups(state) {
-      const entries = []
-      for (const group of state.groups || []) {
-        for (const model of group.models || []) {
-          const classification = classifyEntry(group, model)
-          const vendor = classification.vendor || detectVendor({ group, model })
-          const key = `${group.id}::${model.id}`
-          entries.push({
-            key,
-            providerId: group.id,
-            groupName: group.name,
-            model,
-            classification,
-            vendor,
-            free: isFreeModel({ group, model }, classification),
-            searchText: lower([
-              model.name, model.id, model.description, group.name,
-              classification.platformName, classification.section,
-              vendor.name, model.accountProvider, model.providerId,
-            ].filter(Boolean).join(' ')),
-          })
-        }
-      }
-      return entries
-    }
-
-    function matchesQuery(entry, query) {
-      const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-      return tokens.every(token => entry.searchText.includes(token))
-    }
-
-    function sectionLabel(section) {
-      const item = NAV_ITEMS.find(x => x.key === section)
-      return item ? item.label : section
-    }
-
-    function groupByPlatform(entries, titlePrefix) {
-      const map = new Map()
-      for (const entry of entries) {
-        const c = entry.classification
-        const key = `${c.section}:${c.platformKey}`
-        if (!map.has(key)) {
-          map.set(key, {
-            key,
-            title: titlePrefix ? `${titlePrefix} · ${c.platformName}` : c.platformName,
-            entries: [],
-          })
-        }
-        map.get(key).entries.push(entry)
-      }
-      return [...map.values()]
-    }
-
-    function sortFlatEntries(list) {
-      return [...list].sort((a, b) => {
-        const ra = isRouterEntry(a) ? 1 : 0
-        const rb = isRouterEntry(b) ? 1 : 0
-        if (ra !== rb) return ra - rb
-        const pa = (a.classification && a.classification.platformName) || ''
-        const pb = (b.classification && b.classification.platformName) || ''
-        return compareZh(pa, pb) || compareZh(textOf(a.model.name), textOf(b.model.name))
-      })
-    }
-
-    function buildFlatSection(nav, list) {
-      const sorted = sortFlatEntries(list)
-      return sorted.length ? [{ key: `flat:${nav}`, title: `${sectionLabel(nav)} · ${sorted.length} 款`, entries: sorted }] : []
-    }
-
-    function buildSections(nav, query, entries, favKeys, recentKeys) {
-      let list = entries
-      if (query) list = list.filter(e => matchesQuery(e, query))
-
-      if (query) {
-        const order = { deepseek: 0, eac: 1, account: 2, api: 3, vendor: 4 }
-        const sorted = [...list].sort((a, b) => {
-          const sa = order[a.classification.section] ?? 9
-          const sb = order[b.classification.section] ?? 9
-          if (sa !== sb) return sa - sb
-          return compareZh(a.classification.platformName, b.classification.platformName) || compareZh(textOf(a.model.name), textOf(b.model.name))
-        })
-        return groupByPlatform(sorted, '')
-      }
-
-      if (nav === 'favorites') {
-        const map = new Map(entries.map(e => [e.key, e]))
-        list = favKeys.map(k => map.get(k)).filter(Boolean)
-        return list.length ? [{ key: 'favorites', title: '收藏', entries: list }] : []
-      }
-      if (nav === 'recent') {
-        const map = new Map(entries.map(e => [e.key, e]))
-        list = recentKeys.map(k => map.get(k)).filter(Boolean)
-        return list.length ? [{ key: 'recent', title: '最近使用', entries: list }] : []
-      }
-      if (nav === 'all') {
-        const order = ['deepseek', 'eac', 'account', 'api', 'vendor']
-        return order.flatMap(section => {
-          const scoped = entries.filter(e => e.classification.section === section)
-          if (!scoped.length) return []
-          if (section === 'deepseek' || section === 'eac') {
-            return [{ key: section, title: sectionLabel(section), entries: scoped }]
-          }
-          return groupByPlatform(scoped, '')
-        })
-      }
-
-      const scoped = list.filter(e => e.classification.section === nav)
-      if (ADAPTIVE_FOLDER_SECTIONS.includes(nav)) return buildFlatSection(nav, scoped)
-      return groupByPlatform(scoped, '')
-    }
-
-    /* ---------- Company folders for 账号渠道 / 模型厂商 ---------- */
-
-    const COMPANY_RULES = [
-      [/(^|[^a-z])(trae|bytedance)|字节|doubao|seed(?!ance)/i, 'bytedance', '字节'],
-      [/loomy|iflytek|讯飞|星火|spark/i, 'iflytek', '讯飞'],
-      [/raccoon|sensetime|商汤|sensenova/i, 'sensetime', '商汤'],
-      [/zcode|zhipu|智谱|glm/i, 'zhipu', '智谱'],
-      [/minimax|海螺/i, 'minimax', 'MiniMax'],
-      [/deepseek|深度求索/i, 'deepseek', 'DeepSeek'],
-      [/moonshot|kimi|月之暗面/i, 'moonshot', '月之暗面'],
-      [/qwen|tongyi|通义|alibaba|阿里/i, 'alibaba', '阿里'],
-      [/mimo|xiaomi|小米/i, 'xiaomi', '小米'],
-      [/stepfun|阶跃/i, 'stepfun', '阶跃'],
-      [/hunyuan|(^|[^a-z])hy([^a-z]|$)|混元|tencent|腾讯/i, 'tencent', '腾讯'],
-      [/nvidia|nemotron/i, 'nvidia', 'NVIDIA'],
-      [/openrouter/i, 'openrouter', 'OpenRouter'],
-    ]
-
-    const GENERIC_VENDOR_NAME = /^(our[\s-]*free[\s-]*model|kilo|kilo[\s-]*auto|unknown|其他|未知)$/i
-
-    const COMPANY_BRANDS = {
-      bytedance: { icon: 'doubao', color: '#3B7CFF' },
-      iflytek: { icon: 'iflytek', color: '#1E7BFF' },
-      sensetime: { icon: 'sensenova', color: '#5B2AD8' },
-      minimax: { icon: 'minimax', color: '#FF6B35' },
-      zhipu: { icon: 'zhipu', color: '#2F6BFF' },
-      deepseek: { icon: 'deepseek', color: '#4D6BFE' },
-      moonshot: { icon: 'kimi', color: '#1783FF' },
-      alibaba: { icon: 'qwen', color: '#615CED' },
-      xiaomi: { icon: 'mimo', color: '#FF8A00' },
-      stepfun: { icon: 'stepfun', color: '#00A67E' },
-      tencent: { icon: 'hunyuan', color: '#0EA5E9' },
-      nvidia: { icon: 'nvidia', color: '#76B900' },
-      openrouter: { icon: 'openrouter', color: '#C8FF00' },
-      flint: { icon: 'recursive', color: '#14B8A6' },
-      kiloauto: { icon: 'kilocode', color: '#22C55E' },
-      liquid: { icon: 'liquid', color: '#3B82F6' },
-      particleai: { icon: 'particle', color: '#8B5CF6' },
-      primeintellect: { icon: 'primeintellect', color: '#6366F1' },
-      reflection: { icon: 'reflection', color: '#1E3207' },
-      scaledown: { icon: 'scaledown', color: '#1D9BF0' },
-      stealth: { icon: 'stealth', color: '#475569' },
-      upstage: { icon: 'upstage', color: '#805DFA' },
-      muse: { icon: 'meta', color: '#0082FB' },
-      unattributed: { short: '未', color: '#8E8E93' },
-    }
-    const COMPANY_FALLBACK_COLORS = ['#4D6BFE', '#0EA5E9', '#14B8A6', '#F59E0B', '#8B5CF6', '#EC4899', '#F05A28', '#22C55E']
-
-    function companyBrand(key, label) {
-      const id = lower(key).replace(/^[vx]:/, '')
-      const normalized = normalizeBrandKey(id)
-      if (COMPANY_BRANDS[id]) return COMPANY_BRANDS[id]
-      if (COMPANY_BRANDS[normalized]) return COMPANY_BRANDS[normalized]
-      let hash = 0
-      for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) >>> 0
-      const color = COMPANY_FALLBACK_COLORS[hash % COMPANY_FALLBACK_COLORS.length]
-      if (normalized && Object.prototype.hasOwnProperty.call(BRAND_ICONS, normalized)) return { icon: normalized, color }
-      const name = textOf(label).trim()
-      const words = name.split(/\s+/).filter(Boolean)
-      const short = /^[A-Za-z0-9]/.test(name) && words.length > 1
-        ? words.map(word => word[0]).join('').slice(0, 2).toUpperCase()
-        : /^[A-Za-z0-9]/.test(name)
-          ? name.slice(0, 2).toUpperCase()
-          : name.slice(0, 1) || 'M'
-      return { short, color }
-    }
-
-    function humanizeVendorKey(raw) {
-      return String(raw || '')
-        .split(/[-_/\s]+/)
-        .filter(Boolean)
-        .map(word => {
-          if (!/^[a-z0-9]+$/i.test(word)) return word
-          const up = word[0].toUpperCase() + word.slice(1)
-          return up === 'Ai' ? 'AI' : up === 'Vl' ? 'VL' : up
-        })
-        .join(' ')
-    }
-
-    function companyOf(entry) {
-      const c = entry.classification || {}
-      const m = entry.model || {}
-      const isAccount = c.section === 'account'
-      const hay = lower(isAccount
-        ? [entry.groupName, c.platformName, c.platformKey, entry.providerId].filter(Boolean).join(' ')
-        : [c.vendorKey, entry.vendor && entry.vendor.key, c.vendorName, entry.vendor && entry.vendor.name, c.platformKey, c.platformName, entry.groupName, m.name].filter(Boolean).join(' '))
-      for (const [re, key, label] of COMPANY_RULES) {
-        if (re.test(hay)) return { key, label }
-      }
-      if (isAccount) {
-        const paren = (String(entry.groupName || '').match(/\(([^()]{1,14})\)/g) || [])
-          .map(s => s.slice(1, -1))
-          .find(x => !/modlens/i.test(x))
-        if (paren) return { key: `x:${lower(paren).replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '')}`, label: paren }
-        const label = String(entry.groupName || '')
-          .replace(/\(modlens vision\)/gi, '')
-          .replace(/\s*account\s*/i, ' ')
-          .trim() || c.platformName || '其他渠道'
-        return { key: `x:${lower(label).replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '')}`, label }
-      }
-      const vendorName = (entry.vendor && entry.vendor.name) || c.vendorName || ''
-      const platformName = c.platformName || ''
-      const named = [vendorName, platformName].find(x => x && !GENERIC_VENDOR_NAME.test(x))
-      const rawKey = c.vendorKey || (entry.vendor && entry.vendor.key) || c.platformKey || ''
-      if (!rawKey || /^our[\s-]*free/i.test(rawKey)) return { key: 'v:unattributed', label: '未注明厂商' }
-      const label = named || humanizeVendorKey(rawKey) || platformName || '未注明厂商'
-      return { key: `v:${lower(rawKey).replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '')}`, label }
-    }
-
-    function buildCompanyFolders(entries, section) {
-      const map = new Map()
-      for (const entry of entries) {
-        if (entry.classification.section !== section) continue
-        const company = companyOf(entry)
-        let folder = map.get(company.key)
-        if (!folder) {
-          folder = { key: company.key, label: company.label, brand: companyBrand(company.key, company.label), entries: [], platforms: new Set(), vendors: new Set() }
-          map.set(company.key, folder)
-        }
-        folder.entries.push(entry)
-        folder.platforms.add(entry.classification.platformName)
-        const vendorName = (entry.vendor && entry.vendor.name) || entry.classification.vendorName || ''
-        if (vendorName && !GENERIC_VENDOR_NAME.test(vendorName)) folder.vendors.add(vendorName)
-      }
-      return [...map.values()]
-        .map(folder => {
-          let sub = ''
-          if (section === 'account') {
-            const onlyPlatform = [...folder.platforms][0] || ''
-            sub = folder.platforms.size > 1 ? `${folder.platforms.size} 个渠道` : (onlyPlatform === folder.label ? '' : onlyPlatform)
-          } else if (folder.vendors.size > 1) {
-            sub = `${folder.vendors.size} 个厂商`
-          } else if (folder.label === '未注明厂商') {
-            sub = [...folder.platforms][0] || '来源未注明'
-          } else {
-            const onlyVendor = [...folder.vendors][0] || ''
-            sub = onlyVendor === folder.label ? '' : onlyVendor
-          }
-          return {
-            key: folder.key,
-            label: folder.label,
-            brand: folder.brand,
-            entries: folder.entries,
-            platformCount: folder.platforms.size,
-            vendorCount: folder.vendors.size,
-            sub,
-          }
-        })
-        .sort((a, b) => b.entries.length - a.entries.length || compareZh(a.label, b.label))
-    }
-
-    function folderBrandFor(key, label) {
-      const hay = lower(`${key} ${label}`)
-      for (const [re, ruleKey] of COMPANY_RULES) {
-        if (re.test(hay)) return companyBrand(ruleKey, label)
-      }
-      return companyBrand(key, label)
-    }
-
-    const BRAND_RULE_META = new Map(VENDOR_RULES.map(([key, name, color]) => [key, { key, label: name, color }]))
-
-    function brandFolderBrand(vendor) {
-      const key = lower(vendor && vendor.key)
-      const meta = BRAND_RULE_META.get(key)
-      const normalized = normalizeBrandKey(key)
-      const explicit = COMPANY_BRANDS[key] || COMPANY_BRANDS[normalized]
-      if (explicit && explicit.icon) {
-        return { icon: explicit.icon, color: (meta && meta.color) || explicit.color || (vendor && vendor.color) || '#8E8E93' }
-      }
-      if (normalized && BRAND_ICONS[normalized]) {
-        return { icon: normalized, color: (meta && meta.color) || (vendor && vendor.color) || '#8E8E93' }
-      }
-      const label = (meta && meta.label) || (vendor && vendor.name) || key || '其他'
-      return { short: label.slice(0, 1), color: (meta && meta.color) || (vendor && vendor.color) || '#8E8E93' }
-    }
-
-    function buildBrandFolders(entries, section) {
-      const list = entries || []
-      if (section !== 'api' || list.length <= API_BRAND_FOLDER_THRESHOLD) return []
-      const map = new Map()
-      for (const entry of list) {
-        const vendor = entry.vendor || {}
-        const rawKey = lower(vendor.key)
-        const known = BRAND_RULE_META.has(rawKey)
-        const groupKey = known ? rawKey : 'other'
-        let folder = map.get(groupKey)
-        if (!folder) {
-          const meta = known ? BRAND_RULE_META.get(groupKey) : null
-          const label = known ? meta.label : '其他'
-          folder = {
-            key: `b:${groupKey}`,
-            label,
-            brand: known ? brandFolderBrand(vendor) : { short: '其', color: '#8E8E93' },
-            entries: [],
-            sub: '',
-          }
-          map.set(groupKey, folder)
-        }
-        folder.entries.push(entry)
-      }
-      if (map.size < 2) return []
-      return [...map.values()].sort((a, b) => {
-        if (a.key === 'b:other') return 1
-        if (b.key === 'b:other') return -1
-        return b.entries.length - a.entries.length || compareZh(a.label, b.label)
-      })
-    }
-
-    function buildPlatformFolders(entries, section) {
-      const map = new Map()
-      for (const entry of entries) {
-        if (entry.classification.section !== section) continue
-        const c = entry.classification || {}
-        const key = String(c.platformKey || lower(entry.providerId || entry.groupName || 'unknown'))
-        const label = c.platformName || entry.groupName || sectionLabel(section) || '未命名渠道'
-        let folder = map.get(key)
-        if (!folder) {
-          folder = { key: `p:${section}:${key}`, label, brand: folderBrandFor(key, label), entries: [], groups: new Set() }
-          map.set(key, folder)
-        }
-        folder.entries.push(entry)
-        if (entry.groupName) folder.groups.add(entry.groupName)
-      }
-      return [...map.values()]
-        .map(folder => {
-          const groups = [...folder.groups]
-          let sub = ''
-          if (groups.length > 1) sub = `${groups.length} 个渠道`
-          else if (groups.length === 1 && groups[0] !== folder.label) sub = groups[0]
-          return {
-            key: folder.key,
-            label: folder.label,
-            brand: folder.brand,
-            entries: folder.entries,
-            platformCount: 1,
-            vendorCount: 0,
-            sub,
-          }
-        })
-        .sort((a, b) => b.entries.length - a.entries.length || compareZh(a.label, b.label))
-    }
-
-    function buildFolderSections(folder) {
-      if (!folder) return []
-      const groups = new Map()
-      for (const entry of folder.entries) {
-        const platform = entry.classification.platformName || '默认渠道'
-        if (!groups.has(platform)) groups.set(platform, [])
-        groups.get(platform).push(entry)
-      }
-      const byRouterThenName = (a, b) => {
-        const ra = isRouterEntry(a) ? 1 : 0
-        const rb = isRouterEntry(b) ? 1 : 0
-        if (ra !== rb) return ra - rb
-        return compareZh(textOf(a.model.name), textOf(b.model.name))
-      }
-      if (groups.size <= 1) {
-        const rawOnly = [...groups.keys()][0]
-        const only = rawOnly && !GENERIC_VENDOR_NAME.test(rawOnly) ? rawOnly : ''
-        const title = only && only !== folder.label
-          ? `${folder.label} · ${only} · ${folder.entries.length} 款`
-          : `${folder.label} · ${folder.entries.length} 款`
-        const list = [...folder.entries].sort((a, b) => (compareZh(a.classification.platformName, b.classification.platformName)) || byRouterThenName(a, b))
-        return [{ key: `folder:${folder.key}`, title, entries: list }]
-      }
-      return [...groups.entries()].map(([platform, list]) => {
-        const clean = !GENERIC_VENDOR_NAME.test(platform) && platform
-        return {
-          key: `folder:${folder.key}:${platform}`,
-          title: clean && platform !== folder.label ? `${platform} · ${list.length} 款` : `${folder.label} · ${list.length} 款`,
-          entries: [...list].sort(byRouterThenName),
-        }
-      })
-    }
-
-    function Icon({ name, size = 15, className = '' }) {
-      const common = {
-        width: size,
-        height: size,
-        viewBox: '0 0 24 24',
-        fill: 'none',
-        stroke: 'currentColor',
-        strokeWidth: 1.8,
-        strokeLinecap: 'round',
-        strokeLinejoin: 'round',
-        className: `dsmc-icon ${className}`,
-        'aria-hidden': true,
-      }
-      const paths = {
-        grid: h(React.Fragment, null,
-          h('rect', { x: 3, y: 3, width: 7, height: 7, rx: 2 }),
-          h('rect', { x: 14, y: 3, width: 7, height: 7, rx: 2 }),
-          h('rect', { x: 3, y: 14, width: 7, height: 7, rx: 2 }),
-          h('rect', { x: 14, y: 14, width: 7, height: 7, rx: 2 })),
-        star: h('path', { d: 'M12 3.5l2.65 5.37 5.92.86-4.29 4.18 1.01 5.9L12 17.02l-5.29 2.79 1.01-5.9-4.29-4.18 5.92-.86L12 3.5z' }),
-        clock: h(React.Fragment, null,
-          h('circle', { cx: 12, cy: 12, r: 8.5 }),
-          h('path', { d: 'M12 7.5V12l3 2' })),
-        deepseek: h(React.Fragment, null,
-          h('path', { d: 'M5 15c1.5-5 4.5-8 8-8 2.2 0 3.7 1 4.5 2.5C19 9 20 8 21 7c-.4 4.8-2.7 9.2-7.2 10.6C9.7 18.8 6.5 17.7 5 15z' }),
-          h('circle', { cx: 14.5, cy: 11, r: 1, fill: 'currentColor', stroke: 'none' })),
-        eac: h(React.Fragment, null,
-          h('path', { d: 'M4 7h16M4 12h16M4 17h10' }),
-          h('circle', { cx: 18, cy: 17, r: 2.2 })),
-        account: h(React.Fragment, null,
-          h('circle', { cx: 12, cy: 8, r: 3.5 }),
-          h('path', { d: 'M5 20c.8-3.4 3.5-5 7-5s6.2 1.6 7 5' })),
-        team: h(React.Fragment, null,
-          h('circle', { cx: 9, cy: 8, r: 2.8 }),
-          h('path', { d: 'M3.5 19c.5-3.1 2.6-4.8 5.5-4.8s5 1.7 5.5 4.8' }),
-          h('path', { d: 'M16 5.8a2.6 2.6 0 0 1 0 4.9' }),
-          h('path', { d: 'M17.4 14.5c2 .5 3.2 2.1 3.6 4.5' })),
-        api: h(React.Fragment, null,
-          h('path', { d: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13 5l-2 14' })),
-        vendor: h(React.Fragment, null,
-          h('path', { d: 'M4 8l8-4 8 4-8 4-8-4z' }),
-          h('path', { d: 'M4 12l8 4 8-4M4 16l8 4 8-4' })),
-        swarm: h(React.Fragment, null,
-          h('circle', { cx: 12, cy: 12, r: 2.5 }),
-          h('circle', { cx: 5, cy: 5.5, r: 2 }),
-          h('circle', { cx: 19, cy: 5.5, r: 2 }),
-          h('circle', { cx: 12, cy: 20, r: 2 }),
-          h('path', { d: 'M6.8 7.3L10.3 10.2M17.2 7.3l-3.5 2.9M12 14.5V18' })),
-        chevron: h('path', { d: 'M6 9l6 6 6-6' }),
-        search: h(React.Fragment, null,
-          h('circle', { cx: 11, cy: 11, r: 6.5 }),
-          h('path', { d: 'M16 16l4 4' })),
-        close: h('path', { d: 'M6 6l12 12M18 6L6 18' }),
-        check: h('path', { d: 'M5 12.5l4.2 4L19 7' }),
-        info: h(React.Fragment, null,
-          h('circle', { cx: 12, cy: 12, r: 9 }),
-          h('path', { d: 'M12 11v5.2M12 7.6v.1' })),
-        back: h('path', { d: 'M14.5 6l-6 6 6 6' }),
-        spark: h(React.Fragment, null,
-          h('path', { d: 'M11 3.5l1.75 4.35 4.35 1.75-4.35 1.75L11 15.7l-1.75-4.35L4.9 9.6l4.35-1.75L11 3.5z' }),
-          h('path', { d: 'M18 14.5l.85 2.15 2.15.85-2.15.85L18 20.5l-.85-2.15-2.15-.85 2.15-.85L18 14.5z' })),
-        warning: h(React.Fragment, null,
-          h('path', { d: 'M12 4l8.5 15H3.5L12 4z' }),
-          h('path', { d: 'M12 10v4M12 17.2v.1' })),
-        refresh: h(React.Fragment, null,
-          h('path', { d: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3' }),
-          h('path', { d: 'M19.5 4.5v4.2h-4.2' })),
-        compare: h(React.Fragment, null,
-          h('rect', { x: 4, y: 5, width: 6.2, height: 14, rx: 1.8 }),
-          h('rect', { x: 13.8, y: 5, width: 6.2, height: 14, rx: 1.8 })),
-        sort: h(React.Fragment, null,
-          h('path', { d: 'M4 7h16M7 12h10M10 17h4' })),
-        folder: h('path', { d: 'M3.5 7.2c0-1 .8-1.8 1.8-1.8h4.1l1.8 2h7.5c1 0 1.8.8 1.8 1.8v7.6c0 1-.8 1.8-1.8 1.8H5.3c-1 0-1.8-.8-1.8-1.8V7.2z' }),
-        probe: h(React.Fragment, null,
-          h('circle', { cx: 12, cy: 12, r: 8.2 }),
-          h('circle', { cx: 12, cy: 12, r: 3.4, opacity: .55 }),
-          h('path', { d: 'M12 12l4.8-4.8' }),
-          h('circle', { cx: 12, cy: 12, r: 1.1, fill: 'currentColor', stroke: 'none' })),
-      }
-      return h('svg', common, paths[name] || paths.grid)
-    }
-
-    function BrandMark({ entry, size = 28 }) {
-      const iconKey = resolveBrandKey(entry)
-      const fallback = entry.classification.section === 'api'
-        ? { short: platformLabel(entry.classification.platformKey).slice(0, 1), color: '#5E5CE6' }
-        : entry.classification.section === 'account'
-          ? { short: platformLabel(entry.classification.platformKey).slice(0, 1), color: '#30B0C7' }
-          : entry.classification.section === 'eac'
-            ? { short: 'E', color: '#FF9F0A' }
-            : entry.classification.section === 'deepseek'
-              ? { short: 'D', color: '#4D6BFE' }
-              : entry.vendor
-      const short = textOf(fallback.short) || 'M'
-      const brandColor = fallback.color || '#8E8E93'
+    /** Brand mark: model-vendor icon on a soft white tile, or a colored initial tile as fallback. */
+    function BrandMark({ entry, providerId, name, size = 22 }) {
+      const info = entry || null
+      const iconKey = info ? resolveBrandIconKey(info) : ''
       if (iconKey) {
         return h('span', {
-          className: 'dsmc-brand dsmc-brand-icon',
-          style: {
-            width: size,
-            height: size,
-            '--dsmc-brand': brandColor,
-          },
+          className: 'ma-brand ma-brand-icon',
+          style: { width: size, height: size, borderRadius: Math.max(5, Math.round(size * 0.28)) },
           'aria-hidden': true,
         }, h('img', {
-          className: 'dsmc-brand-img',
+          className: 'ma-brand-img',
           src: BRAND_ICONS[iconKey],
           alt: '',
           draggable: false,
         }))
       }
+      const vendor = info && info.vendor ? info.vendor : null
+      const raw = String((vendor && vendor.name) || (info && (info.name || info.providerName)) || name || providerId || '?')
+        .trim().replace(/^https?:\/\//, '')
+      const found = raw.match(/[A-Za-z0-9\u4e00-\u9fa5]/)
+      const initial = (found ? found[0] : '?').toUpperCase()
+      const color = vendor && vendor.color && vendor.color !== '#8E8E93'
+        ? vendor.color
+        : brandColor((info && info.providerId) || providerId || raw)
       return h('span', {
-        className: 'dsmc-brand',
-        style: {
-          width: size,
-          height: size,
-          '--dsmc-brand': brandColor,
-        },
+        className: 'ma-brand',
+        style: { width: size, height: size, fontSize: Math.round(size * 0.5), background: color },
         'aria-hidden': true,
-      }, short.toUpperCase())
+      }, initial)
     }
 
-    // ============================================================================
-    // Swarm Orchestrator integration (local, zero polling, zero extra Token probes)
-    // ============================================================================
+/* ---------- Settings view ---------- */
 
-    const SWARM_SESSION_KEY = 'dsh-model-atlas:swarm-armed-sessions:v1'
-    const SWARM_PRESETS_KEY = 'dsh-model-atlas:swarm-presets:v1'
-    const SWARM_SERVICE_NAME = 'dsh-swarm-orchestrator'
-    const SWARM_BUILTIN_ROLES = ['architect', 'builder', 'reviewer', 'integrator']
-    const SWARM_ROLE_CN = {
-      architect: '架构师',
-      builder: '构建者',
-      reviewer: '评审者',
-      integrator: '集成者',
+    function SettingRow({ label, hint, children }) {
+      return h('div', { className: 'ma-set-row' },
+        h('div', { className: 'ma-set-copy' },
+          h('div', { className: 'ma-set-label' }, label),
+          hint ? h('div', { className: 'ma-set-hint' }, hint) : null),
+        h('div', { className: 'ma-set-control' }, children))
     }
-    const SWARM_ROLE_KEYS = [
-      'id', 'label', 'description', 'provider', 'model', 'maxTokens', 'reasoningEffort',
-      'effortFallbacks', 'toolFilter', 'maxConcurrent', 'spawnTimeoutSeconds', 'fallbacks', 'persona', 'agentPreset',
-    ]
-    const SWARM_EFFORTS = [
-      { value: '', label: '继承 / 默认' },
-      { value: 'minimal', label: 'minimal' },
-      { value: 'low', label: 'low' },
-      { value: 'medium', label: 'medium' },
-      { value: 'high', label: 'high' },
-      { value: 'max', label: 'max' },
-    ]
-    const SWARM_RUNTIME_FIELDS = [
-      { key: 'maxConcurrent', label: '单批最大并发任务', min: 1, max: 64, def: 50, step: 1 },
-      { key: 'maxTotalConcurrentAgents', label: '全局最大并发子代理', min: 1, max: 128, def: 100, step: 1 },
-      { key: 'spawnStaggerMs', label: '启动错峰间隔 (ms)', min: 0, max: 60000, def: 750, step: 250 },
-      { key: 'retryBackoffBaseMs', label: '重试基础退避 (ms)', min: 0, max: 120000, def: 5000, step: 1000 },
-      { key: 'circuitBreakerThreshold', label: '熔断触发失败次数', min: 0, max: 10, def: 3, step: 1 },
-      { key: 'circuitBreakerCooldownMs', label: '熔断冷却时长 (ms)', min: 1000, max: 600000, def: 60000, step: 5000 },
-      { key: 'nudgeAfterMinutes', label: '无进展催促阈值 (分)', min: 0, max: 240, def: 20, step: 5 },
-      { key: 'staleTimeoutSeconds', label: '无进展判死超时 (秒)', min: 60, max: 86400, def: 14400, step: 600 },
-      { key: 'spawnTimeoutSeconds', label: '启动硬超时 (秒)', min: 0, max: 86400, def: 3600, step: 300 },
-      { key: 'maxRetries', label: '单任务最大重试', min: 0, max: 5, def: 2, step: 1 },
-      { key: 'reviewLoops', label: '评审打回最大轮数', min: 0, max: 5, def: 3, step: 1 },
-      { key: 'evidenceTimeoutMs', label: '证据命令超时 (ms)', min: 1000, max: 600000, def: 120000, step: 1000 },
+
+    const ANIM_DEMO_NAMES = ['DeepSeek-V4-Pro', 'GLM-5.3', 'Kimi-K3']
+
+    const FX_ROWS = [
+      ['fxExit', '退场动画', '面板、来源下拉、行菜单、团队确认气泡、Toast 关闭时播放更快的加速退场'],
+      ['fxOrigin', '原点感知弹出', '弹层从触发按钮 / 「来源」芯片 / 「⋯」按钮 / 圆钮的位置展开'],
+      ['fxSlide', '滑动指示胶囊', 'tab、设置分段控件、推理强度条的白底选中块滑动跟随（键盘切换时瞬移）'],
+      ['fxFlip', 'FLIP 共享元素', '选模型进入收缩卡片时品牌图标从列表行飞到卡片头部，返回列表时再飞回'],
+      ['fxStagger', '列表错峰浮现', '丝滑 / Q弹档位下，分组标题与模型行逐行错峰落位'],
+      ['fxDip', '视图切换过渡', '列表 ↔ 收缩卡片 ↔ 设置 切换时内容轻微下沉淡入'],
+      ['fxGlint', '玻璃反光跟随', '指针在主面板上移动时毛玻璃高光柔和跟随（毛玻璃选「关闭」时不生效）'],
+      ['fxMagnet', '圆钮磁性吸附', '鼠标靠近团队协作圆钮时按钮轻微吸附偏移'],
+      ['fxPress', '按压回弹', '按钮按下微缩、松开弹性回弹'],
+      ['fxMicro', '微反馈', '选中勾号描线、收藏星标弹跳、探测涟漪、Toast 对勾图标'],
     ]
 
-    function swarmCleanText(value, max) {
-      return String(value == null ? '' : value).replace(/\u0000/g, '').slice(0, max)
-    }
+    function SettingsView({ settings, onSetting, onBack, stats, actions, previewNonce, onPreview }) {
+      const fileRef = useRef(null)
+      const activeAnim = ANIMATION_OPTIONS.find(a => a.id === settings.animation) || ANIMATION_OPTIONS[3]
+      const activeGlass = GLASS_OPTIONS.find(g => g.id === settings.glass) || GLASS_OPTIONS[2]
+      const slideOn = settings.animation !== 'off' && settings.fxSlide !== false
+      const fxProfile = deriveFxProfile(settings)
 
-    function clonePlain(value) {
-      try { return JSON.parse(JSON.stringify(value)) } catch { return null }
-    }
+      const switchRow = (key, label, hint) => h(SettingRow, { key, label, hint },
+        h(Toggle, { checked: !!settings[key], label, onChange: v => onSetting(key, v) }))
 
-    function canonicalDutyTable(table) {
-      if (!table || typeof table !== 'object') return ''
-      const roles = {}
-      const keys = Object.keys(table.roles || {}).sort()
-      for (const id of keys) {
-        const r = table.roles[id] || {}
-        const clean = {}
-        for (const k of [...SWARM_ROLE_KEYS].sort()) {
-          if (r[k] !== undefined) clean[k] = r[k]
-        }
-        roles[id] = clean
-      }
-      const out = {
-        version: 1,
-        roles,
-        override: table.override && table.override.enabled === true
-          ? { enabled: true, ...(table.override.note ? { note: String(table.override.note) } : {}) }
-          : { enabled: false },
-      }
-      return JSON.stringify(out)
-    }
-
-    function serializeSwarmRole(id, raw) {
-      const src = raw && typeof raw === 'object' ? raw : {}
-      const out = {}
-      out.id = id
-      out.label = swarmCleanText(src.label, 256).trim() || id
-      out.description = swarmCleanText(src.description, 4096)
-      const provider = swarmCleanText(src.provider, 256).trim()
-      const model = swarmCleanText(src.model, 256).trim()
-      if (provider && model) {
-        out.provider = provider
-        out.model = model
-      }
-      if (typeof src.reasoningEffort === 'string' && src.reasoningEffort.trim()) {
-        out.reasoningEffort = swarmCleanText(src.reasoningEffort.trim(), 64)
-      }
-      const fallbacks = []
-      const list = Array.isArray(src.fallbacks) ? src.fallbacks : []
-      for (const f of list.slice(0, 16)) {
-        if (!f || typeof f !== 'object') continue
-        const fp = swarmCleanText(f.provider, 256).trim()
-        const fm = swarmCleanText(f.model, 256).trim()
-        if (!fp || !fm) continue
-        const item = { provider: fp, model: fm }
-        if (typeof f.reasoningEffort === 'string' && f.reasoningEffort) {
-          item.reasoningEffort = swarmCleanText(f.reasoningEffort, 64)
-        }
-        fallbacks.push(item)
-      }
-      out.fallbacks = fallbacks
-      if (typeof src.persona === 'string' && src.persona.trim()) {
-        out.persona = swarmCleanText(src.persona, 32768)
-      }
-      // Preserve untouched advanced fields already validated by Swarm.
-      if (src.agentPreset !== undefined && String(src.agentPreset).trim()) {
-        out.agentPreset = swarmCleanText(src.agentPreset, 128).trim()
-      }
-      if (src.maxTokens !== undefined && Number.isSafeInteger(src.maxTokens) && src.maxTokens >= 1 && src.maxTokens <= 262144) {
-        out.maxTokens = src.maxTokens
-      }
-      if (src.maxConcurrent !== undefined && src.maxConcurrent !== null && src.maxConcurrent !== '') {
-        const n = Number(src.maxConcurrent)
-        if (Number.isSafeInteger(n) && n >= 1 && n <= 64) out.maxConcurrent = n
-      }
-      if (src.spawnTimeoutSeconds !== undefined && src.spawnTimeoutSeconds !== null && src.spawnTimeoutSeconds !== '') {
-        const n = Number(src.spawnTimeoutSeconds)
-        if (Number.isSafeInteger(n) && n >= 0 && n <= 86400) out.spawnTimeoutSeconds = n
-      }
-      if (Array.isArray(src.effortFallbacks) && src.effortFallbacks.length > 0) {
-        out.effortFallbacks = src.effortFallbacks.slice(0, 16).map(x => String(x))
-      }
-      if (src.toolFilter && typeof src.toolFilter === 'object') {
-        const tf = {}
-        if (Array.isArray(src.toolFilter.deny) && src.toolFilter.deny.length > 0) tf.deny = [...src.toolFilter.deny]
-        if (Array.isArray(src.toolFilter.allow) && src.toolFilter.allow.length > 0) tf.allow = [...src.toolFilter.allow]
-        if (tf.deny || tf.allow) out.toolFilter = tf
-      }
-      // Keep only whitelist keys in strict order.
-      const finalObj = {}
-      for (const k of SWARM_ROLE_KEYS) {
-        if (out[k] !== undefined) finalObj[k] = out[k]
-      }
-      return finalObj
-    }
-
-    function buildDutyTablePayload(rolesDraft, locked, note) {
-      const roles = {}
-      for (const id of Object.keys(rolesDraft || {})) {
-        roles[id] = serializeSwarmRole(id, rolesDraft[id])
-      }
-      const override = {
-        enabled: locked === true,
-        at: Date.now(),
-        setBy: 'model-atlas',
-      }
-      const cleanNote = swarmCleanText(note || '', 4096).trim()
-      if (cleanNote) override.note = cleanNote
-      return {
-        version: 1,
-        updatedAt: Date.now(),
-        roles,
-        override,
-      }
-    }
-
-    function cleanCustomRoleId(input) {
-      return String(input || '').trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').replace(/^[-_]+/, '').slice(0, 128)
-    }
-
-    function runtimeDraftFrom(boardRuntime, diskOverrides) {
-      const overrides = diskOverrides && typeof diskOverrides === 'object' ? diskOverrides : {}
-      const eff = boardRuntime && typeof boardRuntime === 'object' ? boardRuntime : {}
-      const draft = {}
-      for (const f of SWARM_RUNTIME_FIELDS) {
-        const v = overrides[f.key] !== undefined ? overrides[f.key] : (eff[f.key] !== undefined ? eff[f.key] : f.def)
-        draft[f.key] = String(v)
-      }
-      return draft
-    }
-
-    function parseRuntimeInputs(draft) {
-      const clean = {}
-      for (const f of SWARM_RUNTIME_FIELDS) {
-        const raw = String(draft?.[f.key] == null ? '' : draft[f.key]).trim()
-        if (raw === '') continue
-        const n = Number(raw)
-        if (!Number.isSafeInteger(n) || n < f.min || n > f.max) {
-          throw new Error(`${f.label} 必须是 ${f.min} 到 ${f.max} 之间的整数`)
-        }
-        clean[f.key] = n
-      }
-      return clean
-    }
-
-    function localRelativePath(rel) {
-      try { return new URL(rel, document.baseURI).pathname } catch { return '/' + rel }
-    }
-
-    async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 12000) {
-      const controller = new AbortController()
-      const timer = window.setTimeout(() => controller.abort(), timeoutMs)
-      try {
-        const res = await fetch(url, { ...options, signal: controller.signal })
-        let json = null
-        try { json = await res.json() } catch { json = null }
-        return { status: res.status, ok: res.ok, json }
-      } finally {
-        window.clearTimeout(timer)
-      }
-    }
-
-    async function checkSwarmHealth() {
-      try {
-        const r = await fetchJsonWithTimeout(localRelativePath('swarm/health'), { headers: { accept: 'application/json' } }, 8000)
-        if (r.status === 404) return { installed: false, healthy: false, error: '' }
-        const service = r.json && r.json.service
-        if (r.status === 200 && r.json && r.json.ok === true && service === SWARM_SERVICE_NAME) {
-          return { installed: true, healthy: true, version: r.json.version || '', error: '' }
-        }
-        if (service === SWARM_SERVICE_NAME || (r.json && typeof r.json.error === 'string')) {
-          return {
-            installed: true,
-            healthy: false,
-            version: r.json?.version || '',
-            error: r.json?.error || `Swarm 服务返回 HTTP ${r.status}`,
-          }
-        }
-        return { installed: false, healthy: false, error: '' }
-      } catch (err) {
-        return { installed: false, healthy: false, error: err instanceof Error ? err.message : String(err) }
-      }
-    }
-
-    async function fetchSwarmBoard() {
-      const r = await fetchJsonWithTimeout(localRelativePath('swarm/board'), { headers: { accept: 'application/json' } }, 12000)
-      if (r.status === 404) return { ok: false, status: 404, error: 'Swarm 接口不存在' }
-      if (r.status === 200 && r.json && r.json.service === SWARM_SERVICE_NAME) {
-        return { ok: true, board: r.json }
-      }
-      const msg = r.json?.error || `读取 Swarm 分工表失败（HTTP ${r.status}）`
-      return { ok: false, status: r.status, error: msg }
-    }
-
-    async function postSwarmAction(body) {
-      const r = await fetchJsonWithTimeout(localRelativePath('swarm/action'), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      }, 20000)
-      if (r.json && r.json.ok === true && r.ok) return r.json
-      throw new Error(r.json?.error || `Swarm 保存失败（HTTP ${r.status}）`)
-    }
-
-    async function fetchSwarmDiskOverrides() {
-      try {
-        const r = await fetchJsonWithTimeout(localRelativePath('dsh-model-atlas/swarm-runtime'), { headers: { accept: 'application/json' } }, 6000)
-        if (r.status === 200 && r.json && r.json.ok === true) {
-          return { overrides: r.json.overrides || {}, available: true, error: r.json.error || '' }
-        }
-        return { overrides: {}, available: false, error: '' }
-      } catch {
-        return { overrides: {}, available: false, error: '' }
-      }
-    }
-
-    function readSwarmPresetLib() {
-      try {
-        const raw = window.localStorage.getItem(SWARM_PRESETS_KEY)
-        if (!raw) return { activeId: '', presets: [] }
-        const parsed = JSON.parse(raw)
-        if (!parsed || !Array.isArray(parsed.presets)) return { activeId: '', presets: [] }
-        const presets = parsed.presets.filter(p => p && typeof p.id === 'string' && p.table && p.table.roles && typeof p.table.roles === 'object')
-        const activeId = presets.some(p => p.id === parsed.activeId) ? parsed.activeId : (presets[0]?.id || '')
-        return { activeId, presets }
-      } catch {
-        return { activeId: '', presets: [] }
-      }
-    }
-
-    function writeSwarmPresetLib(lib) {
-      try {
-        window.localStorage.setItem(SWARM_PRESETS_KEY, JSON.stringify({ activeId: lib.activeId || '', presets: lib.presets || [] }))
-        return true
-      } catch {
-        return false
-      }
-    }
-
-    function newPresetId() {
-      return 'p-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6)
-    }
-
-    // --------------------------------------------------------------------------
-    // Shared runtime bridge: armed sessions, hidden submit rerouting, service IO
-    // --------------------------------------------------------------------------
-
-    const SWARM_BRIDGE = (() => {
-      const armed = new Set()
-      const pending = new Map()
-      const wrappedShells = new Map() // shell -> origSubmit
-      const listeners = new Set()
-      const cleanupFns = []
-      let inputHub = null
-      let remoteCommands = null
-      let agentTeamsSvc = null
-      let sessionsSvc = null
-      let rootCtx = null
-      let attached = false
-
-      try {
-        const raw = window.sessionStorage.getItem(SWARM_SESSION_KEY)
-        if (raw) {
-          const arr = JSON.parse(raw)
-          if (Array.isArray(arr)) for (const id of arr) if (typeof id === 'string' && id) armed.add(id)
-        }
-      } catch { /* sessionStorage optional */ }
-
-      const persistArmed = () => {
-        try { window.sessionStorage.setItem(SWARM_SESSION_KEY, JSON.stringify([...armed])) } catch { /* ignore */ }
-      }
-      const notify = () => {
-        for (const fn of [...listeners]) {
-          try { fn() } catch { /* ignore */ }
+      const applyFxProfile = (id) => {
+        if (id === 'custom') return
+        const preset = FX_PRESETS[id]
+        if (!preset) return
+        for (const key of FX_KEYS) {
+          if (!!settings[key] !== preset[key]) onSetting(key, preset[key])
         }
       }
 
-      const readSnap = (shell) => {
-        try {
-          if (shell?.state && typeof shell.state.getSnapshot === 'function') return shell.state.getSnapshot()
-          return shell?.snapshot || null
-        } catch {
-          return null
-        }
-      }
-
-      const safeNotify = (shell, level, text) => {
-        try {
-          if (typeof shell?.notify === 'function') { shell.notify(level, text); return }
-          if (typeof shell?.actions?.notify === 'function') { shell.actions.notify(level, text); return }
-        } catch { /* ignore */ }
-      }
-
-      const executeCommand = async (sessionId, line) => {
-        if (!remoteCommands || typeof remoteCommands.execute !== 'function') {
-          throw new Error('Swarm 启动通道尚未就绪（remote.commands 不可用），请稍后再试')
-        }
-        return remoteCommands.execute(sessionId, line, [])
-      }
-
-      const handleSubmit = (shell, sessionId, origSubmit, args) => {
-        if (!sessionId || !armed.has(sessionId)) return origSubmit.apply(shell, args)
-        // Rapid double-Enter while a Swarm dispatch is in flight: never fall through to LLM.
-        if (pending.has(sessionId)) return undefined
-
-        const snap = readSnap(shell)
-        const draft = String(snap?.draft ?? '')
-        const trimmed = draft.trim()
-        const phase = snap?.phase
-        const allowEmpty = args && args[2] === true
-
-        // Preserve native command lines, claimed commands, frozen phases and retry gestures.
-        if (allowEmpty || trimmed === '' || (phase !== undefined && phase !== 'plain') || trimmed.startsWith('/')) {
-          return origSubmit.apply(shell, args)
-        }
-
-        const atts = Array.isArray(snap?.attachmentIds) ? snap.attachmentIds : []
-        if (atts.length > 0) {
-          safeNotify(shell, 'info', 'Swarm 模式暂不发送图片/附件，请先移除附件（点左下角 Swarm 按钮选普通模型即可退出）')
-          return undefined
-        }
-
-        const rev = snap?.draftRev
-        const line = '/swarm ' + trimmed
-        pending.set(sessionId, true)
-        Promise.resolve()
-          .then(() => executeCommand(sessionId, line))
-          .then(
-            (res) => {
-              if (!res || res.ok !== true) {
-                const msg = res?.error?.message || (typeof res?.error === 'string' ? res.error : '') || 'Swarm 启动失败'
-                safeNotify(shell, 'error', String(msg).slice(0, 300))
-                return
-              }
-              const result = res.value?.result
-              if (result && result.kind === 'error') {
-                safeNotify(shell, 'error', String(result.text || 'Swarm 未能启动').slice(0, 300))
-                return
-              }
-              try {
-                const after = readSnap(shell)
-                if (after && after.draftRev === rev && (after.phase === undefined || after.phase === 'plain') && typeof shell.setDraft === 'function') {
-                  shell.setDraft('')
-                  try { shell.actions?.persistDraft?.() } catch { /* ignore */ }
-                  try { shell.persistCurrentDraft?.() } catch { /* ignore */ }
-                }
-              } catch { /* clearing draft failure must never break dispatch */ }
-              const text = result && typeof result.text === 'string' ? result.text.replace(/\s+/g, ' ').trim() : ''
-              safeNotify(shell, 'info', text ? text.slice(0, 120) : '已交给 Swarm 编排')
-            },
-            (err) => {
-              const msg = err instanceof Error ? err.message : String(err)
-              safeNotify(shell, 'error', `Swarm 启动失败：${String(msg).slice(0, 240)}`)
-            },
-          )
-          .finally(() => {
-            pending.delete(sessionId)
-          })
-        return undefined
-      }
-
-      const wrapShell = (sessionId, shell) => {
-        if (!shell || typeof shell.submit !== 'function') return shell
-        if (wrappedShells.has(shell)) return shell
-        const origSubmit = shell.submit
-        try {
-          Object.defineProperty(shell, 'submit', {
-            configurable: true,
-            writable: true,
-            enumerable: false,
-            value: function (...args) {
-              return handleSubmit(this || shell, sessionId, origSubmit, args)
-            },
-          })
-          wrappedShells.set(shell, origSubmit)
-        } catch { /* non-configurable host object: skip rather than break */ }
-        return shell
-      }
-
-      const ensureSessionShell = (sessionId) => {
-        if (!inputHub || !sessionId) return null
-        try {
-          let shell = null
-          if (typeof inputHub.shell === 'function') {
-            shell = inputHub.shell(sessionId)
-          } else if (sessionsSvc && typeof sessionsSvc.binding === 'function' && typeof inputHub.shellFor === 'function') {
-            const b = sessionsSvc.binding(sessionId)
-            if (b) shell = inputHub.shellFor(b)
-          }
-          return wrapShell(sessionId, shell)
-        } catch {
-          return null
-        }
-      }
-
-      const installHubHook = (hub) => {
-        if (!hub || inputHub === hub) return
-        uninstallHubHook()
-        inputHub = hub
-        if (typeof hub.shellFor === 'function') {
-          const origShellFor = hub.shellFor
-          const boundOrig = origShellFor.bind(hub)
-          try {
-            hub.shellFor = function (binding) {
-              const shell = boundOrig(binding)
-              return wrapShell(binding && binding.sessionId ? binding.sessionId : '', shell)
-            }
-            cleanupFns.push(() => {
-              try { hub.shellFor = origShellFor } catch { /* ignore */ }
-            })
-          } catch { /* ignore */ }
-        } else if (typeof hub.shell === 'function') {
-          const origShell = hub.shell
-          hub.shell = function (id) { return wrapShell(id, origShell.call(hub, id)) }
-          cleanupFns.push(() => {
-            try { hub.shell = origShell } catch { /* ignore */ }
-          })
-        }
-        // Wrap shells of already-armed sessions (e.g. after page reload).
-        for (const id of [...armed]) ensureSessionShell(id)
-      }
-
-      function uninstallHubHook() {
-        while (cleanupFns.length > 0) {
-          const fn = cleanupFns.pop()
-          try { fn() } catch { /* ignore */ }
-        }
-        for (const [shell, orig] of [...wrappedShells.entries()]) {
-          try { Object.defineProperty(shell, 'submit', { configurable: true, writable: true, value: orig }) } catch { /* ignore */ }
-        }
-        wrappedShells.clear()
-        inputHub = null
-      }
-
-      return {
-        isArmed(sessionId) {
-          return !!sessionId && armed.has(sessionId)
-        },
-        isPending(sessionId) {
-          return pending.has(sessionId)
-        },
-        subscribe(fn) {
-          listeners.add(fn)
-          return () => { listeners.delete(fn) }
-        },
-        attach(ctx) {
-          if (attached || !ctx || typeof ctx.inject !== 'function') return
-          attached = true
-          rootCtx = ctx
-
-          ctx.inject(['conversation'], (scope) => {
-            const conv = scope.conversation || (typeof scope.get === 'function' ? scope.get('conversation') : null)
-            const hub = conv?.input
-            if (hub) {
-              installHubHook(hub)
-              scope.effect(() => () => {
-                uninstallHubHook()
-                inputHub = null
-              }, 'dsh-model-atlas: swarm input hub')
-            }
-          })
-
-          ctx.inject(['remote.commands'], (scope) => {
-            const cmds = scope['remote.commands'] || (scope.remote && scope.remote.commands) || (typeof scope.get === 'function' ? scope.get('remote.commands') : null)
-            remoteCommands = cmds || null
-            scope.effect(() => () => {
-              remoteCommands = null
-            }, 'dsh-model-atlas: swarm remote.commands')
-          })
-
-          ctx.inject(['remote.agentTeams'], (scope) => {
-            const at = scope['remote.agentTeams'] || (scope.remote && scope.remote.agentTeams) || (typeof scope.get === 'function' ? scope.get('remote.agentTeams') : null)
-            agentTeamsSvc = at || null
-            scope.effect(() => () => {
-              agentTeamsSvc = null
-            }, 'dsh-model-atlas: swarm agentTeams')
-          })
-
-          ctx.inject(['sessions'], (scope) => {
-            sessionsSvc = scope.sessions || (typeof scope.get === 'function' ? scope.get('sessions') : null)
-            scope.effect(() => () => { sessionsSvc = null }, 'dsh-model-atlas: swarm sessions')
-          })
-        },
-        setConversationRef(conv, cmds, agentTeams, sessions) {
-          // Used by unit tests / preview harness to wire the exact same bridge logic.
-          if (cmds !== undefined) remoteCommands = cmds
-          if (agentTeams !== undefined) agentTeamsSvc = agentTeams
-          if (sessions !== undefined) sessionsSvc = sessions
-          if (conv?.input) installHubHook(conv.input)
-          return () => uninstallHubHook()
-        },
-        arm(sessionId) {
-          if (!sessionId) return
-          ensureSessionShell(sessionId)
-          if (!armed.has(sessionId)) {
-            armed.add(sessionId)
-            persistArmed()
-            notify()
-          }
-        },
-        disarm(sessionId) {
-          if (!sessionId) return
-          pending.delete(sessionId)
-          if (armed.delete(sessionId)) {
-            persistArmed()
-            notify()
-          }
-        },
-        focusComposer(sessionId) {
-          const shell = ensureSessionShell(sessionId)
-          try { shell?.focus?.() } catch { /* ignore */ }
-        },
-        notifySession(sessionId, level, text) {
-          const shell = ensureSessionShell(sessionId)
-          if (shell) safeNotify(shell, level, text)
-        },
-        async setTeamEnabled(sessionId, enabled) {
-          if (!agentTeamsSvc || typeof agentTeamsSvc.setEnabled !== 'function') {
-            throw new Error('智能体团队协作服务尚未就绪')
-          }
-          const res = await agentTeamsSvc.setEnabled(sessionId, enabled)
-          if (res && res.ok === false) throw new Error(res.error?.message || '切换智能体团队协作失败')
-          return res
-        },
-        openNativeBoard(sessionId) {
-          const tryActivateStore = () => {
-            try {
-              const uiConv = (rootCtx && typeof rootCtx.get === 'function' ? rootCtx.get('uiConversation') : null) || rootCtx?.uiConversation
-              const b = uiConv?.binding?.(sessionId)
-              if (b && typeof b.activate === 'function') b.activate('swarm')
-            } catch { /* optional */ }
-          }
-          const tryClickTab = () => {
-            try {
-              const tabs = document.querySelectorAll('[data-conversation-tabs] [role="tab"]')
-              for (const el of tabs) {
-                if (el.textContent && el.textContent.trim() === 'Swarm') {
-                  el.click()
-                  return true
-                }
-              }
-            } catch { /* ignore */ }
-            return false
-          }
-          setTimeout(() => {
-            const clicked = tryClickTab()
-            if (!clicked) tryActivateStore()
-          }, 40)
-        },
-        __debug: { handleSubmit, wrapShell, buildDutyTablePayload, canonicalDutyTable, parseRuntimeInputs },
-      }
-    })()
-
-    const SWARM_SAFE_ROLE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
-    const SWARM_RESERVED_IDS = new Set(['__proto__', 'constructor', 'prototype'])
-
-    function roleDraftsFromSource(source) {
-      const out = {}
-      if (!source || typeof source !== 'object') return out
-      for (const [id, raw] of Object.entries(source)) {
-        const c = clonePlain(raw) || {}
-        c.id = id
-        c.label = typeof c.label === 'string' && c.label ? c.label : id
-        c.description = typeof c.description === 'string' ? c.description : ''
-        c.fallbacks = Array.isArray(c.fallbacks) ? c.fallbacks.map(f => ({ ...f })) : []
-        out[id] = c
-      }
-      return out
-    }
-
-    function entryProviderId(e) {
-      return String(e?.providerId || e?.provider || e?.groupId || '')
-    }
-
-    function SwarmModelPicker({ title, entries, current, allowInherit = true, onSelect, onClose }) {
-      const [q, setQ] = useState('')
-      const inputRef = useRef(null)
-      const hasPinned = !!(current && current.provider && current.model)
-      const filtered = useMemo(() => {
-        const tokens = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
-        const list = entries || []
-        if (tokens.length === 0) return list.slice(0, 80)
-        const out = []
-        for (const e of list) {
-          const hay = `${e.model?.name || ''} ${e.model?.id || ''} ${entryProviderId(e)} ${e.groupName || ''}`.toLowerCase()
-          if (tokens.every(t => hay.includes(t))) {
-            out.push(e)
-            if (out.length >= 80) break
-          }
-        }
-        return out
-      }, [entries, q])
-      const currentFound = useMemo(() => {
-        if (!hasPinned) return false
-        return (entries || []).some(e => entryProviderId(e) === current.provider && e.model?.id === current.model)
-      }, [entries, current?.provider, current?.model, hasPinned])
-
-      return h('div', {
-        className: 'dsmc-swarm-picker-overlay',
-        role: 'dialog',
-        'aria-modal': 'true',
-        onMouseDown: (ev) => { if (ev.target === ev.currentTarget) onClose() },
-        onKeyDownCapture: (ev) => {
-          if (ev.key === 'Escape') {
-            ev.preventDefault()
-            ev.stopPropagation()
-            ev.nativeEvent?.stopImmediatePropagation?.()
-            onClose()
-            return
-          }
-          if (ev.key === 'Enter' && ev.target === inputRef.current && filtered[0]) {
-            ev.preventDefault()
-            ev.stopPropagation()
-            onSelect(filtered[0])
-          }
-        },
-      },
-        h('div', { className: 'dsmc-swarm-picker' },
-          h('div', { className: 'dsmc-swarm-picker-head' },
-            h('div', { className: 'dsmc-swarm-picker-title' }, title || '选择模型'),
-            h('button', { type: 'button', className: 'dsmc-swarm-icon-btn', onClick: onClose, title: '关闭', 'aria-label': '关闭选择模型' },
-              h(Icon, { name: 'close', size: 14 }))),
-          h('div', { className: 'dsmc-swarm-picker-search' },
-            h(Icon, { name: 'search', size: 14, className: 'dsmc-search-icon' }),
-            h('input', {
-              ref: inputRef,
-              autoFocus: true,
-              className: 'dsmc-swarm-input',
-              value: q,
-              placeholder: '搜索模型名称、模型 ID 或渠道…',
-              onChange: (ev) => setQ(ev.target.value),
-            })),
-          h('div', { className: 'dsmc-swarm-picker-list' },
-            allowInherit ? h('button', {
-              type: 'button',
-              className: 'dsmc-swarm-picker-row' + (!hasPinned ? ' is-selected' : ''),
-              onClick: () => onSelect(null),
-            },
-              h('span', { className: 'dsmc-swarm-fallback-mark' }, '∞'),
-              h('span', { className: 'dsmc-swarm-picker-main' },
-                h('span', { className: 'dsmc-swarm-picker-name' }, '跟随全局默认（继承）'),
-                h('span', { className: 'dsmc-swarm-picker-sub' }, '不指定渠道和模型，使用 Swarm 全局默认模型')),
-              !hasPinned ? h(Icon, { name: 'check', size: 15, className: 'dsmc-swarm-accent-icon' }) : null,
-            ) : null,
-            hasPinned && !currentFound ? h('div', { className: 'dsmc-swarm-picker-keep' },
-              h(Icon, { name: 'info', size: 13 }),
-              h('span', null, `当前为 ${current.provider} / ${current.model}（不在目录中，保留原值；点下方可更换）`)) : null,
-            filtered.map((e) => {
-              const pid = entryProviderId(e)
-              const mid = e.model?.id || ''
-              const selected = hasPinned && current.provider === pid && current.model === mid
-              return h('button', {
-                key: e.key || `${pid}:${mid}`,
-                type: 'button',
-                className: 'dsmc-swarm-picker-row' + (selected ? ' is-selected' : ''),
-                onClick: () => onSelect(e),
-              },
-                h(BrandMark, { entry: e, size: 24 }),
-                h('span', { className: 'dsmc-swarm-picker-main' },
-                  h('span', { className: 'dsmc-swarm-picker-name' }, e.model?.name || mid),
-                  h('span', { className: 'dsmc-swarm-picker-sub' }, `${pid} / ${mid}`)),
-                selected ? h(Icon, { name: 'check', size: 15, className: 'dsmc-swarm-accent-icon' }) : null,
-              )
-            }),
-            filtered.length === 0 ? h('div', { className: 'dsmc-empty' }, '没有匹配的模型') : null),
-        ),
-      )
-    }
-
-    function SwarmRoleCard({ roleId, role, entries, roleMap, onPatch, onRemove }) {
-      const [personaOpen, setPersonaOpen] = useState(false)
-      const [pickerMode, setPickerMode] = useState(null) // null | 'primary' | 'fallback'
-      const isBuiltin = SWARM_BUILTIN_ROLES.includes(roleId)
-      const primaryPinned = !!(role.provider && role.model)
-      const primaryEntry = primaryPinned ? roleMap.get(`${role.provider}\n${role.model}`) : null
-      const fallbacks = Array.isArray(role.fallbacks) ? role.fallbacks : []
-      const efforts = SWARM_EFFORTS.some(x => x.value === (role.reasoningEffort || ''))
-        ? SWARM_EFFORTS
-        : [...SWARM_EFFORTS, { value: role.reasoningEffort, label: role.reasoningEffort }]
-
-      const moveFallback = (index, delta) => {
-        const target = index + delta
-        if (target < 0 || target >= fallbacks.length) return
-        const next = [...fallbacks]
-        const tmp = next[index]
-        next[index] = next[target]
-        next[target] = tmp
-        onPatch({ fallbacks: next })
-      }
-
-      return h('div', { className: 'dsmc-swarm-role', 'data-role-id': roleId },
-        h('div', { className: 'dsmc-swarm-role-head' },
-          h('div', { className: 'dsmc-swarm-role-title' },
-            h('span', { className: 'dsmc-swarm-role-name' }, isBuiltin && SWARM_ROLE_CN[roleId] ? (role.label && role.label !== SWARM_ROLE_CN[roleId] ? `${SWARM_ROLE_CN[roleId]} · ${role.label}` : SWARM_ROLE_CN[roleId]) : (role.label || roleId)),
-            h('code', { className: 'dsmc-swarm-mono-tag' }, roleId)),
-          onRemove ? h('button', {
-            type: 'button',
-            className: 'dsmc-swarm-link-btn is-danger',
-            onClick: onRemove,
-            title: '从草稿中移除该自定义角色（保存后生效）',
-          }, '删除') : null),
-        h('div', { className: 'dsmc-swarm-field' },
-          h('div', { className: 'dsmc-swarm-field-label' },
-            h('span', null, '主模型'),
-            primaryPinned ? h('button', {
-              type: 'button',
-              className: 'dsmc-swarm-link-btn',
-              onClick: () => onPatch({ provider: undefined, model: undefined }),
-            }, '改为继承') : h('span', { className: 'dsmc-swarm-field-hint' }, '留空用 Swarm 全局默认')),
+      return h('div', { className: 'ma-settings' },
+        h('div', { className: 'ma-settings-head' },
           h('button', {
-            type: 'button',
-            className: 'dsmc-swarm-model-btn' + (primaryPinned ? '' : ' is-inherit'),
-            onClick: () => setPickerMode('primary'),
-            'data-picker-open': `${roleId}:primary`,
-          },
-            primaryPinned
-              ? (primaryEntry
-                ? h(BrandMark, { entry: primaryEntry, size: 26 })
-                : h('span', { className: 'dsmc-swarm-fallback-mark' }, swarmCleanText(role.model, 4).slice(0, 1).toUpperCase() || 'M'))
-              : h('span', { className: 'dsmc-swarm-fallback-mark' }, '∞'),
-            h('span', { className: 'dsmc-swarm-model-btn-text' },
-              h('span', { className: 'dsmc-swarm-model-btn-name' }, primaryPinned ? (primaryEntry?.model?.name || role.model) : '跟随全局默认（继承）'),
-              primaryPinned ? h('span', { className: 'dsmc-swarm-model-btn-sub' }, `${role.provider} / ${role.model}`) : null),
-            h(Icon, { name: 'chevron', size: 13, className: 'dsmc-chevron' }))),
-        h('div', { className: 'dsmc-swarm-grid2' },
-          h('div', { className: 'dsmc-swarm-field' },
-            h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '思考强度')),
-            h('select', {
-              className: 'dsmc-swarm-select',
-              value: role.reasoningEffort || '',
-              onChange: (ev) => onPatch({ reasoningEffort: ev.target.value || undefined }),
-              'data-field': `${roleId}:effort`,
-            }, efforts.map(o => h('option', { key: o.value || '__inherit__', value: o.value }, o.label)))),
-          h('div', { className: 'dsmc-swarm-field' },
-            h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '角色并发上限'), h('span', { className: 'dsmc-swarm-field-hint' }, '1–64')),
-            h('input', {
-              type: 'number',
-              min: 1,
-              max: 64,
-              step: 1,
-              className: 'dsmc-swarm-input',
-              placeholder: '留空继承全局',
-              value: role.maxConcurrent ?? '',
-              onChange: (ev) => {
-                const raw = ev.target.value
-                if (raw === '') { onPatch({ maxConcurrent: undefined }); return }
-                const n = Number(raw)
-                onPatch({ maxConcurrent: Number.isFinite(n) ? Math.trunc(n) : undefined })
-              },
-              'data-field': `${roleId}:maxConcurrent`,
-            }))),
-        h('div', { className: 'dsmc-swarm-field dsmc-swarm-fb-field' },
-          h('div', { className: 'dsmc-swarm-field-label' },
-            h('span', null, '回退链 ', h('span', { className: 'dsmc-swarm-field-hint' }, `${fallbacks.length}/16 · 失败按序切换`)),
-            h('button', {
-              type: 'button',
-              className: 'dsmc-swarm-add-btn-inline',
-              disabled: fallbacks.length >= 16,
-              onClick: () => setPickerMode('fallback'),
-              'data-add-fallback': roleId,
-            }, '+ 添加回退'))),
-        fallbacks.length > 0 ? h('div', { className: 'dsmc-swarm-fb-list' },
-          fallbacks.map((f, i) => {
-            const fEntry = roleMap.get(`${f.provider}\n${f.model}`)
-            return h('div', { key: `${f.provider}:${f.model}:${i}`, className: 'dsmc-swarm-fb-item' },
-              h('span', { className: 'dsmc-swarm-fb-idx' }, String(i + 1)),
-              fEntry ? h(BrandMark, { entry: fEntry, size: 20 }) : h('span', { className: 'dsmc-swarm-fallback-mark is-sm' }, swarmCleanText(f.model, 4).slice(0, 1).toUpperCase()),
-              h('span', { className: 'dsmc-swarm-fb-text' },
-                h('span', { className: 'dsmc-swarm-fb-name' }, f.model),
-                h('span', { className: 'dsmc-swarm-fb-prov' }, `${f.provider}${f.reasoningEffort ? ' · ' + f.reasoningEffort : ''}`)),
-              h('button', { type: 'button', className: 'dsmc-swarm-mini-btn', disabled: i === 0, title: '上移', onClick: () => moveFallback(i, -1) }, '↑'),
-              h('button', { type: 'button', className: 'dsmc-swarm-mini-btn', disabled: i === fallbacks.length - 1, title: '下移', onClick: () => moveFallback(i, 1) }, '↓'),
-              h('button', {
-                type: 'button',
-                className: 'dsmc-swarm-mini-btn',
-                title: '移除回退',
-                onClick: () => onPatch({ fallbacks: fallbacks.filter((_, idx) => idx !== i) }),
-              }, '×'))
-          })) : null,
-        h('div', { className: 'dsmc-swarm-persona' },
-          h('button', {
-            type: 'button',
-            className: 'dsmc-swarm-persona-toggle',
-            'aria-expanded': personaOpen,
-            onClick: () => setPersonaOpen(v => !v),
-          },
-            h(Icon, { name: 'chevron', size: 13, className: 'dsmc-chevron' + (personaOpen ? ' is-open' : '') }),
-            h('span', null, '人设、显示名与职责说明'),
-            role.persona ? h('span', { className: 'dsmc-swarm-field-hint' }, '已自定义人设') : null),
-          personaOpen ? h('div', { className: 'dsmc-swarm-persona-body' },
-            h('div', { className: 'dsmc-swarm-grid2' },
-              h('div', { className: 'dsmc-swarm-field' },
-                h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '显示名称')),
-                h('input', {
-                  type: 'text', maxLength: 256, className: 'dsmc-swarm-input', value: role.label || '',
-                  onChange: (ev) => onPatch({ label: ev.target.value }),
-                })),
-              h('div', { className: 'dsmc-swarm-field' },
-                h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '职责简述')),
-                h('input', {
-                  type: 'text', maxLength: 4096, className: 'dsmc-swarm-input', value: role.description || '', placeholder: '简短描述这个角色的职责',
-                  onChange: (ev) => onPatch({ description: ev.target.value }),
-                }))),
-            h('div', { className: 'dsmc-swarm-field' },
-              h('div', { className: 'dsmc-swarm-field-label' }, h('span', null, '人设提示词 (persona)'), h('span', { className: 'dsmc-swarm-field-hint' }, '留空用默认')),
-              h('textarea', {
-                rows: 3, maxLength: 32768, className: 'dsmc-swarm-textarea', value: role.persona || '',
-                placeholder: '自定义系统人设提示（高级，通常保持默认即可）',
-                onChange: (ev) => onPatch({ persona: ev.target.value || undefined }),
-              }))) : null),
-        pickerMode ? h(SwarmModelPicker, {
-          title: pickerMode === 'primary' ? `选择「${role.label || roleId}」主模型` : `为「${role.label || roleId}」添加回退模型`,
-          entries,
-          current: pickerMode === 'primary' ? { provider: role.provider, model: role.model } : undefined,
-          allowInherit: pickerMode === 'primary',
-          onClose: () => setPickerMode(null),
-          onSelect: (entry) => {
-            if (pickerMode === 'primary') {
-              if (!entry) onPatch({ provider: undefined, model: undefined })
-              else onPatch({ provider: entryProviderId(entry), model: entry.model.id })
-            } else if (entry) {
-              onPatch({ fallbacks: [...fallbacks, { provider: entryProviderId(entry), model: entry.model.id }] })
-            }
-            setPickerMode(null)
-          },
-        }) : null,
-      )
-    }
+            type: 'button', className: 'ma-icon-btn', 'aria-label': '返回模型列表', title: '返回',
+            onClick: onBack,
+          }, h(Icon, { name: 'back', size: 18 })),
+          h('div', { className: 'ma-settings-title' }, '设置'),
+          h('div', { className: 'ma-settings-sub' }, '改动立即生效并保存在本机')),
+        h('div', { className: 'ma-settings-body' },
 
-    // Session cache for Swarm panel: survives leaving/re-entering the Swarm tab inside the same
-    // open menu (zero refetch, zero spinner, unsaved draft preserved). Cleared on every menu open
-    // so closing & reopening the picker always reads the latest Swarm configuration.
-    let swarmPanelCache = null
-    function resetSwarmPanelCache() { swarmPanelCache = null }
-    function getSwarmPanelCache() { return swarmPanelCache }
+          h('div', { className: 'ma-set-group-title' }, '外观'),
+          h(SettingRow, { label: '主题', hint: '「自动」跟随宿主深浅色' },
+            h(Segmented, { value: settings.theme, options: THEME_OPTIONS, ariaLabel: '主题', slide: slideOn, onChange: v => onSetting('theme', v) })),
+          h(SettingRow, { label: '面板尺寸', hint: '紧凑 620×420 · 标准 742×482 · 宽 880×560' },
+            h(Segmented, { value: settings.size, options: SIZE_OPTIONS, ariaLabel: '面板尺寸', slide: slideOn, onChange: v => onSetting('size', v) })),
+          h(SettingRow, { label: '列表密度', hint: '控制每一行模型的高度' },
+            h(Segmented, { value: settings.density, options: DENSITY_OPTIONS, ariaLabel: '列表密度', slide: slideOn, onChange: v => onSetting('density', v) })),
+          h(SettingRow, { label: '毛玻璃质感', hint: activeGlass.hint },
+            h(Segmented, { value: settings.glass, options: GLASS_OPTIONS, ariaLabel: '毛玻璃质感', slide: slideOn, onChange: v => onSetting('glass', v) })),
+          h('div', { className: 'ma-set-block' },
+            h('div', { className: 'ma-set-top' },
+              h('div', { className: 'ma-set-copy' },
+                h('div', { className: 'ma-set-label' }, '开合动画'),
+                h('div', { className: 'ma-set-hint' }, activeAnim.hint)),
+              h('div', { className: 'ma-set-control' },
+                h(Segmented, { value: settings.animation, options: ANIMATION_OPTIONS, ariaLabel: '开合动画', slide: slideOn, onChange: v => { onSetting('animation', v); onPreview() } }))),
+            h('div', { className: 'ma-anim-demo-wrap' },
+              h('div', { key: previewNonce, className: 'ma-anim-demo', 'data-ma-anim': settings.animation },
+                ANIM_DEMO_NAMES.map((name, i) => h('div', { key: name, className: 'ma-anim-demo-row', style: { '--ma-i': i } },
+                  h('span', { className: 'ma-anim-demo-dot' }),
+                  h('span', { className: 'ma-anim-demo-name' }, name),
+                  i === 0 ? h(Icon, { name: 'check', size: 12 }) : null))),
+              h('button', { type: 'button', className: 'ma-link-btn', onClick: onPreview }, '重播动画'))),
 
-    // Scheme D crossfade via native View Transitions, scoped to .dsmc-main-col only.
-    let swarmVtScopeCount = 0
-    function runSwarmNavTransition(applyChange, targetSwarm) {
-      if (typeof document === 'undefined' || typeof document.startViewTransition !== 'function') {
-        applyChange()
-        return null
-      }
-      let cleaned = false
-      const cleanScope = () => {
-        if (cleaned) return
-        cleaned = true
-        window.clearTimeout(safetyTimer)
-        swarmVtScopeCount = Math.max(0, swarmVtScopeCount - 1)
-        if (swarmVtScopeCount === 0) document.documentElement.classList.remove('dsmc-vt-scope')
-      }
-      swarmVtScopeCount += 1
-      document.documentElement.classList.add('dsmc-vt-scope')
-      const safetyTimer = window.setTimeout(cleanScope, 1500)
-      const flushSync = (ReactDOM && typeof ReactDOM.flushSync === 'function')
-        ? (fn) => ReactDOM.flushSync(fn)
-        : (fn) => fn()
-      let vt = null
-      try {
-        vt = document.startViewTransition(() => {
-          flushSync(() => applyChange())
-          if (!targetSwarm) return undefined
-          // On first uncached entry, hold old snapshot until Swarm data is ready (or timeout),
-          // so the crossfade dissolves straight into the real panel without a skeleton flash.
-          // Never await requestAnimationFrame here (paused during VT DOM update callback).
-          return (async () => {
-            const t0 = performance.now()
-            while (performance.now() - t0 < 650) {
-              const host = document.querySelector('.dsmc-swarm-content')
-              if (host && host.getClientRects().length > 0) {
-                if (host.querySelector('.dsmc-swarm-panel.is-ready') || host.querySelector('.dsmc-swarm-missing, .dsmc-swarm-state-error')) break
-              }
-              await new Promise(r => window.setTimeout(r, 12))
-            }
-          })()
-        })
-        if (vt && vt.finished && typeof vt.finished.then === 'function') {
-          vt.finished.then(cleanScope, cleanScope)
-          if (vt.ready && typeof vt.ready.catch === 'function') vt.ready.catch(() => {})
-          if (vt.updateCallbackDone && typeof vt.updateCallbackDone.catch === 'function') vt.updateCallbackDone.catch(() => {})
-        } else {
-          cleanScope()
-        }
-      } catch (_) {
-        try { applyChange() } catch (__) {}
-        cleanScope()
-      }
-      return vt
-    }
+          h('div', { className: 'ma-set-group-title' }, '动效细节'),
+          h(SettingRow, {
+            label: '动效方案',
+            hint: settings.animation === 'off'
+              ? '当前「开合动画」为关闭档，以下动效全部停用；把开合动画改成其他档位后生效。'
+              : '一键切换：全部 / 精简（保留退场、原点弹出、滑动指示、按压回弹）/ 自定义 / 关闭；下面每个动效也可单独开关。',
+          }, h(Segmented, { value: fxProfile, options: FX_PROFILE_OPTIONS, ariaLabel: '动效方案', slide: slideOn, onChange: applyFxProfile })),
+          ...FX_ROWS.map(([key, label, hint]) => switchRow(key, label, hint)),
 
-    function SwarmPanel({ sessionId, entries, useProjection, setTeamMode, onClosePanel }) {
-      const cached = getSwarmPanelCache()
-      const [view, setView] = useState(() => (cached ? cached.view : { phase: 'loading', version: '', error: '' }))
-      const [board, setBoard] = useState(() => (cached ? cached.board : null))
-      const [serverLocked, setServerLocked] = useState(() => (cached ? cached.serverLocked : false))
-      const [rolesDraft, setRolesDraft] = useState(() => (cached ? cached.rolesDraft : {}))
-      const [lockIntent, setLockIntent] = useState(() => (cached ? cached.lockIntent : false))
-      const lockNoteRef = useRef(cached ? cached.lockNote || '' : '')
-      const [dirty, setDirty] = useState(() => (cached ? cached.dirty : false))
-      const [presetLib, setPresetLib] = useState(() => (cached ? cached.presetLib : readSwarmPresetLib()))
-      const [draftPresetId, setDraftPresetId] = useState(() => (cached ? cached.draftPresetId || '' : ''))
-      const [presetForm, setPresetForm] = useState(() => (cached ? cached.presetForm || null : null))
-      const [pendingSwitchId, setPendingSwitchId] = useState('')
-      const [newRoleId, setNewRoleId] = useState(() => (cached ? cached.newRoleId || '' : ''))
-      const [runtimeOpen, setRuntimeOpen] = useState(() => (cached ? !!cached.runtimeOpen : false))
-      const [runtimeDraft, setRuntimeDraft] = useState(() => (cached ? cached.runtimeDraft : {}))
-      const [runtimeWarn, setRuntimeWarn] = useState(() => (cached ? cached.runtimeWarn || '' : ''))
-      const [runtimeError, setRuntimeError] = useState('')
-      const [busy, setBusy] = useState('')
-      const [toast, setToast] = useState('')
-      const [panelError, setPanelError] = useState('')
+          h('div', { className: 'ma-set-group-title' }, '显示'),
+          h(SettingRow, { label: '主列表分组', hint: '「连接来源」把免费模型、WorkBuddy、渠道账号和你的 API 分成大组，组内再按模型厂商分小组' },
+            h(Segmented, { value: settings.groupBy, options: GROUP_BY_OPTIONS, ariaLabel: '主列表分组', slide: slideOn, onChange: v => onSetting('groupBy', v) })),
+          switchRow('askEffort', '选模型后选推理强度', '点选带多个档位的模型后，上方列表收起，只留下推理强度条与团队按钮；选定档位才一次性生效'),
+          switchRow('confirmSingleEffort', '仅 1 档也等待确认', '关闭时，只有 1 个档位的模型会被直接选中，不再停下来等待'),
+          switchRow('showEffort', '推理强度条', '在面板底部显示当前模型的推理强度分段切换'),
+          switchRow('showTeam', '团队协作按钮', '在推理强度条右侧显示智能体团队协作圆钮'),
+          switchRow('showFavorites', '收藏分组', '在「全部」顶部优先展示已收藏的模型'),
+          switchRow('showRecent', '最近使用分组', '在「全部」顶部展示最近选过的模型'),
+          switchRow('showTags', '模型标签', '显示模型自带的角标（如免费、NEW）'),
+          switchRow('showProbe', '探测状态点', '在每行显示可用性状态点，并提供探测按钮与「仅可用」筛选'),
 
-      const swarmArmed = useSyncExternalStore(
-        (cb) => SWARM_BRIDGE.subscribe(cb),
-        () => !!(sessionId && SWARM_BRIDGE.isArmed(sessionId)),
-        () => false,
-      )
-      const teamProjection = typeof useProjection === 'function' ? useProjection('agentTeam') : undefined
-      const teamOn = !!(teamProjection && teamProjection.enabled)
+          h('div', { className: 'ma-set-group-title' }, '操作'),
+          switchRow('keyboard', '键盘导航', '↑ ↓ 移动高亮，Enter 确认；选档阶段 ← → 换档、Enter 确认'),
+          switchRow('hotkey', '快捷键 Alt+M', '在任意位置按 Alt+M 开合模型选择器'),
+          switchRow('autofocus', '打开后聚焦搜索框', '关闭后打开面板不会抢输入焦点'),
+          switchRow('closeOnSelect', '选择后关闭面板', '关闭后选中模型面板保持打开，可继续调推理强度'),
 
-      const roleMap = useMemo(() => {
-        const m = new Map()
-        for (const e of entries || []) {
-          const pid = entryProviderId(e)
-          const mid = e.model?.id
-          if (pid && mid) {
-            const k = `${pid}\n${mid}`
-            if (!m.has(k)) m.set(k, e)
-          }
-        }
-        return m
-      }, [entries])
-
-      useEffect(() => {
-        if (!toast) return undefined
-        const t = window.setTimeout(() => setToast(''), 4200)
-        return () => window.clearTimeout(t)
-      }, [toast])
-
-      const draftTable = useMemo(
-        () => buildDutyTablePayload(rolesDraft, serverLocked ? false : lockIntent === true, lockNoteRef.current || ''),
-        [rolesDraft, lockIntent, serverLocked],
-      )
-
-      const loadAll = async () => {
-        setBusy('load')
-        setPanelError('')
-        try {
-          const health = await checkSwarmHealth()
-          if (!health.installed) {
-            setView({ phase: 'missing', version: '', error: '' })
-            return
-          }
-          if (!health.healthy) {
-            setView({ phase: 'error', version: health.version || '', error: health.error || 'Swarm 服务暂不可用' })
-            return
-          }
-          const [bRes, rtRes] = await Promise.all([fetchSwarmBoard(), fetchSwarmDiskOverrides()])
-          if (!bRes.ok) {
-            if (bRes.status === 404) { setView({ phase: 'missing', version: '', error: '' }); return }
-            setView({ phase: 'error', version: health.version || '', error: bRes.error })
-            return
-          }
-          const b = bRes.board
-          let lib = readSwarmPresetLib()
-          if (lib.presets.length === 0) {
-            const first = {
-              id: newPresetId(),
-              name: '默认编排',
-              table: buildDutyTablePayload(b.roles || {}, b.override?.enabled === true, b.override?.note || ''),
-              updatedAt: Date.now(),
-            }
-            lib = { activeId: first.id, presets: [first] }
-            writeSwarmPresetLib(lib)
-          }
-          const active = lib.presets.find(p => p.id === lib.activeId) || lib.presets[0]
-          const fromPreset = active && active.table?.roles
-          const sourceRoles = fromPreset ? active.table.roles : (b.roles || {})
-          const sLocked = b.override?.enabled === true
-          const targetLock = fromPreset ? (active.table.override?.enabled === true) : sLocked
-          const note = fromPreset ? (active.table.override?.note || '') : (b.override?.note || '')
-          lockNoteRef.current = note
-
-          setBoard(b)
-          setView({ phase: 'ready', version: b.version || health.version || '', error: '' })
-          setServerLocked(sLocked)
-          setRolesDraft(roleDraftsFromSource(sourceRoles))
-          setLockIntent(targetLock)
-          setPresetLib(lib)
-          setDraftPresetId(active ? active.id : '')
-          setDirty(false)
-          setPendingSwitchId('')
-          setPresetForm(null)
-          setRuntimeDraft(runtimeDraftFrom(b.runtime, rtRes.overrides))
-          setRuntimeWarn(rtRes.available
-            ? (rtRes.error ? `读取本地 runtime.json 提示：${rtRes.error}` : '')
-            : '重启一次 DSH 后可读取本机已保存的全部隐藏覆盖项（当前未显示的 3 项按默认值预填）。')
-          setRuntimeError('')
-        } catch (err) {
-          setView({ phase: 'error', version: '', error: err instanceof Error ? err.message : String(err) })
-        } finally {
-          setBusy('')
-        }
-      }
-
-      useEffect(() => {
-        if (!getSwarmPanelCache()) loadAll()
-        // Only fetch when entering an uncached Swarm panel; never poll.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [])
-
-      // Keep session snapshot in sync after every committed render (hooks stay above early returns).
-      useEffect(() => {
-        if (view.phase !== 'ready') return
-        swarmPanelCache = {
-          view,
-          board,
-          serverLocked,
-          rolesDraft,
-          lockIntent,
-          lockNote: lockNoteRef.current,
-          dirty,
-          presetLib,
-          draftPresetId,
-          presetForm,
-          newRoleId,
-          runtimeOpen,
-          runtimeDraft,
-          runtimeWarn,
-        }
-      })
-
-      const persistLib = (lib) => {
-        setPresetLib(lib)
-        const ok = writeSwarmPresetLib(lib)
-        if (!ok) setPanelError('写入本地预设库失败：浏览器存储空间可能已满')
-      }
-
-      const applyPresetToEditor = (p, lib) => {
-        if (!p) return
-        lockNoteRef.current = p.table?.override?.note || ''
-        setRolesDraft(roleDraftsFromSource(p.table?.roles || {}))
-        setLockIntent(p.table?.override?.enabled === true)
-        setDraftPresetId(p.id)
-        const nextLib = { ...lib, activeId: p.id }
-        persistLib(nextLib)
-        setDirty(false)
-        setPresetForm(null)
-        setPendingSwitchId('')
-        setPanelError('')
-      }
-
-      const requestSwitchPreset = (id) => {
-        if (!id || id === draftPresetId) return
-        if (dirty) { setPendingSwitchId(id); return }
-        const p = presetLib.presets.find(x => x.id === id)
-        if (p) applyPresetToEditor(p, presetLib)
-      }
-
-      const patchRole = (roleId, patch) => {
-        setRolesDraft(prev => ({ ...prev, [roleId]: { ...prev[roleId], ...patch } }))
-        setDirty(true)
-        setPanelError('')
-      }
-
-      const removeCustomRole = (roleId) => {
-        if (SWARM_BUILTIN_ROLES.includes(roleId)) return
-        setRolesDraft(prev => {
-          const next = { ...prev }
-          delete next[roleId]
-          return next
-        })
-        setDirty(true)
-        setToast(`已从草稿移除角色「${roleId}」，保存并应用后生效`)
-      }
-
-      const addCustomRole = () => {
-        const raw = newRoleId.trim()
-        const id = cleanCustomRoleId(raw)
-        if (!id || !SWARM_SAFE_ROLE_ID.test(id) || SWARM_RESERVED_IDS.has(id)) {
-          setPanelError('自定义角色 ID 需以字母或数字开头，只能包含字母、数字、- 或 _')
-          return
-        }
-        if (Object.prototype.hasOwnProperty.call(rolesDraft, id)) {
-          setPanelError(`角色「${id}」已存在`)
-          return
-        }
-        setRolesDraft(prev => ({
-          ...prev,
-          [id]: { id, label: id, description: '', fallbacks: [] },
-        }))
-        setNewRoleId('')
-        setDirty(true)
-        setPanelError('')
-        setToast(`已添加角色「${id}」，请为它选择主模型并保存`)
-      }
-
-      const resetDraftToServer = () => {
-        if (!board) return
-        lockNoteRef.current = board.override?.note || ''
-        setRolesDraft(roleDraftsFromSource(board.roles || {}))
-        setLockIntent(board.override?.enabled === true)
-        setDirty(false)
-        setPanelError('')
-      }
-
-      const savePresetAndApply = async () => {
-        if (!board || busy === 'save') return false
-        setBusy('save')
-        setPanelError('')
-        try {
-          const effectiveLock = serverLocked ? false : lockIntent === true
-          const tableForServer = buildDutyTablePayload(rolesDraft, effectiveLock, lockNoteRef.current || '')
-          const tableForPreset = buildDutyTablePayload(rolesDraft, lockIntent === true, lockNoteRef.current || '')
-
-          // Always upsert into a concrete preset so the preset library mirrors what is applied.
-          let lib = presetLib
-          let targetId = draftPresetId || lib.activeId
-          let target = lib.presets.find(p => p.id === targetId)
-          if (!target) {
-            target = { id: newPresetId(), name: `编排 ${lib.presets.length + 1}`, table: tableForPreset, updatedAt: Date.now() }
-            targetId = target.id
-            lib = { activeId: targetId, presets: [...lib.presets, target] }
-          } else {
-            lib = {
-              ...lib,
-              activeId: targetId,
-              presets: lib.presets.map(p => p.id === targetId ? { ...p, table: tableForPreset, updatedAt: Date.now() } : p),
-            }
-          }
-          persistLib(lib)
-          setDraftPresetId(targetId)
-
-          const res = await postSwarmAction({ action: 'set-duty-table', table: tableForServer })
-          const saved = res.table || tableForServer
-          const nextServerLocked = saved.override?.enabled === true
-          setBoard(prev => prev ? { ...prev, roles: saved.roles || tableForServer.roles, override: saved.override } : prev)
-          setServerLocked(nextServerLocked)
-          setRolesDraft(roleDraftsFromSource(saved.roles || tableForServer.roles))
-          if (serverLocked && !nextServerLocked) setLockIntent(false)
-          setDirty(false)
-          setToast(serverLocked && !nextServerLocked ? '已解除锁定、保存当前预设并应用到 Swarm' : '已保存当前预设并应用到 Swarm')
-          return true
-        } catch (err) {
-          setPanelError(err instanceof Error ? err.message : String(err))
-          return false
-        } finally {
-          setBusy('')
-        }
-      }
-
-      const saveRuntime = async () => {
-        if (busy === 'runtime') return
-        setRuntimeError('')
-        let clean
-        try {
-          clean = parseRuntimeInputs(runtimeDraft)
-        } catch (err) {
-          setRuntimeError(err instanceof Error ? err.message : String(err))
-          return
-        }
-        setBusy('runtime')
-        try {
-          await postSwarmAction({ action: 'set-runtime', runtime: clean })
-          setToast('已保存 12 项运行时参数')
-          const bRes = await fetchSwarmBoard()
-          if (bRes.ok) setBoard(prev => prev ? { ...prev, ...bRes.board, roles: prev.roles, override: prev.override } : prev)
-        } catch (err) {
-          setRuntimeError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy('')
-        }
-      }
-
-      const submitPresetForm = () => {
-        const mode = presetForm?.mode
-        const val = String(presetForm?.value || '').trim()
-        if (mode === 'rename') {
-          const targetId = presetForm.id
-          const nextName = val || presetLib.presets.find(p => p.id === targetId)?.name || '未命名预设'
-          persistLib({
-            ...presetLib,
-            presets: presetLib.presets.map(p => p.id === targetId ? { ...p, name: nextName.slice(0, 60) } : p),
-          })
-          setPresetForm(null)
-          setToast(`已重命名为「${nextName.slice(0, 60)}」`)
-          return
-        }
-        const name = (val || `预设 ${presetLib.presets.length + 1}`).slice(0, 60)
-        const tableForPreset = buildDutyTablePayload(rolesDraft, lockIntent === true, lockNoteRef.current || '')
-        const p = { id: newPresetId(), name, table: tableForPreset, updatedAt: Date.now() }
-        const lib = { activeId: p.id, presets: [...presetLib.presets, p] }
-        applyPresetToEditor(p, lib)
-        setToast(mode === 'create' ? `已新建预设「${name}」（尚未应用到 Swarm，点上方按钮启用）` : `已另存为预设「${name}」`)
-      }
-
-      const deleteActivePreset = () => {
-        const id = draftPresetId || presetLib.activeId
-        const list = presetLib.presets
-        if (list.length <= 1) {
-          setToast('至少保留一套预设（可直接修改或重命名这套预设）')
-          return
-        }
-        const remaining = list.filter(p => p.id !== id)
-        const nextLib = { activeId: remaining[0].id, presets: remaining }
-        applyPresetToEditor(remaining[0], nextLib)
-        setToast('已删除所选预设')
-      }
-
-      const handleUseSwarm = async () => {
-        if (busy || !sessionId) return
-        setBusy('arm')
-        setPanelError('')
-        let switchedTeam = false
-        try {
-          const serverPayload = buildDutyTablePayload(board?.roles || {}, board?.override?.enabled === true, board?.override?.note || '')
-          const needWrite = dirty || canonicalDutyTable(draftTable) !== canonicalDutyTable(serverPayload)
-          if (needWrite) {
-            setBusy('')
-            const ok = await savePresetAndApply()
-            if (!ok) { setBusy(''); return }
-          }
-          if (teamOn) {
-            if (typeof setTeamMode === 'function') {
-              const r = await setTeamMode(false)
-              if (r && r.ok === false) throw new Error(r.error?.message || '关闭失败')
-            } else {
-              await SWARM_BRIDGE.setTeamEnabled(sessionId, false)
-            }
-            switchedTeam = true
-          }
-          SWARM_BRIDGE.arm(sessionId)
-          onClosePanel?.()
-          window.setTimeout(() => {
-            SWARM_BRIDGE.focusComposer(sessionId)
-            SWARM_BRIDGE.notifySession(
-              sessionId,
-              'info',
-              switchedTeam
-                ? '已关闭智能体团队协作，切换为 Swarm：直接输入目标并回车启动'
-                : 'Swarm 已就绪：直接输入目标回车启动（点左下角 Swarm 选普通模型即可退出）',
-            )
-          }, 80)
-        } catch (err) {
-          setPanelError(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusy('')
-        }
-      }
-
-      const handleExitSwarm = () => {
-        SWARM_BRIDGE.disarm(sessionId)
-        setToast('已退出 Swarm，本窗口输入框将恢复发送给普通模型')
-      }
-
-      if (view.phase === 'missing') {
-        return h('div', { className: 'dsmc-swarm-panel' },
-          h('div', { className: 'dsmc-swarm-missing' }, '未检测到 Swarm 插件'))
-      }
-      if (view.phase === 'error') {
-        return h('div', { className: 'dsmc-swarm-panel' },
-          h('div', { className: 'dsmc-swarm-state-error' },
-            h('div', { className: 'dsmc-swarm-error-title' }, 'Swarm 插件暂时不可用'),
-            h('div', { className: 'dsmc-swarm-error-text' }, view.error || '未知错误'),
-            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn', onClick: () => loadAll(), disabled: busy === 'load' },
-              busy === 'load' ? '正在重试…' : '重试')))
-      }
-      if (view.phase === 'loading') {
-        const skBar = (w, hPx, extraClass) => h('div', { className: 'dsmc-sk-bar' + (extraClass ? ' ' + extraClass : ''), style: { width: w, height: hPx + 'px' } })
-        return h('div', { className: 'dsmc-swarm-panel is-skeleton', 'aria-busy': 'true', 'aria-label': '正在加载 Swarm 面板骨架' },
-          h('div', { className: 'dsmc-swarm-hero' },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 } },
-              h('div', null, skBar('210px', 16), h('div', { style: { height: 8 } }), skBar('270px', 11)),
-              skBar('96px', 30, 'is-pill'),
-            ),
-          ),
-          h('div', { className: 'dsmc-swarm-section' },
-            skBar('64px', 13),
-            h('div', { style: { display: 'flex', gap: 6, marginTop: 10 } }, skBar('96px', 28, 'is-pill'), skBar('120px', 28, 'is-pill'), skBar('88px', 28, 'is-pill')),
-          ),
-          h('div', { className: 'dsmc-swarm-section' },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center' } }, skBar('72px', 13), skBar('56px', 26, 'is-pill')),
-            h('div', { style: { marginTop: 10, display: 'flex', flexDirection: 'column', gap: 9 } },
-              [0, 1, 2, 3].map((i) => h('div', { key: i, className: 'dsmc-swarm-role', style: { opacity: String(1 - i * 0.15) } },
-                h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } }, skBar('52px', 15), skBar('120px', 12), skBar('68px', 16, 'is-pill')),
-                h('div', { style: { marginTop: 12 } }, skBar('160px', 10)),
-                h('div', { style: { marginTop: 7 } }, skBar('230px', 28, 'is-pill')),
-              )),
-            ),
-          ),
-        )
-      }
-
-      const roleIds = [
-        ...SWARM_BUILTIN_ROLES.filter(id => Object.prototype.hasOwnProperty.call(rolesDraft, id)),
-        ...Object.keys(rolesDraft).filter(id => !SWARM_BUILTIN_ROLES.includes(id)),
-      ]
-      const activePresetObj = presetLib.presets.find(p => p.id === draftPresetId) || presetLib.presets.find(p => p.id === presetLib.activeId)
-
-      return h('div', { className: 'dsmc-swarm-panel is-ready', 'data-swarm-ready': '1' },
-        // Top action hero
-        h('div', { className: 'dsmc-swarm-hero' },
-          h('div', { className: 'dsmc-swarm-hero-info' },
-            h('div', { className: 'dsmc-swarm-hero-title' },
-              h('span', { className: 'dsmc-swarm-status-dot' + (swarmArmed ? ' is-on' : '') }),
-              h('span', { className: 'dsmc-swarm-title-text' }, swarmArmed ? 'Swarm 运行中' : 'Swarm 多智能体编排'),
-              view.version ? h('span', { className: 'dsmc-swarm-version' }, `v${view.version}`) : null),
-            h('div', { className: 'dsmc-swarm-hero-sub' }, swarmArmed
-              ? '关闭本窗口后，在输入框正常打字回车即自动启动 Swarm；换回普通模型即可退出。'
-              : '点「使用 Swarm」后关闭本窗口，在输入框正常打字回车即启动（默认用当前预设，不弹选择框）。')),
-          h('div', { className: 'dsmc-swarm-hero-actions' },
-            h('button', {
-              type: 'button',
-              className: 'dsmc-swarm-board-link',
-              onClick: () => {
-                onClosePanel?.()
-                SWARM_BRIDGE.openNativeBoard(sessionId)
-              },
-              title: '关闭本窗口并打开聊天页原生的 Swarm 看板标签',
-            }, '原版看板'),
-            swarmArmed
-              ? h('button', { type: 'button', className: 'dsmc-swarm-primary-btn is-exit', onClick: handleExitSwarm, 'data-swarm-exit': '1' }, '退出 Swarm · 恢复普通模型')
-              : h('button', { type: 'button', className: 'dsmc-swarm-primary-btn', onClick: handleUseSwarm, disabled: !!busy, 'data-swarm-use': '1' }, busy === 'arm' ? '正在启用…' : '使用 Swarm'))),
-
-        toast ? h('div', { className: 'dsmc-swarm-toast', role: 'status' }, toast) : null,
-        panelError ? h('div', { className: 'dsmc-error dsmc-swarm-panel-error', role: 'alert' }, panelError) : null,
-
-        // Preset bar
-        h('div', { className: 'dsmc-swarm-section' },
-          h('div', { className: 'dsmc-swarm-section-head is-preset' },
-            h('span', { className: 'dsmc-swarm-section-title' }, '预设编排'),
-            h('div', { className: 'dsmc-swarm-preset-tools' },
-              h('select', {
-                className: 'dsmc-swarm-select dsmc-swarm-preset-select',
-                value: draftPresetId || activePresetObj?.id || '',
-                onChange: (ev) => requestSwitchPreset(ev.target.value),
-                'data-preset-select': '1',
-              }, presetLib.presets.map(p => h('option', { key: p.id, value: p.id }, p.name))),
-              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPresetForm({ mode: 'create', value: '' }), title: '以当前面板配置新建一套预设' }, '新建'),
-              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPresetForm({ mode: 'saveAs', value: (activePresetObj?.name || '预设') + ' 副本' }) }, '另存为'),
-              h('button', {
-                type: 'button', className: 'dsmc-swarm-secondary-btn is-sm',
-                onClick: () => setPresetForm({ mode: 'rename', id: draftPresetId || activePresetObj?.id, value: activePresetObj?.name || '' }),
-              }, '重命名'),
-              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: deleteActivePreset }, '删除'))),
-
-          presetForm ? h('div', { className: 'dsmc-swarm-inline-form' },
-            h('input', {
-              type: 'text',
-              maxLength: 60,
-              autoFocus: true,
-              className: 'dsmc-swarm-input',
-              placeholder: presetForm.mode === 'rename' ? '输入新名称' : '预设名称，如：免费省钱 / 旗舰高质量',
-              value: presetForm.value,
-              onChange: (ev) => setPresetForm({ ...presetForm, value: ev.target.value }),
-              onKeyDown: (ev) => {
-                ev.stopPropagation()
-                if (ev.key === 'Enter') { ev.preventDefault(); submitPresetForm() }
-                if (ev.key === 'Escape') { ev.preventDefault(); setPresetForm(null) }
-              },
-            }),
-            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: submitPresetForm }, '确定'),
-            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPresetForm(null) }, '取消')) : null,
-
-          pendingSwitchId ? h('div', { className: 'dsmc-swarm-inline-confirm' },
-            h('span', null, '当前有未保存修改，切换预设将丢弃这些修改。'),
-            h('div', { className: 'dsmc-swarm-inline-form-actions' },
-              h('button', {
-                type: 'button', className: 'dsmc-swarm-secondary-btn is-sm',
-                onClick: () => {
-                  const p = presetLib.presets.find(x => x.id === pendingSwitchId)
-                  if (p) applyPresetToEditor(p, presetLib)
-                },
-              }, '放弃修改并切换'),
-              h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: () => setPendingSwitchId('') }, '取消'))) : null,
-
-          h('div', { className: 'dsmc-swarm-lock-row' },
-            h('label', { className: 'dsmc-swarm-check-label' },
+          h('div', { className: 'ma-set-group-title' }, '数据'),
+          h(SettingRow, {
+            label: '隐藏的模型',
+            hint: stats.hiddenCount ? `已隐藏 ${stats.hiddenCount} 款，不再出现在列表里` : '没有隐藏任何模型',
+          }, h('button', { type: 'button', className: 'ma-btn', disabled: !stats.hiddenCount, onClick: actions.onUnhideAll }, '全部恢复')),
+          h(SettingRow, { label: '收藏', hint: `已收藏 ${stats.favCount} 款` },
+            h('button', { type: 'button', className: 'ma-btn', disabled: !stats.favCount, onClick: actions.onClearFavorites }, '清空收藏')),
+          h(SettingRow, { label: '最近使用', hint: `已记录 ${stats.recentCount} 款` },
+            h('button', { type: 'button', className: 'ma-btn', disabled: !stats.recentCount, onClick: actions.onClearRecent }, '清空最近')),
+          h(SettingRow, {
+            label: '手动来源归类',
+            hint: stats.overrideCount ? `已手动指定 ${stats.overrideCount} 款模型的来源分类` : '没有手动改过（行尾「⋯」→ 修改来源分类）',
+          }, h('button', { type: 'button', className: 'ma-btn', disabled: !stats.overrideCount, onClick: actions.onClearOverrides }, '全部恢复自动')),
+          h(SettingRow, { label: '配置备份', hint: '把主题、动画、收藏、隐藏项等导出为 JSON，换机可导入' },
+            h('div', { className: 'ma-btn-row' },
+              h('button', { type: 'button', className: 'ma-btn', onClick: actions.onExport }, '导出配置'),
+              h('button', { type: 'button', className: 'ma-btn', onClick: () => { if (fileRef.current) fileRef.current.click() } }, '导入配置'),
               h('input', {
-                type: 'checkbox',
-                checked: serverLocked ? false : lockIntent,
-                disabled: serverLocked,
-                onChange: (ev) => { setLockIntent(ev.target.checked); setDirty(true) },
-                'data-lock-checkbox': '1',
-              }),
-              h('span', null, '锁定此分工表（override）')),
-            serverLocked
-              ? h('span', { className: 'dsmc-swarm-lock-warn' }, '当前已锁定：按 Swarm 原版规则，点保存会自动先解锁再写入。')
-              : h('span', { className: 'dsmc-swarm-field-hint' }, '勾选后锁定表不可被直接覆盖，需先解锁'))),
-
-        // Roles
-        h('div', { className: 'dsmc-swarm-section' },
-          h('div', { className: 'dsmc-swarm-section-head' },
-            h('div', { className: 'dsmc-swarm-section-title-wrap' },
-              h('span', { className: 'dsmc-swarm-section-title' }, `角色分工（${roleIds.length}）`),
-              dirty ? h('span', { className: 'dsmc-swarm-dirty-badge' }, '有未保存修改') : null),
-            h('div', { className: 'dsmc-swarm-preset-tools' },
-              dirty ? h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: resetDraftToServer }, '还原生效配置') : null,
-              h('button', {
-                type: 'button',
-                className: 'dsmc-swarm-secondary-btn is-primary-ghost',
-                onClick: savePresetAndApply,
-                disabled: !!busy,
-                'data-save-apply': '1',
-              }, busy === 'save' ? '正在保存…' : (serverLocked ? '解锁、保存并应用' : '保存预设并应用')))),
-
-          roleIds.map(id => h(SwarmRoleCard, {
-            key: id,
-            roleId: id,
-            role: rolesDraft[id],
-            entries,
-            roleMap,
-            onPatch: (patch) => patchRole(id, patch),
-            onRemove: SWARM_BUILTIN_ROLES.includes(id) ? null : () => removeCustomRole(id),
-          })),
-
-          h('div', { className: 'dsmc-swarm-add-role' },
-            h('input', {
-              type: 'text',
-              maxLength: 128,
-              className: 'dsmc-swarm-input',
-              placeholder: '新增自定义角色 ID（如 writer、debugger）',
-              value: newRoleId,
-              onChange: (ev) => setNewRoleId(ev.target.value),
-              onKeyDown: (ev) => {
-                ev.stopPropagation()
-                if (ev.key === 'Enter') { ev.preventDefault(); addCustomRole() }
-              },
-            }),
-            h('button', { type: 'button', className: 'dsmc-swarm-secondary-btn is-sm', onClick: addCustomRole, 'data-add-role': '1' }, '添加角色'))),
-
-        // Runtime parameters
-        h('div', { className: 'dsmc-swarm-section' },
-          h('div', { className: 'dsmc-swarm-section-head' },
-            h('button', {
-              type: 'button',
-              className: 'dsmc-swarm-collapse-toggle',
-              'aria-expanded': runtimeOpen,
-              onClick: () => setRuntimeOpen(v => !v),
-              'data-runtime-toggle': '1',
-            },
-              h(Icon, { name: 'chevron', size: 14, className: 'dsmc-chevron' + (runtimeOpen ? ' is-open' : '') }),
-              h('span', { className: 'dsmc-swarm-section-title' }, '运行时参数（并发 / 重试 / 超时 12 项）')),
-            runtimeOpen ? h('button', {
-              type: 'button',
-              className: 'dsmc-swarm-secondary-btn is-primary-ghost',
-              onClick: saveRuntime,
-              disabled: !!busy,
-              'data-save-runtime': '1',
-            }, busy === 'runtime' ? '保存中…' : '保存运行时参数') : null),
-          runtimeOpen ? h('div', { className: 'dsmc-swarm-runtime-body' },
-            runtimeError ? h('div', { className: 'dsmc-error' }, runtimeError) : null,
-            h('div', { className: 'dsmc-swarm-grid2' },
-              SWARM_RUNTIME_FIELDS.map(f => h('div', { key: f.key, className: 'dsmc-swarm-field' },
-                h('div', { className: 'dsmc-swarm-field-label' },
-                  h('span', null, f.label),
-                  h('span', { className: 'dsmc-swarm-field-hint' }, `默认 ${f.def}`)),
-                h('input', {
-                  type: 'number',
-                  min: f.min,
-                  max: f.max,
-                  step: f.step,
-                  className: 'dsmc-swarm-input',
-                  value: runtimeDraft[f.key] ?? '',
-                  onChange: (ev) => setRuntimeDraft(prev => ({ ...prev, [f.key]: ev.target.value })),
-                  'data-runtime-key': f.key,
-                }),
-                h('div', { className: 'dsmc-swarm-field-range' }, `范围 ${f.min} – ${f.max}（留空恢复默认）`)))),
-            runtimeWarn ? h('div', { className: 'dsmc-swarm-runtime-note' }, runtimeWarn) : null) : null,
-        ),
-      )
-    }
-
-/* ---------- Rendering: rows, detail, advisor, compare, picker ---------- */
-
-    function CompanyMark({ brand, size = 32 }) {
-      const iconKey = brand && brand.icon && BRAND_ICONS[brand.icon] ? brand.icon : ''
-      const short = textOf(brand && brand.short) || 'M'
-      const color = (brand && brand.color) || '#8E8E93'
-      if (iconKey) {
-        return h('span', {
-          className: 'dsmc-brand dsmc-brand-icon dsmc-company-mark',
-          style: { width: size, height: size, '--dsmc-brand': color },
-          'aria-hidden': true,
-        }, h('img', {
-          className: 'dsmc-brand-img',
-          src: BRAND_ICONS[iconKey],
-          alt: '',
-          draggable: false,
-        }))
-      }
-      return h('span', {
-        className: 'dsmc-brand dsmc-company-mark',
-        style: { width: size, height: size, '--dsmc-brand': color, fontSize: short.length > 1 ? Math.round(size * 0.34) : Math.round(size * 0.4) },
-        'aria-hidden': true,
-      }, short.toUpperCase())
-    }
-
-    function ScoreBadge({ metric, inline }) {
-      if (!metric) return null
-      const extra = inline ? ' is-inline' : ''
-      if (metric.nonChat) {
-        return h('span', {
-          className: `dsmc-score-pill is-na${extra}`,
-          'data-tip': metric.nonChat.note,
-        }, metric.nonChat.kind === 'video' ? '视频' : '路由')
-      }
-      if (metric.measured) {
-        return h('span', {
-          className: `dsmc-score-pill is-measured${extra}`,
-          'data-tip': `实测综合分 ${metric.composite.toFixed(1)} · 第 ${metric.rank}/${metric.measuredTotal} 名 · 权重覆盖率 ${Math.round(metric.coverage * 100)}%`,
-        },
-          h('span', { className: 'dsmc-score-num' }, metric.composite.toFixed(1)),
-          h('span', { className: 'dsmc-score-rank' }, `#${metric.rank}`),
-        )
-      }
-      if (metric.estimated) {
-        return h('span', {
-          className: `dsmc-score-pill is-est${extra}`,
-          'data-tip': `估算分 ${metric.estimate.value.toFixed(1)}（${metric.estimate.reason}）· 非实测，不参与实测排名`,
-        },
-          h('span', { className: 'dsmc-score-num' }, `~${metric.estimate.value.toFixed(1)}`),
-          h('span', { className: 'dsmc-score-est-tag' }, '估算'),
-        )
-      }
-      return h('span', {
-        className: `dsmc-score-pill is-na${extra}`,
-        'data-tip': '暂无足够的实测分项',
-      }, metric.aa !== null ? `AA ${metric.aa}` : '—')
-    }
-
-    const PROBE_ROUTE = '/dsh-model-atlas/probe'
-    const PROBE_STATE_META = {
-      available: { label: '可用', tone: 'ok' },
-      rate_limited: { label: '限流', tone: 'warn' },
-      busy: { label: '繁忙', tone: 'warn' },
-      timeout: { label: '超时', tone: 'bad' },
-      unavailable: { label: '不可用', tone: 'bad' },
-      auth: { label: '未授权', tone: 'bad' },
-      unsupported: { label: '不支持探测', tone: 'idle' },
-      unknown: { label: '未检测', tone: 'idle' },
-      probing: { label: '检测中', tone: 'probing' },
-    }
-
-    function formatClock(ts) {
-      const n = Number(ts)
-      if (!Number.isFinite(n) || n <= 0) return ''
-      const d = new Date(n)
-      if (Number.isNaN(d.getTime())) return ''
-      const now = new Date()
-      const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-      return d.toDateString() === now.toDateString()
-        ? hm
-        : `${d.getMonth() + 1}/${d.getDate()} ${hm}`
-    }
-
-    function effectiveProbeState(record, now) {
-      if (!record || !record.state) return 'unknown'
-      if (Number.isFinite(record.expiresAt) && record.expiresAt <= now) return 'unknown'
-      return record.state
-    }
-
-    function describeProbe(record, probing, now) {
-      if (probing) {
-        return {
-          status: 'probing',
-          label: '检测中',
-          tone: 'probing',
-          detail: '正在发送最小请求检测…',
-          sub: '',
-          tip: '正在检测这个模型是否可用…',
-        }
-      }
-      const state = effectiveProbeState(record, now)
-      const meta = PROBE_STATE_META[state] || PROBE_STATE_META.unknown
-      if (!record || state === 'unknown') {
-        const expired = !!(record && Number.isFinite(record.expiresAt) && record.expiresAt <= now)
-        const detail = expired ? '上次结果已过期' : '点「探测」查看当前可用性'
-        const sub = expired ? formatClock(record.at) : ''
-        return {
-          status: 'unknown',
-          label: '未检测',
-          tone: 'idle',
-          detail,
-          sub,
-          tip: expired && sub ? `上次结果已过期（${sub}）· 点「探测」重新检测` : '尚未检测 · 点「探测」查看当前可用性',
-        }
-      }
-      const detailBits = []
-      if (state === 'available' && Number.isFinite(record.latencyMs)) detailBits.push(`响应 ${record.latencyMs} ms`)
-      if (record.detail && (state !== 'available' || record.code === 'EMPTY_RESPONSE')) detailBits.push(record.detail)
-      if ((state === 'rate_limited' || state === 'busy') && Number.isFinite(record.resetAt)) {
-        detailBits.push(`预计 ${formatClock(record.resetAt)} 恢复`)
-      }
-      const detail = detailBits.join(' · ') || '已检测'
-      const sourceLabel = record.source === 'account' ? '账号池预检' : '主动探测'
-      const sub = record.at ? `${formatClock(record.at)} ${sourceLabel}` : sourceLabel
-      return {
-        status: state,
-        label: meta.label,
-        tone: meta.tone,
-        detail,
-        sub,
-        tip: `${meta.label} · ${detail} · ${sub}`,
-      }
-    }
-
-    async function fetchProbeState(jobId) {
-      const res = await fetch(`${PROBE_ROUTE}${jobId ? `?job=${encodeURIComponent(jobId)}` : ''}`, {
-        headers: { accept: 'application/json' },
-        cache: 'no-store',
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json || json.ok === false) {
-        throw new Error((json && json.error) || `探测接口 HTTP ${res.status}`)
-      }
-      return json
-    }
-
-    async function postProbe(body) {
-      const res = await fetch(PROBE_ROUTE, {
-        method: 'POST',
-        headers: { accept: 'application/json', 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const json = await res.json().catch(() => null)
-      if (!res.ok || !json || json.ok === false) {
-        throw new Error((json && json.error) || `探测接口 HTTP ${res.status}`)
-      }
-      return json
-    }
-
-    function mergeProbeHealth(prev, incoming) {
-      if (!incoming || typeof incoming !== 'object') return prev
-      let next = prev
-      for (const [key, record] of Object.entries(incoming)) {
-        if (!record || typeof record !== 'object' || typeof record.state !== 'string') continue
-        const old = prev[key]
-        if (old
-          && old.at === record.at
-          && old.state === record.state
-          && old.expiresAt === record.expiresAt
-          && old.code === record.code
-          && old.latencyMs === record.latencyMs
-          && old.detail === record.detail
-          && old.resetAt === record.resetAt) continue
-        if (next === prev) next = { ...prev }
-        if (!old || (record.at || 0) >= (old.at || 0)) next[key] = record
-      }
-      return next
-    }
-
-    const ModelRow = React.memo(function ModelRow({ entry, index, metric, selected, pending, favorite, compared, compareDisabled, kbActive, probeRecord, probing = false, probeStatus = 'unknown', probeTip = '', probeLabel = '', probeTone = 'idle', onToggleFavorite, onToggleCompare, onChoose, onInfo }) {
-      const m = entry.model
-      const probeInfo = useMemo(() => {
-        if (probeRecord !== undefined || probing) return describeProbe(probeRecord || null, !!probing, Date.now())
-        return { status: probeStatus, tip: probeTip, label: probeLabel, tone: probeTone }
-      }, [probeRecord, probing, probeStatus, probeTip, probeLabel, probeTone])
-      const subtitleParts = [entry.classification.platformName]
-      if (m.description && typeof m.description === 'string') {
-        const desc = m.description.split('·').map(x => x.trim()).filter(Boolean).slice(0, 2).join(' · ')
-        if (desc) subtitleParts.push(desc)
-      }
-      return h('div', {
-        className: `dsmc-row${selected ? ' is-selected' : ''}${compared ? ' is-compared' : ''}${kbActive ? ' is-kb' : ''}`,
-        role: 'option',
-        'aria-selected': selected,
-      },
-        h('div', {
-          className: `dsmc-row-main${pending ? ' is-busy' : ''}`,
-          role: 'button',
-          tabIndex: 0,
-          'aria-label': `选择 ${m.name}`,
-          onClick: () => onChoose(entry),
-          onKeyDown: (event) => {
-            if (event.target !== event.currentTarget) return
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              onChoose(entry)
-            }
-          },
-        },
-          h('span', {
-            className: `dsmc-row-mark is-${probeInfo.status}`,
-            'data-tip': probeInfo.tip || undefined,
-          },
-            h(BrandMark, { entry }),
-            h('span', { className: 'dsmc-probe-dot', 'aria-hidden': true }),
-          ),
-          h('span', { className: 'dsmc-row-copy' },
-            h('span', { className: 'dsmc-row-title-line' },
-              h('button', {
-                type: 'button',
-                className: 'dsmc-row-name-btn',
-                'data-tip': '点击查看详细介绍、实测分项、模态与客观评价',
-                'aria-label': `查看 ${m.name} 的详情`,
-                onClick: (event) => {
-                  event.stopPropagation()
-                  event.preventDefault()
-                  onInfo(entry.key)
+                ref: fileRef,
+                type: 'file',
+                accept: '.json,application/json',
+                className: 'ma-file-input',
+                onChange: e => {
+                  const file = e.target.files && e.target.files[0]
+                  if (file) actions.onImportFile(file)
+                  e.target.value = ''
                 },
-              },
-                h('span', { className: 'dsmc-row-name' }, m.name),
-                h(Icon, { name: 'info', size: 12, className: 'dsmc-row-info' }),
-              ),
-              entry.free && h('span', { className: 'dsmc-free-tag' }, '免费'),
-              m.badge && !entry.free && textOf(m.badge.text)
-                ? h('span', { className: 'dsmc-badge' }, textOf(m.badge.text))
-                : null,
-              probeInfo.label && (probeInfo.tone === 'warn' || probeInfo.tone === 'bad')
-                ? h('span', { className: `dsmc-probe-tag is-${probeInfo.tone}` }, probeInfo.label)
-                : null,
-            ),
-            h('span', { className: 'dsmc-row-sub-line' },
-              h(ScoreBadge, { metric, inline: true }),
-              h('span', { className: 'dsmc-row-sub', 'data-tip': subtitleParts.join(' · ') }, subtitleParts.join(' · ')),
-            ),
-          ),
-          h('button', {
-            type: 'button',
-            className: `dsmc-cmp-toggle${compared ? ' is-on' : ''}`,
-            disabled: compareDisabled && !compared,
-            'data-tip': compared ? '移出对比' : compareDisabled ? '最多同时对比 3 款，请先移出一款' : '加入并排对比',
-            'aria-label': compared ? `把 ${m.name} 移出对比` : `把 ${m.name} 加入对比`,
-            'aria-pressed': compared,
-            onClick: (event) => {
-              event.stopPropagation()
-              event.preventDefault()
-              onToggleCompare(entry.key)
-            },
-          }, h(Icon, { name: compared ? 'check' : 'compare', size: 13 })),
-          h('span', { className: 'dsmc-row-state' },
-            pending
-              ? h('span', { className: 'dsmc-spinner', 'aria-label': '切换中' })
-              : selected
-                ? h('span', { className: 'dsmc-check-badge' },
-                    h(Icon, { name: 'check', size: 11, className: 'dsmc-check' }))
-                : h('span', { className: 'dsmc-check-ring' },
-                    h(Icon, { name: 'check', size: 10, className: 'dsmc-check dsmc-check-ghost' })),
-          ),
-        ),
-        h('button', {
-          type: 'button',
-          className: `dsmc-fav${favorite ? ' is-on' : ''}`,
-          'data-tip': favorite ? '取消收藏' : '收藏置顶',
-          'aria-label': favorite ? '取消收藏' : '收藏',
-          'aria-pressed': favorite,
-          onClick: (event) => {
-            event.stopPropagation()
-            onToggleFavorite(entry.key)
-          },
-        }, h(Icon, { name: 'star', size: 15 })),
-      )
-    })
-
-    function ModalityChips({ items, kind }) {
-      return h('div', { className: 'dsmc-mod-chips' },
-        items.map(item => {
-          const state = item.capability === true ? 'is-on' : item.capability === false ? 'is-off' : 'is-unknown'
-          const word = item.capability === true ? '支持' : item.capability === false ? '不支持' : '未声明'
-          return h('span', { key: item.key, className: `dsmc-mod-chip ${state}` },
-            h('span', { className: 'dsmc-mod-chip-name' }, item.label),
-            h('span', { className: 'dsmc-mod-chip-state' }, word),
-            kind === 'input' && item.channel !== null
-              ? h('span', { className: `dsmc-mod-channel${item.channel ? ' is-yes' : ' is-no'}` }, item.channel ? '渠道有' : '渠道无')
-              : null,
-          )
-        }),
-      )
+              }))),
+          h(SettingRow, { label: '恢复默认', hint: '只重置外观与行为设置，收藏与隐藏项不受影响' },
+            h('button', { type: 'button', className: 'ma-btn is-danger', onClick: actions.onReset }, '恢复默认设置')),
+        ))
     }
 
-    function ratingBars(metric) {
-      const rows = []
-      const add = (key, label, rawValue, norm, rank, total, weight, note, missing) => {
-        rows.push({ key, label, rawValue, norm, rank, total, weight, note, missing: !!missing })
-      }
-      add('aa', 'AA 智能指数', metric.aa !== null ? String(metric.aa) : '暂无', metric.aa, metric.aaRank, metric.totals.aa, '50%', 'Artificial Analysis Intelligence Index，0–100', metric.aa === null)
-      rows.push({ key: 'agent', label: 'Agent 任务', rawValue: '暂无', norm: null, rank: null, total: null, weight: '20%', note: '公开源暂无可用分项，按已有权重重新归一', missing: true })
-      add('arena', 'Arena 对战', metric.arena !== null ? `${metric.arena} Elo` : '暂无', metric.arenaNorm, metric.arenaRank, metric.totals.arena, '20%', 'Arena Elo 换算：(Elo − 1000) ÷ 6，0–100', metric.arena === null)
-      add('code', '代码能力', metric.code !== null ? String(metric.code) : '暂无', metric.code, metric.codeRank, metric.totals.code, '10%', 'Coding Index，0–100', metric.code === null)
-      return rows
-    }
+/* ---------- Team orb (agent teams toggle) ---------- */
 
-    function ModelDetail({ entry, metric, view, entries, guide, currentMetric, currentName, selected, pending, compared, compareDisabled, probeInfo, onBack, onChoose, onToggleCompare, onTest }) {
-      const m = entry.model
-      const info = guide.modalityInfo
-      const capInText = info.hasCapability
-        ? (info.input.filter(i => i.capability).map(i => i.label).join('、') || '未声明')
-        : '未收录 OpenRouter 档案'
-      const capOutText = info.hasCapability
-        ? (info.output.filter(i => i.capability).map(i => i.label).join('、') || '未声明')
-        : '未收录 OpenRouter 档案'
-      const channelInText = info.channelRaw
-        ? `渠道声明「${info.channelRaw}」→ ${info.input.filter(i => i.channel).map(i => i.label).join('、') || '未识别'}输入`
-        : '渠道未单独声明输入模态'
-      const channelOutText = info.hasCapability && info.output.some(i => i.capability && i.key !== 'text')
-        ? '渠道未单独声明；非文本输出按 OpenRouter 能力口径标注'
-        : '渠道未单独声明输出模态，DSH 对话默认按文本输出处理'
-      const peers = siblingModels(entry, metric, view, entries || [])
-
-      let deltaNode = null
-      if (selected) {
-        deltaNode = h('span', { className: 'dsmc-score-delta is-current' }, '当前正在使用')
-      } else if (currentMetric && currentMetric.measured && metric.measured) {
-        const diff = metric.composite - currentMetric.composite
-        deltaNode = h('span', { className: `dsmc-score-delta${diff >= 0 ? ' is-up' : ' is-down'}` },
-          `比当前 ${currentName} ${diff >= 0 ? '高' : '低'} ${Math.abs(diff).toFixed(1)} 分`)
-      } else if (currentMetric && currentMetric.measured && metric.estimated) {
-        deltaNode = h('span', { className: 'dsmc-score-delta' },
-          `当前 ${currentName} 实测 ${currentMetric.composite.toFixed(1)} 分；本模型为估算值，不参与实测比较`)
-      } else {
-        deltaNode = h('span', { className: 'dsmc-score-delta' }, '当前模型暂无实测综合分，无法计算差值')
-      }
-
-      const coveragePct = Math.round(metric.coverage * 100)
-      const included = []
-      if (metric.aa !== null) included.push('AA 50%')
-      if (metric.arena !== null) included.push('Arena 20%')
-      if (metric.code !== null) included.push('代码 10%')
-
-      const breakdown = ratingBars(metric)
-      const feel = guide.usageFeel || null
-
-      return h('div', { className: 'dsmc-detail' },
-        h('div', { className: 'dsmc-detail-top' },
-          h('button', { type: 'button', className: 'dsmc-detail-back', onClick: onBack },
-            h(Icon, { name: 'back', size: 14 }),
-            h('span', null, '返回列表'),
-          ),
-          h('div', { className: 'dsmc-detail-top-right' },
-            selected
-              ? h('span', { className: 'dsmc-detail-current' },
-                  h(Icon, { name: 'check', size: 11 }),
-                  h('span', null, '使用中'))
-              : null,
-            h('button', {
-              type: 'button',
-              className: `dsmc-cmp-btn${compared ? ' is-on' : ''}`,
-              disabled: compareDisabled && !compared,
-              title: compared ? '移出并排对比' : compareDisabled ? '最多同时对比 3 款' : '加入并排对比',
-              onClick: onToggleCompare,
-            },
-              h(Icon, { name: compared ? 'check' : 'compare', size: 13 }),
-              h('span', null, compared ? '已加入对比' : '加入对比'),
-            ),
-          ),
-        ),
-        h('div', { className: 'dsmc-detail-hero' },
-          h(BrandMark, { entry, size: 46 }),
-          h('div', { className: 'dsmc-detail-head-copy' },
-            h('div', { className: 'dsmc-detail-name-line' },
-              h('span', { className: 'dsmc-detail-name' }, m.name),
-              entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
-              m.badge && !entry.free && textOf(m.badge.text)
-                ? h('span', { className: 'dsmc-badge' }, textOf(m.badge.text))
-                : null,
-            ),
-            h('div', { className: 'dsmc-detail-tagline' }, guide.tagline),
-          ),
-        ),
-        h('div', { className: `dsmc-detail-probe is-${probeInfo?.tone || 'idle'}` },
-          h('span', { className: 'dsmc-probe-dot', 'aria-hidden': true }),
-          h('span', { className: 'dsmc-detail-probe-copy' },
-            h('span', { className: 'dsmc-detail-probe-label' }, probeInfo?.label || '未检测'),
-            probeInfo?.detail ? h('span', { className: 'dsmc-detail-probe-detail' }, probeInfo.detail) : null,
-            probeInfo?.sub ? h('span', { className: 'dsmc-detail-probe-sub' }, probeInfo.sub) : null,
-          ),
-          h('button', {
-            type: 'button',
-            className: 'dsmc-probe-test',
-            disabled: probeInfo?.status === 'probing',
-            onClick: onTest,
-          }, probeInfo?.status === 'probing' ? '测试中…' : '测试这个模型'),
-        ),
-        h('div', { className: 'dsmc-detail-chips' },
-          guide.facts.map(([label, value]) => h('span', { key: label, className: 'dsmc-chip' },
-            h('span', { className: 'dsmc-chip-key' }, label),
-            h('span', { className: 'dsmc-chip-val' }, value),
-          )),
-        ),
-
-        metric.nonChat
-          ? h('section', { className: 'dsmc-scorecard is-na' },
-              h('div', { className: 'dsmc-scorecard-main' },
-                h('span', { className: 'dsmc-scorecard-big is-text' }, metric.nonChat.label),
-              ),
-              h('div', { className: 'dsmc-scorecard-meta' },
-                h('div', { className: 'dsmc-scorecard-line' }, metric.nonChat.note),
-              ),
-            )
-          : metric.measured
-            ? h('section', { className: 'dsmc-scorecard is-measured' },
-                h('div', { className: 'dsmc-scorecard-main' },
-                  h('span', { className: 'dsmc-scorecard-big' }, metric.composite.toFixed(1)),
-                  h('span', { className: 'dsmc-scorecard-max' }, '/ 100'),
-                ),
-                h('div', { className: 'dsmc-scorecard-meta' },
-                  h('div', { className: 'dsmc-scorecard-rankline' },
-                    h('span', { className: 'dsmc-scorecard-rank' }, `综合第 ${metric.rank} 名`),
-                    h('span', { className: 'dsmc-scorecard-total' }, `共 ${metric.measuredTotal} 款完整实测`),
-                    h('span', { className: 'dsmc-score-tag is-measured' }, '实测'),
-                  ),
-                  h('div', { className: 'dsmc-scorecard-line' }, deltaNode),
-                  h('div', { className: 'dsmc-scorecard-line' },
-                    `权重覆盖率 ${coveragePct}% · 已计入 ${included.join(' + ') || '无'}${metric.missing.length ? `；缺 ${metric.missing.join('、')}` : ''}`),
-                ),
-                h('div', { className: 'dsmc-scorecard-note' },
-                  '综合分 = AA 50% + Agent 20% + Arena 20% + 代码 10%；Agent 分项暂无公开数据源时，其余分项按已有权重重新归一。排名只与完整实测模型比较。'),
-              )
-            : h('section', { className: 'dsmc-scorecard is-est' },
-                h('div', { className: 'dsmc-scorecard-main' },
-                  h('span', { className: 'dsmc-scorecard-big' }, metric.estimate.value.toFixed(1)),
-                  h('span', { className: 'dsmc-scorecard-max' }, '/ 100'),
-                  h('span', { className: 'dsmc-score-tag is-est' }, '估算'),
-                ),
-                h('div', { className: 'dsmc-scorecard-meta' },
-                  h('div', { className: 'dsmc-scorecard-rankline' },
-                    h('span', { className: 'dsmc-scorecard-rank is-est' }, '暂无完整实测'),
-                    h('span', { className: 'dsmc-scorecard-total' }, `置信度：${metric.estimate.confidence === 'low' ? '低' : '中'}`),
-                  ),
-                  h('div', { className: 'dsmc-scorecard-line' }, deltaNode),
-                  h('div', { className: 'dsmc-scorecard-line' },
-                    metric.estimate.anchorName
-                      ? `估算依据：同族实测锚点 ${metric.estimate.anchorName}（${metric.estimate.anchorScore.toFixed(1)} 分，第 ${metric.estimate.anchorRank} 名）${metric.estimate.adjust ? ` · 档位修正 ${metric.estimate.adjust > 0 ? '+' : ''}${metric.estimate.adjust}` : ' · 同档位不修正'}`
-                      : `估算依据：${metric.estimate.reason}`),
-                  metric.metricCount > 0
-                    ? h('div', { className: 'dsmc-scorecard-line' },
-                        `已录得 ${metric.metricCount} 项单项实测（${[metric.aa !== null ? 'AA' : '', metric.arena !== null ? 'Arena' : '', metric.code !== null ? '代码' : ''].filter(Boolean).join('、')}）；综合实测至少需要 2 项，因此综合分仅为估算。`)
-                    : null,
-                ),
-                h('div', { className: 'dsmc-scorecard-note' },
-                  '估算规则：同族实测（旗舰取最高、轻量取最低）± 档位差（轻量 −8 / 旗舰 +4 / 推理 +2 / 代码专精 0 / 免费 −4），限制在 20–95；无同族实测时以 45 为基准并标低置信。估算分不参与实测排名与选型推荐的前列。'),
-              ),
-
-        metric.nonChat ? null : h('section', { className: 'dsmc-detail-section' },
-          h('div', { className: 'dsmc-detail-label' }, '实测分项与排名'),
-          h('div', { className: 'dsmc-breakdown' },
-            h('div', { className: 'dsmc-bd-row is-head' },
-              h('span', { className: 'dsmc-bd-name' }, '指标'),
-              h('span', { className: 'dsmc-bd-value' }, '数值'),
-              h('span', { className: 'dsmc-bd-track' }, ''),
-              h('span', { className: 'dsmc-bd-rank' }, '排名'),
-              h('span', { className: 'dsmc-bd-weight' }, '权重'),
-            ),
-            breakdown.map(row => h('div', { key: row.key, className: `dsmc-bd-row${row.missing ? ' is-missing' : ''}` },
-              h('span', { className: 'dsmc-bd-name' }, row.label),
-              h('span', { className: 'dsmc-bd-value' }, row.rawValue),
-              h('span', { className: 'dsmc-bd-track', title: row.note },
-                h('span', {
-                  className: `dsmc-bd-fill${row.missing ? ' is-missing' : ''}`,
-                  style: { width: `${row.missing || row.norm === null ? 0 : Math.max(3, Math.min(100, row.norm))}%` },
-                }),
-              ),
-              h('span', { className: 'dsmc-bd-rank' }, row.rank ? `#${row.rank}/${row.total}` : '—'),
-              h('span', { className: 'dsmc-bd-weight' }, row.weight),
-            )),
-          ),
-          h('div', { className: 'dsmc-detail-scale' },
-            '每项都先换算到 0–100：AA 与代码分原值即 0–100；Arena Elo 用 (Elo − 1000) ÷ 6；排名为全部公开可测模型中的位置（不是只在你本地模型里）。'),
-        ),
-
-        metric.nonChat ? null : h('section', { className: 'dsmc-detail-section' },
-          h('div', { className: 'dsmc-detail-label' }, '速度、价格与性价比'),
-          h('div', { className: 'dsmc-facts-grid' },
-            h('div', { className: 'dsmc-fact' },
-              h('span', { className: 'dsmc-fact-key' }, '输出速度'),
-              h('span', { className: 'dsmc-fact-val' }, metric.speed !== null && metric.speed > 0 ? `${Math.round(metric.speed)} tok/s` : '暂无实测'),
-              h('span', { className: 'dsmc-fact-sub' }, metric.speedRank ? `第 ${metric.speedRank} / ${metric.totals.speed} 名` : '榜单未收录速度'),
-            ),
-            h('div', { className: 'dsmc-fact' },
-              h('span', { className: 'dsmc-fact-key' }, '价格（输入 / 输出）'),
-              h('span', { className: 'dsmc-fact-val' }, metric.priceIn !== null || metric.priceOut !== null
-                ? `${formatPrice(metric.priceIn)} / ${formatPrice(metric.priceOut)}`
-                : (entry.free ? '免费渠道' : '暂无价格')),
-              h('span', { className: 'dsmc-fact-sub' }, entry.free ? '当前渠道免费；标价仅供参考' : '每百万 token，渠道倍率另计'),
-            ),
-            h('div', { className: 'dsmc-fact' },
-              h('span', { className: 'dsmc-fact-key' }, '性价比指数'),
-              h('span', { className: 'dsmc-fact-val' }, metric.valueScore !== null
-                ? (metric.valueFree ? '100（免费）' : String(metric.valueScore))
-                : '暂无'),
-              h('span', { className: 'dsmc-fact-sub' }, metric.valueScore !== null
-                ? `第 ${metric.valueRank} / ${metric.totals.value} 名 · 综合分 ÷ 混合价，不进综合分`
-                : '需先有完整实测综合分'),
-            ),
-            h('div', { className: 'dsmc-fact' },
-              h('span', { className: 'dsmc-fact-key' }, '上下文窗口'),
-              h('span', { className: 'dsmc-fact-val' }, formatContext(metric.ctxK)),
-              h('span', { className: 'dsmc-fact-sub' }, metric.ctxK ? '来自榜单 / 渠道说明' : '渠道未声明'),
-            ),
-          ),
-        ),
-
-        h('section', { className: 'dsmc-detail-section' },
-          h('div', { className: 'dsmc-detail-label' }, '支持哪些模态（输入 / 输出分开看）'),
-          h('div', { className: 'dsmc-mod-block' },
-            h('div', { className: 'dsmc-mod-head' }, h('span', { className: 'dsmc-mod-title' }, '输入'), h('span', { className: 'dsmc-mod-desc' }, `能力口径：${capInText}`)),
-            h(ModalityChips, { items: info.input, kind: 'input' }),
-            h('div', { className: 'dsmc-mod-source' }, channelInText),
-          ),
-          h('div', { className: 'dsmc-mod-block' },
-            h('div', { className: 'dsmc-mod-head' }, h('span', { className: 'dsmc-mod-title' }, '输出'), h('span', { className: 'dsmc-mod-desc' }, `能力口径：${capOutText}`)),
-            h(ModalityChips, { items: info.output, kind: 'output' }),
-            h('div', { className: 'dsmc-mod-source' }, channelOutText),
-          ),
-          h('div', { className: 'dsmc-detail-scale' },
-            '“支持 / 不支持”来自 OpenRouter 模型档案的输入、输出模态声明；“渠道有 / 渠道无”来自你当前 DSH 渠道的模型说明。两者口径可能不一致，以实际发送结果为准。DSH 输入框目前能直接发送文字和图片附件，音频、视频、文件即使模型支持，也不代表宿主界面能直接上传。'),
-        ),
-
-        h('section', { className: 'dsmc-detail-section' },
-          h('div', { className: 'dsmc-detail-label' }, '详细简介'),
-          h('p', { className: 'dsmc-detail-text' }, guide.intro),
-          peers.length > 0
-            ? h('div', { className: 'dsmc-family-peers' },
-                h('span', { className: 'dsmc-family-label' }, '同系列实测'),
-                peers.map(peer => h('span', { key: peer.name, className: 'dsmc-family-peer' },
-                  `${peer.name} ${peer.composite.toFixed(1)}（#${peer.rank}）`)),
-              )
-            : null,
-        ),
-
-        feel
-          ? h('section', { className: 'dsmc-detail-section' },
-              h('div', { className: 'dsmc-feel-card' },
-                h('div', { className: 'dsmc-feel-head' },
-                  h('span', { className: 'dsmc-feel-title' }, '上手体感'),
-                  h('span', { className: 'dsmc-feel-badge' }, feel.levelLabel || '有依据推断'),
-                ),
-                h('p', { className: 'dsmc-feel-text' }, feel.feel),
-                feel.bestFor || feel.avoid
-                  ? h('div', { className: 'dsmc-feel-rows' },
-                      feel.bestFor
-                        ? h('div', { className: 'dsmc-feel-row' },
-                            h('span', { className: 'dsmc-feel-key is-good' }, '更适合'),
-                            h('span', { className: 'dsmc-feel-val' }, feel.bestFor),
-                          )
-                        : null,
-                      feel.avoid
-                        ? h('div', { className: 'dsmc-feel-row' },
-                            h('span', { className: 'dsmc-feel-key is-warn' }, '注意'),
-                            h('span', { className: 'dsmc-feel-val' }, feel.avoid),
-                          )
-                        : null,
-                    )
-                  : null,
-                h('div', { className: 'dsmc-feel-source' }, `依据：${feel.evidence || '官方 / 榜单 / 社区'} · 更新 ${feel.updated || '2026-12'}`),
-              ),
-            )
-          : null,
-
-        h('div', { className: 'dsmc-detail-cols' },
-          h('div', { className: 'dsmc-detail-card is-good' },
-            h('div', { className: 'dsmc-detail-card-title' }, '优势'),
-            h('ul', { className: 'dsmc-detail-list' },
-              guide.strengths.map((text, i) => h('li', { key: i }, text))),
-          ),
-          h('div', { className: 'dsmc-detail-card is-warn' },
-            h('div', { className: 'dsmc-detail-card-title' }, '局限'),
-            h('ul', { className: 'dsmc-detail-list' },
-              guide.limits.map((text, i) => h('li', { key: i }, text))),
-          ),
-        ),
-
-        h('section', { className: 'dsmc-detail-verdict' },
-          h('div', { className: 'dsmc-detail-label' }, '客观评价'),
-          h('p', null, guide.verdict),
-          h('div', { className: 'dsmc-detail-note' }, guide.note),
-        ),
-
-        h('div', { className: 'dsmc-detail-actions' },
-          h('button', {
-            type: 'button',
-            className: 'dsmc-detail-primary',
-            disabled: pending || selected,
-            onClick: onChoose,
-          }, pending ? '切换中…' : selected ? '当前正在使用' : '使用此模型'),
-          h('button', { type: 'button', className: 'dsmc-detail-ghost', onClick: onBack }, '返回列表'),
-        ),
-      )
-    }
-
-    function AdvisorPick({ item, index, pendingKey, onUse, onOpenDetail }) {
-      const entry = item.entry
-      const metric = item.metric
-      const measured = !!metric.measured
-      return h('div', { className: `dsmc-pick${index === 0 && measured ? ' is-best' : ''}` },
-        h('span', { className: 'dsmc-pick-rank' }, String(index + 1)),
-        h(BrandMark, { entry, size: 34 }),
-        h('div', { className: 'dsmc-pick-copy' },
-          h('button', {
-            type: 'button',
-            className: 'dsmc-pick-name',
-            title: '查看完整简介与评价',
-            onClick: () => onOpenDetail(entry),
-          },
-            h('span', { className: 'dsmc-pick-name-text' }, entry.model.name),
-            entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
-            index === 0 && measured ? h('span', { className: 'dsmc-pick-best' }, '最推荐') : null,
-            measured && metric.coverage < 0.8
-              ? h('span', { className: 'dsmc-pick-warn', title: '综合分覆盖率不足 80%，排名仅供参考' }, `覆盖 ${Math.round(metric.coverage * 100)}%`)
-              : null,
-          ),
-          h('div', { className: 'dsmc-pick-reason' }, item.reason),
-          h('div', { className: 'dsmc-pick-sub', title: `${entry.classification.platformName} · 综合第 ${metric.rank}/${metric.measuredTotal}` },
-            `${entry.classification.platformName} · 综合 ${metric.composite.toFixed(1)} 分 · 覆盖率 ${Math.round(metric.coverage * 100)}%`),
-        ),
-        h('span', { className: `dsmc-pick-score${measured ? '' : ' is-est'}` },
-          h('b', null, measured ? metric.composite.toFixed(1) : `~${metric.estimate.value.toFixed(1)}`),
-          h('i', null, measured ? `#${metric.rank}` : '估算'),
-        ),
-        h('button', {
-          type: 'button',
-          className: 'dsmc-pick-use',
-          disabled: !!pendingKey,
-          onClick: () => onUse(entry),
-        }, pendingKey === entry.key ? '切换中…' : '选用'),
-      )
-    }
-
-    function ModelAdvisor({ pick, results, pendingKey, onPick, onClose, onBack, onUse, onOpenDetail }) {
-      const scenario = ADVISOR_SCENARIOS.find(s => s.key === pick) || ADVISOR_SCENARIOS[0]
-      const close = onClose || onBack || (() => {})
-      const measuredList = (results.measured || []).slice(0, 3)
-      return h('div', { className: 'dsmc-advisor-pop', role: 'dialog', 'aria-label': '按场景推荐模型' },
-        h('div', { className: 'dsmc-apop-head' },
-          h('span', { className: 'dsmc-apop-title' }, '按场景推荐'),
-          h('span', { className: 'dsmc-apop-badge' }, '实测优先 · 前 3 名'),
-          h('button', { type: 'button', className: 'dsmc-apop-close', 'aria-label': '关闭推荐', onClick: close },
-            h(Icon, { name: 'close', size: 13 })),
-        ),
-        h('div', { className: 'dsmc-scenarios', role: 'tablist', 'aria-label': '使用场景' },
-          ADVISOR_SCENARIOS.map(s => h('button', {
-            key: s.key,
-            type: 'button',
-            role: 'tab',
-            'aria-selected': s.key === scenario.key,
-            className: `dsmc-scenario${s.key === scenario.key ? ' is-active' : ''}`,
-            onClick: () => onPick(s.key),
-          }, s.label)),
-        ),
-        h('div', { className: 'dsmc-apop-note' }, scenario.note),
-        measuredList.length > 0
-          ? h('div', { className: 'dsmc-apop-list' },
-            measuredList.map((item, index) => {
-              const entry = item.entry
-              const metric = item.metric
-              return h('div', { key: entry.key, className: `dsmc-apick${index === 0 ? ' is-best' : ''}` },
-                h('span', { className: 'dsmc-apick-rank' }, String(index + 1)),
-                h(BrandMark, { entry, size: 26 }),
-                h('div', { className: 'dsmc-apick-copy' },
-                  h('button', { type: 'button', className: 'dsmc-apick-name', title: '查看详情', onClick: () => onOpenDetail(entry) },
-                    h('span', { className: 'dsmc-apick-name-text' }, entry.model.name),
-                    entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
-                    index === 0 ? h('span', { className: 'dsmc-pick-best' }, '最推荐') : null,
-                  ),
-                  h('div', { className: 'dsmc-apick-reason' }, item.reason),
-                ),
-                h('span', { className: 'dsmc-apick-score' }, metric.composite.toFixed(1)),
-                h('button', {
-                  type: 'button',
-                  className: 'dsmc-apick-use',
-                  disabled: !!pendingKey,
-                  onClick: () => onUse(entry),
-                }, pendingKey === entry.key ? '…' : '选用'),
-              )
-            }),
-          )
-          : h('div', { className: 'dsmc-apop-empty' },
-            scenario.requireImage
-              ? '当前没有实测完整且明确支持图片输入的型号，可换一个场景。'
-              : '这个场景暂时没有完整实测的模型，换个场景试试。'),
-        h('div', { className: 'dsmc-apop-foot' }, '仅使用当前榜单可核对的实测分项排序；点模型名看详情。'),
-      )
-    }
-
-    function modalitySummary(metric, kind) {
-      const info = modalityRows(metric)
-      const list = kind === 'input' ? info.input : info.output
-      const names = list.filter(item => item.capability === true).map(item => item.label)
-      if (names.length > 0) return names.join('、')
-      if (kind === 'input' && info.channelRaw) {
-        const chan = list.filter(item => item.channel === true).map(item => item.label)
-        return chan.length ? `${chan.join('、')}（渠道）` : '未声明'
-      }
-      return info.hasCapability ? '未声明' : '暂无资料'
-    }
-
-    function buildCompareRows() {
-      const fmt = (v) => v === null || v === undefined ? '暂无' : String(v)
-      return [
-        {
-          label: '综合分',
-          value: m => m.nonChat ? '不计分' : m.measured ? m.composite.toFixed(1) : m.estimated ? `${m.estimate.value.toFixed(1)}（估算）` : (m.aa !== null ? `AA ${m.aa}` : '暂无'),
-          sub: m => m.measured ? `第 ${m.rank} / ${m.measuredTotal} · 覆盖 ${Math.round(m.coverage * 100)}%` : m.estimated ? '不参与实测排名' : (m.nonChat ? m.nonChat.label : '实测分项不足'),
-          best: m => m.measured ? m.composite : null,
-          eligible: m => m.measured,
-          higher: true,
-        },
-        {
-          label: 'AA 智能指数',
-          value: m => fmt(m.aa),
-          sub: m => m.aa !== null ? `第 ${m.aaRank} / ${m.totals.aa}` : '',
-          best: m => m.aa,
-          eligible: m => m.measured && m.aa !== null,
-          higher: true,
-        },
-        {
-          label: '代码能力',
-          value: m => fmt(m.code),
-          sub: m => m.code !== null ? `第 ${m.codeRank} / ${m.totals.code}` : '',
-          best: m => m.code,
-          eligible: m => m.measured && m.code !== null,
-          higher: true,
-        },
-        {
-          label: 'Arena Elo',
-          value: m => m.arena !== null ? String(m.arena) : '暂无',
-          sub: m => m.arenaNorm !== null ? `换算 ${m.arenaNorm.toFixed(1)} · 第 ${m.arenaRank} / ${m.totals.arena}` : '',
-          best: m => m.arena,
-          eligible: m => m.measured && m.arena !== null,
-          higher: true,
-        },
-        {
-          label: '输出速度',
-          value: m => m.speed !== null && m.speed > 0 ? `${Math.round(m.speed)} tok/s` : '暂无',
-          sub: m => m.speedRank ? `第 ${m.speedRank} / ${m.totals.speed}` : '',
-          best: m => m.speed !== null && m.speed > 0 ? m.speed : null,
-          eligible: m => m.speed !== null && m.speed > 0,
-          higher: true,
-        },
-        {
-          label: '输入价',
-          value: m => formatPrice(m.priceIn),
-          sub: m => '每百万 token',
-          best: m => m.priceIn,
-          eligible: m => m.measured && m.priceIn !== null,
-          higher: false,
-        },
-        {
-          label: '输出价',
-          value: m => formatPrice(m.priceOut),
-          sub: m => '每百万 token',
-          best: m => m.priceOut,
-          eligible: m => m.measured && m.priceOut !== null,
-          higher: false,
-        },
-        {
-          label: '性价比',
-          value: m => m.valueScore !== null ? (m.valueFree ? '100（免费）' : String(m.valueScore)) : '暂无',
-          sub: m => m.valueScore !== null ? `第 ${m.valueRank} / ${m.totals.value}` : '',
-          best: m => m.valueScore,
-          eligible: m => m.measured && m.valueScore !== null,
-          higher: true,
-        },
-        {
-          label: '上下文',
-          value: m => formatContext(m.ctxK),
-          sub: m => '来自榜单 / 渠道',
-          best: m => m.ctxK,
-          eligible: m => !!m.ctxK,
-          higher: true,
-        },
-        {
-          label: '输入模态',
-          value: m => modalitySummary(m, 'input'),
-          sub: m => m.channelInput ? `渠道：${m.channelInput.raw}` : '',
-          best: null,
-        },
-        {
-          label: '输出模态',
-          value: m => modalitySummary(m, 'output'),
-          sub: m => m.nonChat ? m.nonChat.label : '渠道未单独声明',
-          best: null,
-        },
-        {
-          label: '数据口径',
-          value: m => m.nonChat ? m.nonChat.label : m.measured ? `实测 · 覆盖 ${Math.round(m.coverage * 100)}%` : m.estimated ? `估算 · ${m.estimate.confidence === 'low' ? '低置信' : '中置信'}` : '暂无实测',
-          sub: m => m.estimated ? m.estimate.reason : m.measured && m.missing.length ? `缺 ${m.missing.join('、')}（Agent 暂无公开源）` : '',
-          best: null,
-        },
-      ]
-    }
-
-    function ModelCompare({ items, onRemove, onOpenDetail, onBack }) {
-      const rows = buildCompareRows()
-      return h('div', { className: 'dsmc-compare' },
-        h('div', { className: 'dsmc-detail-top' },
-          h('button', { type: 'button', className: 'dsmc-detail-back', onClick: onBack },
-            h(Icon, { name: 'back', size: 14 }),
-            h('span', null, '返回列表'),
-          ),
-          h('span', { className: 'dsmc-advisor-badge' }, `并排对比 · ${items.length} / 3`),
-        ),
-        h('div', { className: 'dsmc-compare-head' },
-          h('div', { className: 'dsmc-compare-title' }, '最多 3 款模型逐行对比'),
-          h('div', { className: 'dsmc-compare-sub' }, '每行绿色底为该行最优；只有实测数据参与最优判定，估算不参与，缺项显示“暂无”。'),
-        ),
-        h('div', { className: 'dsmc-compare-scroll' },
-          h('div', { className: 'dsmc-cmp-grid', style: { '--dsmc-cols': String(items.length) } },
-            h('div', { className: 'dsmc-cmp-row is-head' },
-              h('div', { className: 'dsmc-cmp-label' }, ''),
-              items.map(({ entry }) => h('div', { key: entry.key, className: 'dsmc-cmp-col-head' },
-                h('div', { className: 'dsmc-cmp-head-top' },
-                  h(BrandMark, { entry, size: 28 }),
-                  h('button', {
-                    type: 'button',
-                    className: 'dsmc-cmp-remove',
-                    title: '移出对比',
-                    'aria-label': `把 ${entry.model.name} 移出对比`,
-                    onClick: () => onRemove(entry.key),
-                  }, h(Icon, { name: 'close', size: 11 })),
-                ),
-                h('button', {
-                  type: 'button',
-                  className: 'dsmc-cmp-name',
-                  title: '查看完整详情',
-                  onClick: () => onOpenDetail(entry),
-                }, entry.model.name),
-                h('div', { className: 'dsmc-cmp-platform' }, entry.classification.platformName),
-                entry.free ? h('span', { className: 'dsmc-free-tag' }, '免费') : null,
-              )),
-            ),
-            rows.map(row => {
-              let bestSet = new Set()
-              if (row.best) {
-                const values = []
-                items.forEach(({ metric }, index) => {
-                  if (row.eligible && !row.eligible(metric)) return
-                  const val = row.best(metric)
-                  if (val === null || val === undefined || !Number.isFinite(val)) return
-                  values.push({ index, val })
-                })
-                if (values.length >= 2) {
-                  const target = row.higher ? Math.max(...values.map(v => v.val)) : Math.min(...values.map(v => v.val))
-                  values.forEach(v => { if (Math.abs(v.val - target) < 1e-9) bestSet.add(v.index) })
-                }
-              }
-              return h('div', { key: row.label, className: 'dsmc-cmp-row' },
-                h('div', { className: 'dsmc-cmp-label' }, row.label),
-                items.map(({ entry, metric }, index) => h('div', {
-                  key: entry.key,
-                  className: `dsmc-cmp-cell${bestSet.has(index) ? ' is-best' : ''}`,
-                },
-                  h('span', { className: `dsmc-cmp-main${metric.estimated && row.label === '综合分' ? ' is-est' : ''}` }, row.value(metric)),
-                  row.sub ? h('span', { className: 'dsmc-cmp-sub' }, row.sub(metric) || '') : null,
-                )),
-              )
-            }),
-          ),
-        ),
-        h('div', { className: 'dsmc-compare-foot' },
-          '综合分 = AA 50% + Agent 20% + Arena 20% + 代码 10%；Agent 暂无公开数据源时按已有分项重新归一。价格单位 $/百万 token，越低越好；估算分只作参考，不参与最优判定。'),
-      )
-    }
-
-    const FILTER_DEFS = [
-      { key: 'available', label: '仅看可用', tip: '只显示最近探测结果为可用的模型' },
-      { key: 'free', label: '免费', tip: '只看免费通道模型' },
-      { key: 'measured', label: '有实测分', tip: '有足够公开实测分项，显示蓝色综合分与排名' },
-      { key: 'vision', label: '支持图片', tip: '输入模态支持图片（OpenRouter 声明或渠道声明）' },
-      { key: 'audio', label: '支持音频', tip: '输入模态支持音频（OpenRouter 声明或渠道声明）' },
-      { key: 'long', label: '长上下文', tip: '上下文窗口 ≥ 128K' },
-      { key: 'cheap', label: '低价格', tip: '混合价 ≤ $1 / 百万 token（输入 3 : 输出 1）' },
-    ]
-
-    function supportsInputModality(metric, modalityKey) {
-      const cap = modalityCapability(metric)
-      if (cap && cap.in.has(modalityKey)) return true
-      const channel = metric && metric.channelInput && metric.channelInput.mods
-      return Array.isArray(channel) && channel.includes(modalityKey)
-    }
-
-    function matchesFilter(entry, metric, filterKey, probeStatus) {
-      if (filterKey === 'available') return probeStatus === 'available'
-      if (filterKey === 'free') return !!entry.free
-      if (!metric) return false
-      if (filterKey === 'measured') return !!metric.measured
-      if (filterKey === 'vision') return supportsInputModality(metric, 'image')
-      if (filterKey === 'audio') return supportsInputModality(metric, 'audio')
-      if (filterKey === 'long') return typeof metric.ctxK === 'number' && metric.ctxK >= 128
-      if (filterKey === 'cheap') {
-        if (metric.priceIn === null || metric.priceIn === undefined) return false
-        if (metric.priceOut === null || metric.priceOut === undefined) return false
-        return (metric.priceIn * 3 + metric.priceOut) / 4 <= 1
-      }
-      return true
-    }
-
-    function EffortTube({ levels, value, disabled, busy = false, onPick, ariaLabel = '推理强度', dockMode = false }) {
-      const list = Array.isArray(levels) ? levels : []
-      const [pendingId, setPendingId] = useState(null)
-      const timerRef = useRef(0)
-      const aliveRef = useRef(true)
-      const lastValueRef = useRef(value)
-      useEffect(() => {
-        if (pendingId === null) {
-          lastValueRef.current = value
-          return
-        }
-        if (String(value) !== String(lastValueRef.current)) {
-          if (timerRef.current) {
-            clearTimeout(timerRef.current)
-            timerRef.current = 0
-          }
-          setPendingId(null)
-        }
-        lastValueRef.current = value
-      }, [value, pendingId])
-      useEffect(() => {
-        aliveRef.current = true
-        return () => {
-          aliveRef.current = false
-          if (timerRef.current) {
-            clearTimeout(timerRef.current)
-            timerRef.current = 0
-          }
-        }
-      }, [])
-      if (list.length === 0) return null
-      const shown = pendingId !== null ? pendingId : value
-      const pick = (level) => {
-        const id = String(level.id)
-        if (disabled || busy || pendingId !== null || id === String(shown)) return
-        if (timerRef.current) clearTimeout(timerRef.current)
-        setPendingId(id)
-        timerRef.current = setTimeout(() => {
-          timerRef.current = 0
-          if (aliveRef.current) setPendingId(prev => (prev === id ? null : prev))
-        }, 1500)
-        const revert = () => {
-          if (timerRef.current) {
-            clearTimeout(timerRef.current)
-            timerRef.current = 0
-          }
-          if (aliveRef.current) setPendingId(prev => (prev === id ? null : prev))
-        }
-        try {
-          const result = onPick(level.id)
-          if (result && typeof result.then === 'function') {
-            result.then(ok => { if (ok === false) revert() }, revert)
-          } else if (result === false) {
-            revert()
-          }
-        } catch {
-          revert()
-        }
-      }
-      return h('div', {
-        className: 'dsmc-efforts',
-        role: 'group',
-        'aria-label': ariaLabel,
-      },
-        list.map(level => {
-          const active = String(level.id) === String(shown)
-          const isPending = pendingId !== null && String(pendingId) === String(level.id)
-          return h('button', {
-            key: level.id,
-            type: 'button',
-            className: `dsmc-effort${active ? ' is-active' : ''}`,
-            disabled: !!disabled,
-            'aria-disabled': disabled || busy || pendingId !== null ? 'true' : undefined,
-            'aria-busy': isPending ? 'true' : undefined,
-            'aria-pressed': active,
-            ...(dockMode
-              ? { title: active ? '点击收起' : '切换并收起' }
-              : { 'data-tip': '切换后会记住这个模型使用的推理强度' }),
-            onClick: () => pick(level),
-          }, level.name)
-        }),
-      )
-    }
-
-    const tipStore = { value: null, listeners: new Set() }
-    function setTipValue(next) {
-      if (tipStore.value === next) return
-      tipStore.value = next
-      for (const listener of tipStore.listeners) listener()
-    }
-    function subscribeTip(listener) {
-      tipStore.listeners.add(listener)
-      return () => { tipStore.listeners.delete(listener) }
-    }
-    function getTipSnapshot() { return tipStore.value }
-
-    function TipLayer({ open }) {
-      const tip = useSyncExternalStore(subscribeTip, getTipSnapshot)
-      if (!open || !tip) return null
-      return ReactDOM.createPortal(
-        h('div', {
-          className: `dsmc-tip${tip.below ? ' is-below' : ''}`,
-          style: { left: tip.left, top: tip.top, bottom: tip.bottom },
-          role: 'tooltip',
-        }, tip.text),
-        document.body,
-      )
-    }
-
-    function TeamOrb({ teamProps, locked, popRef, onError }) {
+    function TeamOrb({ teamProps, locked, popRef, onError, themeAttr, glassAttr, exitMs, magnet, origin, press }) {
       const teamMode = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('agentTeam') : undefined
       const modelSelection = typeof teamProps.useProjection === 'function' ? teamProps.useProjection('modelSelection') : undefined
       const addressedChild = typeof teamProps.useSession === 'function'
@@ -5888,6 +1053,23 @@ window.__ModuleLoader__.load({
       const [confirm, setConfirm] = useState(false)
       const [confirmPos, setConfirmPos] = useState(null)
       const btnRef = useRef(null)
+      const lastConfirmPosRef = useRef(null)
+      const orbRafRef = useRef(0)
+      const orbPosRef = useRef(null)
+      if (confirm && confirmPos) lastConfirmPosRef.current = confirmPos
+      useEffect(() => () => {
+        if (orbRafRef.current) window.cancelAnimationFrame(orbRafRef.current)
+      }, [])
+      useEffect(() => {
+        if (magnet !== false) return
+        if (orbRafRef.current) { window.cancelAnimationFrame(orbRafRef.current); orbRafRef.current = 0 }
+        orbPosRef.current = null
+        if (btnRef.current) {
+          btnRef.current.style.setProperty('--ma-mag-x', '0px')
+          btnRef.current.style.setProperty('--ma-mag-y', '0px')
+        }
+      }, [magnet])
+      const [confirmMounted, confirmClosing] = usePresence(confirm && !!confirmPos, exitMs === undefined ? EXIT_MS.silky : exitMs)
       const teamAvailable = !addressedChild && !listedChild && teamMode !== undefined
       const teamOn = !!(teamMode && teamMode.enabled)
 
@@ -5942,11 +1124,8 @@ window.__ModuleLoader__.load({
         if (pending || locked || modelSelection === undefined) return
         onError('')
         if (teamOn) {
-          if (modelSelection.lastUsed !== null) {
-            if (confirm) {
-              closeConfirm()
-              return
-            }
+          if (modelSelection.lastUsed !== null && modelSelection.lastUsed !== undefined) {
+            if (confirm) { closeConfirm(); return }
             const rect = btnRef.current && typeof btnRef.current.getBoundingClientRect === 'function'
               ? btnRef.current.getBoundingClientRect()
               : null
@@ -5964,72 +1143,140 @@ window.__ModuleLoader__.load({
         void applyTeamMode(true)
       }
 
+      const confirmShown = confirm ? confirmPos : (confirmMounted ? lastConfirmPosRef.current : null)
+      const handleOrbMove = (event) => {
+        if (magnet === false) return
+        orbPosRef.current = { x: event.clientX, y: event.clientY }
+        if (orbRafRef.current) return
+        orbRafRef.current = window.requestAnimationFrame(() => {
+          orbRafRef.current = 0
+          const el = btnRef.current
+          const p = orbPosRef.current
+          if (!el || !p) return
+          const r = el.getBoundingClientRect()
+          if (!r.width || !r.height) return
+          const dx = Math.max(-1, Math.min(1, (p.x - (r.left + r.width / 2)) / (r.width / 2))) * 4
+          const dy = Math.max(-1, Math.min(1, (p.y - (r.top + r.height / 2)) / (r.height / 2))) * 4
+          el.style.setProperty('--ma-mag-x', dx.toFixed(2) + 'px')
+          el.style.setProperty('--ma-mag-y', dy.toFixed(2) + 'px')
+        })
+      }
+      const handleOrbLeave = () => {
+        if (orbRafRef.current) { window.cancelAnimationFrame(orbRafRef.current); orbRafRef.current = 0 }
+        orbPosRef.current = null
+        const el = btnRef.current
+        if (!el) return
+        el.style.setProperty('--ma-mag-x', '0px')
+        el.style.setProperty('--ma-mag-y', '0px')
+      }
+      if (magnet === false && btnRef.current) {
+        btnRef.current.style.setProperty('--ma-mag-x', '0px')
+        btnRef.current.style.setProperty('--ma-mag-y', '0px')
+      }
+
       return h(React.Fragment, null,
         h('button', {
           ref: btnRef,
           type: 'button',
-          className: `dsmc-team-orb${teamOn ? ' is-on' : ''}${pending ? ' is-pending' : ''}`,
+          className: 'ma-team-orb' + (teamOn ? ' is-on' : '') + (pending ? ' is-pending' : ''),
           disabled: locked || pending || modelSelection === undefined,
           'aria-pressed': teamOn,
           'aria-label': `智能体团队协作：${teamOn ? '已开启' : '已关闭'}`,
-          'data-tip': modelSelection === undefined
+          title: modelSelection === undefined
             ? '正在读取会话状态…'
             : teamOn
               ? '智能体团队协作 · 已开启（点击关闭）'
               : '智能体团队协作 · 已关闭（点击开启）',
+          onPointerMove: handleOrbMove,
+          onPointerLeave: handleOrbLeave,
           onClick: handleClick,
         },
           pending
-            ? h('span', { className: 'dsmc-spinner dsmc-team-orb-spinner', 'aria-hidden': true })
-            : h(Icon, { name: 'team', size: 16 }),
-        ),
-        confirm && confirmPos
+            ? h(Spinner, { size: 13 })
+            : h(Icon, { name: 'team', size: 15 })),
+        confirmMounted && confirmShown
           ? ReactDOM.createPortal(
             h('div', {
               ref: popRef,
-              className: 'dsmc-team-pop',
-              style: { left: confirmPos.left, bottom: confirmPos.bottom },
+              className: 'ma-layer ma-team-pop',
+              'data-ma-theme': themeAttr,
+              'data-ma-glass': glassAttr,
+              'data-ma-closing': confirmClosing ? '1' : undefined,
+              'data-ma-fx-press': press === false ? '0' : undefined,
+              style: { left: confirmShown.left, bottom: confirmShown.bottom, transformOrigin: origin === false ? 'right bottom' : '94% 100%' },
               role: 'alertdialog',
               'aria-label': '确认关闭智能体团队协作',
             },
-              h('div', { className: 'dsmc-team-pop-title' }, '关闭智能体团队协作？'),
-              h('p', { className: 'dsmc-team-pop-text' },
-                '当前会话已经发起过模型请求。关闭后不会删除已有任务、子代理和聊天记录，只是后续不再使用团队模式。'),
-              h('div', { className: 'dsmc-team-pop-actions' },
-                h('button', {
-                  type: 'button',
-                  className: 'dsmc-detail-ghost',
-                  onClick: closeConfirm,
-                }, '取消'),
-                h('button', {
-                  type: 'button',
-                  className: 'dsmc-team-danger',
-                  disabled: pending,
-                  onClick: () => { void applyTeamMode(false) },
-                }, '确认关闭'),
-              ),
-            ),
+              h('div', { className: 'ma-team-pop-title' }, '关闭智能体团队协作？'),
+              h('p', { className: 'ma-team-pop-text' }, '当前会话已经发起过模型请求。关闭后不会删除已有任务、子代理和聊天记录，只是后续不再使用团队模式。'),
+              h('div', { className: 'ma-team-pop-actions' },
+                h('button', { type: 'button', className: 'ma-btn', onClick: closeConfirm }, '取消'),
+                h('button', { type: 'button', className: 'ma-btn is-danger', disabled: pending, onClick: () => { void applyTeamMode(false) } }, '确认关闭'))),
             document.body,
           )
           : null,
       )
     }
 
-    function sameKeyList(a, b) {
-      if (a === b) return true
-      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
-      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
-      return true
-    }
+    /* ---------- Model row (memoized so typing/search only re-renders rows that actually changed) ---------- */
 
-    /* Single global hotkey (Alt+M) shared by all mounted selector instances so multiple
-       conversation slots never open duplicate menus. */
+    const ModelRow = React.memo(function ModelRow({
+      entry, selected, kb, fav, busy, busyAny, showTags, showProbe, probeTone, probeDetail, index,
+      choose, toggleFavorite, openRowMenu,
+    }) {
+      const key = entry.key
+      return h('div', {
+        className: 'ma-row' + (selected ? ' is-selected' : '') + (kb ? ' is-kb' : ''),
+        style: { '--ma-i': index },
+        role: 'option',
+        'aria-selected': selected,
+        'data-kb': kb ? '1' : undefined,
+        'data-ma-key': key,
+      },
+        h('button', {
+          type: 'button',
+          className: 'ma-row-main',
+          disabled: busy || busyAny,
+          title: [entry.name, entry.providerName + ' / ' + entry.model.id, entry.model.description].filter(Boolean).join('\n'),
+          onClick: () => choose(entry),
+        },
+          h(BrandMark, { entry, size: 22 }),
+          h('span', { className: 'ma-row-name' }, entry.name),
+          showTags && entry.badge ? h('span', { className: 'ma-tag' + (entry.free ? ' is-free' : '') }, entry.badge) : null,
+          showTags && !entry.badge && entry.ctxK ? h('span', { className: 'ma-tag is-ctx' }, formatCtx(entry.ctxK)) : null,
+          h('span', { className: 'ma-row-grow' }),
+          showProbe ? h('span', { className: 'ma-probe-wrap', title: probeDetail }, h('span', { className: `ma-probe-dot is-${probeTone}` })) : null,
+          busy ? h(Spinner, { size: 14 }) : (selected ? h('span', { className: 'ma-row-check' }, h(Icon, { name: 'check', size: 12 })) : null)),
+        h('button', {
+          type: 'button',
+          className: 'ma-row-act ma-row-star' + (fav ? ' is-on' : ''),
+          'aria-label': fav ? '取消收藏' : '收藏',
+          'aria-pressed': fav,
+          title: fav ? '取消收藏' : '收藏',
+          onClick: (event) => { event.stopPropagation(); toggleFavorite(key) },
+        }, h(Icon, { name: 'star', size: 15 })),
+        h('button', {
+          type: 'button',
+          className: 'ma-row-act ma-row-more',
+          'aria-label': '更多操作',
+          'aria-haspopup': 'menu',
+          title: '更多',
+          onClick: (event) => openRowMenu(event, entry),
+        }, h(Icon, { name: 'more', size: 16 })),
+      )
+    })
+
+    /* ---------- Module-level instance registry + optional Alt+M hotkey ---------- */
+
     const SELECTOR_INSTANCES = new Set()
+    const HOTKEY_STATE = { enabled: true }
     let globalHotkeyBound = false
+
     function ensureGlobalHotkey() {
       if (globalHotkeyBound || typeof window === 'undefined') return
       globalHotkeyBound = true
       window.addEventListener('keydown', (event) => {
+        if (!HOTKEY_STATE.enabled) return
         if (event.code !== 'KeyM' || !event.altKey || event.ctrlKey || event.metaKey || event.isComposing || event.repeat) return
         let fallback = null
         for (const inst of SELECTOR_INSTANCES) {
@@ -6048,2976 +1295,1527 @@ window.__ModuleLoader__.load({
       })
     }
 
+    function formatCtx(k) {
+      if (!Number.isFinite(k) || k <= 0) return ''
+      if (k >= 1000000) return `${Math.round(k / 100000) / 10}M`
+      if (k >= 1000) return `${Math.round(k / 1000)}K`
+      return String(k)
+    }
+
+    /* ---------- Main selector component ---------- */
+
     function AtlasModelSelect(props) {
       const { locked, available, directory, load, select } = props
       const state = useSyncExternalStore(
         fn => directory.subscribe(fn),
         () => directory.getSnapshot(),
       )
-      const bench = useSyncExternalStore(subscribeBench, getBenchSnapshot)
       const sessionId = props.sessionId || ''
-      const swarmArmed = useSyncExternalStore(
-        fn => SWARM_BRIDGE.subscribe(fn),
-        () => !!(sessionId && SWARM_BRIDGE.isArmed(sessionId)),
-        () => false,
-      )
 
+      const [settings, setSettings] = useState(readSettings)
       const [open, setOpen] = useState(false)
-      const [catalogReady, setCatalogReady] = useState(false)
+      const [view, setView] = useState('list')
       const [query, setQuery] = useState('')
-      const [nav, setNav] = useState('all')
-      const [folder, setFolder] = useState(null)
-      const [brandFolder, setBrandFolder] = useState(null)
-      const [favorites, setFavorites] = useState(() => readStorage(FAV_KEY, []))
-      const [recent, setRecent] = useState(() => readStorage(RECENT_KEY, []))
+      const [tab, setTab] = useState('all')
+      const [sourceFilter, setSourceFilter] = useState('')
+      const [providerMenuOpen, setProviderMenuOpen] = useState(false)
+      const [overrides, setOverrides] = useState(() => readObjectStorage(SOURCE_OVERRIDE_KEY))
+      const [pendingChoice, setPendingChoice] = useState(null)
+      const [stageIndex, setStageIndex] = useState(0)
+      const [onlyAvailable, setOnlyAvailable] = useState(false)
+      const [favorites, setFavorites] = useState(() => readStringList(FAV_KEY))
+      const [recent, setRecent] = useState(() => readStringList(RECENT_KEY))
+      const [hidden, setHidden] = useState(() => readStringList(HIDDEN_KEY))
       const [effortMap, setEffortMap] = useState(() => readObjectStorage(EFFORT_MAP_KEY))
       const [effortPref, setEffortPref] = useState(() => readObjectStorage(EFFORT_PREF_KEY))
-      const [busyKey, setBusyKey] = useState(null)
-      const effortBusyRef = useRef(false)
-      const [actionError, setActionError] = useState('')
-      const [notice, setNotice] = useState(null)
+      const [health, setHealth] = useState({})
+      const [job, setJob] = useState(null)
+      const [busyKey, setBusyKey] = useState('')
+      const [effortPending, setEffortPending] = useState('')
+      const [error, setError] = useState('')
+      const [toast, setToast] = useState('')
       const [pos, setPos] = useState(null)
-      const [detailKey, setDetailKey] = useState(null)
-      const [advisorOpen, setAdvisorOpen] = useState(false)
-      const [advisorPick, setAdvisorPick] = useState('balanced')
-      const [compareKeys, setCompareKeys] = useState([])
-      const [compareOpen, setCompareOpen] = useState(false)
-      const [filters, setFilters] = useState({})
-      const [filtersOpen, setFiltersOpen] = useState(false)
-      const [viewModes, setViewModes] = useState(() => readObjectStorage(VIEW_MODE_KEY))
-      const [showNonChat, setShowNonChat] = useState(false)
-      const [searchAll, setSearchAll] = useState(false)
       const [kbIndex, setKbIndex] = useState(0)
-      const [probeHealth, setProbeHealth] = useState({})
-      const [probeJob, setProbeJob] = useState(null)
-      const [probeScopeKeys, setProbeScopeKeys] = useState([])
+      const [rowMenu, setRowMenu] = useState(null)
+      const [previewNonce, setPreviewNonce] = useState(0)
+
+      const animOn = settings.animation !== 'off'
+      const fxExit = animOn && settings.fxExit !== false
+      const fxOrigin = animOn && settings.fxOrigin !== false
+      const fxSlide = animOn && settings.fxSlide !== false
+      const fxFlip = animOn && settings.fxFlip !== false
+      const fxStagger = animOn && settings.fxStagger !== false
+      const fxDip = animOn && settings.fxDip !== false
+      const fxGlint = animOn && settings.fxGlint !== false
+      const fxMagnet = animOn && settings.fxMagnet !== false
+      const fxPress = animOn && settings.fxPress !== false
+      const fxMicro = animOn && settings.fxMicro !== false
+      const exitMs = fxExit ? exitMsFor(settings.animation) : 0
+      const [panelMounted, panelClosing] = usePresence(open, exitMs)
+      const [toastMounted, toastClosing] = usePresence(!!toast, exitMs)
+      const [sourcePopMounted, sourcePopClosing] = usePresence(providerMenuOpen && open && view === 'list' && !pendingChoice, exitMs)
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
-      const menuRef = useRef(null)
-      const contentRef = useRef(null)
+      const panelRef = useRef(null)
       const searchRef = useRef(null)
+      const listRef = useRef(null)
+      const rowMenuRef = useRef(null)
       const teamPopRef = useRef(null)
       const composingRef = useRef(false)
-      const actionsRef = useRef({})
-      const openRef = useRef(open)
+      const openRef = useRef(false)
       openRef.current = open
-      const scopeKeyRef = useRef('')
-      const lastViewKeyRef = useRef('')
-      const scrollMemRef = useRef(new Map())
-      const skipKbScrollRef = useRef(false)
-      const noticeTimerRef = useRef(0)
-      const tipTargetRef = useRef(null)
-      const tipTimerRef = useRef(0)
-      const probeJobRef = useRef(null)
-      probeJobRef.current = probeJob
-      const handleChooseAction = useCallback((entry) => { if (actionsRef.current.choose) actionsRef.current.choose(entry) }, [])
-      const handleFavoriteAction = useCallback((key) => { if (actionsRef.current.favorite) actionsRef.current.favorite(key) }, [])
-      const handleCompareAction = useCallback((key) => { if (actionsRef.current.compare) actionsRef.current.compare(key) }, [])
-      const handleInfoAction = useCallback((key) => { if (actionsRef.current.info) actionsRef.current.info(key) }, [])
-      const reportTeamError = useCallback((message) => {
-        setActionError(prev => (prev === message ? prev : message))
+      const jobRef = useRef(null)
+      jobRef.current = job
+      const toastTimerRef = useRef(0)
+      const effortBusyRef = useRef(false)
+      const actionsRef = useRef({})
+      const lastPanelRef = useRef(null)
+      const lastRowMenuNodeRef = useRef(null)
+      const lastToastRef = useRef('')
+      const flipRef = useRef(null)
+      const glintRafRef = useRef(0)
+      const glintRef = useRef(null)
+      const glintPosRef = useRef({ x: 170, y: 90 })
+
+      const showToast = useCallback((message) => {
+        setToast(message)
+        window.clearTimeout(toastTimerRef.current)
+        toastTimerRef.current = window.setTimeout(() => setToast(''), 2200)
       }, [])
 
-      const computeCatalog = open || catalogReady
-      const EMPTY_MAP = useMemo(() => new Map(), [])
-      // Keep the closed trigger exact without classifying all models: look up just the active one.
-      const lightCurrentEntry = useMemo(() => {
+      /* --- derived model data --- */
+
+      const hiddenSet = useMemo(() => new Set(hidden), [hidden])
+      const entries = useMemo(() => {
+        const out = []
+        for (const group of state.groups || []) {
+          for (const model of group.models || []) {
+            const key = `${group.id}::${model.id}`
+            if (hiddenSet.has(key)) continue
+            const badgeText = textOf(model && model.badge && model.badge.text)
+            const ctxRaw = model && (model.contextWindow || model.contextLength || model.contextTokens)
+            const ctxK = Number.isFinite(ctxRaw) && ctxRaw > 0 ? ctxRaw : null
+            const providerName = group.name || group.id
+            const name = (model && model.name) || model.id
+            const base = {
+              key,
+              providerId: group.id,
+              providerName,
+              model,
+              name,
+              badge: badgeText,
+              free: /免费|限免|free/i.test(badgeText),
+              ctxK,
+            }
+            const autoSource = classifySource({ providerId: group.id, providerName, modelName: name, modelId: model && model.id })
+            const override = overrides[key]
+            const manual = SOURCE_IDS.includes(override)
+            base.autoSource = autoSource
+            base.override = manual ? override : ''
+            base.source = manual ? override : autoSource
+            base.vendor = detectVendor(base)
+            base.search = lower([model.name, model.id, model.description, providerName, badgeText, SOURCE_LABELS[base.source]].filter(Boolean).join(' '))
+            out.push(base)
+          }
+        }
+        return out
+      }, [state, hiddenSet, overrides])
+      const entryMap = useMemo(() => new Map(entries.map(e => [e.key, e])), [entries])
+      const rowMenuEntry = rowMenu ? (entryMap.get(rowMenu.key) || null) : null
+      const rowMenuVisible = !!(rowMenu && rowMenuEntry)
+      const [rowMenuMounted, rowMenuClosing] = usePresence(rowMenuVisible, exitMs)
+      const currentKey = state.current ? `${state.current.provider}::${state.current.model}` : ''
+      const stageMode = !!pendingChoice
+
+      const rawCurrent = useMemo(() => {
         const cur = state.current
         if (!cur) return null
         for (const group of state.groups || []) {
           if (group.id !== cur.provider) continue
           for (const model of group.models || []) {
-            if (String(model.id) !== String(cur.model)) continue
-            const classification = classifyEntry(group, model)
-            const vendor = classification.vendor || detectVendor({ group, model })
-            return {
-              key: `${group.id}::${model.id}`,
-              providerId: group.id,
-              groupName: group.name,
-              model,
-              classification,
-              vendor,
+            if (String(model.id) === String(cur.model)) {
+              const providerName = group.name || group.id
+              const name = model.name || model.id
+              const base = { key: `${group.id}::${model.id}`, providerId: group.id, providerName, model, name }
+              base.autoSource = classifySource({ providerId: group.id, providerName, modelName: name, modelId: model.id })
+              const override = overrides[base.key]
+              base.override = SOURCE_IDS.includes(override) ? override : ''
+              base.source = base.override || base.autoSource
+              base.vendor = detectVendor(base)
+              return base
             }
           }
         }
         return null
-      }, [state])
-      const entries = useMemo(() => (computeCatalog ? flattenGroups(state) : []), [computeCatalog, state])
-      const entryMap = useMemo(() => (computeCatalog ? new Map(entries.map(e => [e.key, e])) : EMPTY_MAP), [computeCatalog, entries, EMPTY_MAP])
-      const currentKey = state.current
-        ? `${state.current.provider}::${state.current.model}`
-        : ''
-      const currentEntry = (computeCatalog && entryMap.get(currentKey)) || lightCurrentEntry
-      const detailEntry = detailKey ? entryMap.get(detailKey) || null : null
-      const currentModel = currentEntry?.model
-      const reasoning = currentModel?.reasoning
-      const effectiveEffort = state.current?.reasoningEffort
-        ?? reasoning?.defaultEffort
-
-      const view = useMemo(() => (computeCatalog ? buildBenchView(bench.data) : null), [computeCatalog, bench.data])
-      const entryMetrics = useMemo(
-        () => (computeCatalog ? buildEntryMetrics(entries, view) : EMPTY_MAP),
-        [computeCatalog, entries, view, EMPTY_MAP],
-      )
-      const fullView = useMemo(() => (computeCatalog ? { ...view, entryMetrics } : null), [computeCatalog, view, entryMetrics])
-
-      const currentMetric = currentKey ? entryMetrics.get(currentKey) || null : null
-      const detailMetric = detailKey ? entryMetrics.get(detailKey) || null : null
-
+      }, [state, overrides])
+      const currentReasoning = rawCurrent ? rawCurrent.model.reasoning : null
       const effortChoices = useMemo(() => {
-        if (!reasoning || !Array.isArray(reasoning.efforts)) return []
-        return reasoning.efforts.map(level => ({
-          id: String(level.id),
-          name: textOf(level.name) || humanizeId(level.id),
-        }))
-      }, [reasoning])
+        if (!currentReasoning || !Array.isArray(currentReasoning.efforts)) return []
+        return currentReasoning.efforts.map(level => ({ id: String(level.id), name: textOf(level.name) || String(level.id) }))
+      }, [currentReasoning])
+      const effectiveEffort = state.current && state.current.reasoningEffort !== undefined && state.current.reasoningEffort !== null
+        ? state.current.reasoningEffort
+        : (currentReasoning && currentReasoning.defaultEffort)
 
-      const counts = useMemo(() => {
-        const c = {
-          all: entries.length,
-          favorites: favorites.filter(k => entryMap.has(k)).length,
-          recent: recent.filter(k => entryMap.has(k)).length,
-          deepseek: 0, eac: 0, account: 0, api: 0, vendor: 0,
-        }
-        for (const e of entries) c[e.classification.section] += 1
-        return c
-      }, [entries, favorites, recent, entryMap])
+      /* --- probe state helpers --- */
 
-      const adaptiveSection = ADAPTIVE_FOLDER_SECTIONS.includes(nav)
-      const activeFilterKeys = FILTER_DEFS.filter(def => !!filters[def.key]).map(def => def.key)
-      const anyFilter = activeFilterKeys.length > 0
-      const sectionEntries = useMemo(
-        () => (adaptiveSection ? entries.filter(entry => entry.classification.section === nav) : []),
-        [adaptiveSection, entries, nav],
-      )
-      const folderViewPref = viewModes[nav] !== 'flat'
-      const adaptiveFolders = adaptiveSection && folderViewPref && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD
-      const folders = useMemo(() => {
-        if (!adaptiveFolders) return []
-        if (nav === 'account' || nav === 'vendor') return buildCompanyFolders(entries, nav)
-        return buildPlatformFolders(entries, nav)
-      }, [adaptiveFolders, entries, nav])
-      const probingSet = useMemo(() => {
+      const probingKeySet = useMemo(() => {
+        if (!job || job.state !== 'running') return null
         const set = new Set()
-        if (probeJob && probeJob.state === 'running') {
-          const started = probeJob.startedAt || 0
-          for (const key of probeScopeKeys) {
-            const rec = probeHealth[key]
-            if (!rec || !rec.at || rec.at < started) set.add(key)
-          }
+        for (const key of job.keys || []) {
+          const record = health[key]
+          if (!record || (Number(record.at) || 0) < (job.startedAt || 0)) set.add(key)
         }
         return set
-      }, [probeJob, probeScopeKeys, probeHealth])
-      const availableKeySet = useMemo(() => {
-        if (!filters.available) return null
-        const set = new Set()
-        const now = Date.now()
-        for (const entry of entries) {
-          if (effectiveProbeState(probeHealth[entry.key], now) === 'available') set.add(entry.key)
-        }
-        return set
-      }, [filters.available, probeHealth, entries])
-      const probeStatsFor = (list) => {
-        let known = 0
-        let available = 0
-        const now = Date.now()
-        for (const entry of list || []) {
-          const status = probingSet.has(entry.key) ? 'probing' : effectiveProbeState(probeHealth[entry.key], now)
-          if (status !== 'unknown' && status !== 'probing') known += 1
-          if (status === 'available') available += 1
-        }
-        return { known, available, total: (list || []).length }
-      }
-      const probeRunning = probeJob?.state === 'running'
-      const activeFolder = adaptiveFolders && folder ? folders.find(f => f.key === folder) || null : null
-      const folderGrid = adaptiveFolders && !activeFolder && !query && !anyFilter
-      const brandFolders = useMemo(
-        () => (nav === 'api' && activeFolder ? buildBrandFolders(activeFolder.entries, nav) : []),
-        [nav, activeFolder],
-      )
-      const activeBrandFolder = activeFolder && brandFolder ? brandFolders.find(f => f.key === brandFolder) || null : null
-      const brandFolderGrid = !!activeFolder && !activeBrandFolder && brandFolders.length > 0 && !query && !anyFilter
-      const showingFolderGrid = folderGrid || brandFolderGrid
-      const visibleFolders = folderGrid ? folders : (brandFolderGrid ? brandFolders : [])
-      const folderTip = folderGrid
-        ? (nav === 'account'
-          ? '按所属公司整理账号渠道，点开查看该账号支持的模型'
-          : nav === 'vendor'
-            ? '按厂商公司整理，点开查看该厂商的模型'
-            : nav === 'api'
-              ? '按接入的 API 整理，点开查看该 API 支持的模型'
-              : `按渠道整理，点开查看支持的模型`)
-        : `按品牌整理，点开查看该品牌的模型`
-      const filterEntries = (list) => {
-        if (!anyFilter) return list
-        return list.filter(entry => {
-          const metric = entryMetrics.get(entry.key)
-          const status = availableKeySet && availableKeySet.has(entry.key) ? 'available' : 'unknown'
-          return activeFilterKeys.every(filterKey => matchesFilter(entry, metric, filterKey, status))
-        })
-      }
-      const displayedSections = useMemo(() => {
-        if (!open || folderGrid || brandFolderGrid) return []
-        let base
-        if (activeBrandFolder) {
-          if (!query && !anyFilter) base = buildFolderSections(activeBrandFolder)
-          else if (searchAll) base = buildSections('all', query, filterEntries(entries), favorites, recent)
-          else base = buildSections(nav, query, filterEntries(activeBrandFolder.entries), favorites, recent)
-        } else if (activeFolder) {
-          if (!query && !anyFilter) base = buildFolderSections(activeFolder)
-          else if (searchAll) base = buildSections('all', query, filterEntries(entries), favorites, recent)
-          else base = buildSections(nav, query, filterEntries(activeFolder.entries), favorites, recent)
-        } else {
-          base = buildSections(nav, query, filterEntries(entries), favorites, recent)
-        }
-        let nonChatList = []
-        const normal = []
-        for (const sec of base) {
-          const keep = []
-          for (const entry of sec.entries) {
-            const nc = nonChatInfo(entry)
-            if (nc && nc.kind === 'video') nonChatList.push(entry)
-            else keep.push(entry)
-          }
-          if (keep.length > 0) normal.push({ ...sec, entries: keep })
-        }
-        if (nonChatList.length > 0) {
-          normal.push({
-            key: '__nonchat',
-            title: `非对话模型（视频生成等） · ${nonChatList.length} 款`,
-            isNonChat: true,
-            collapsed: !showNonChat,
-            entries: showNonChat ? nonChatList : [],
-          })
-        }
-        return normal
-      }, [open, folderGrid, brandFolderGrid, activeBrandFolder, activeFolder, searchAll, nav, query, filters, anyFilter, availableKeySet, entries, favorites, recent, entryMetrics, showNonChat])
-      const flatEntries = useMemo(() => displayedSections.reduce((all, section) => all.concat(section.entries), []), [displayedSections])
-      const probeTargetEntries = useMemo(() => {
-        let source
-        if (folderGrid) source = folders.reduce((all, folderItem) => all.concat(folderItem.entries), [])
-        else if (brandFolderGrid) source = activeFolder ? activeFolder.entries : []
-        else source = flatEntries
-        return source.filter(entry => {
-          const nc = nonChatInfo(entry)
-          return !nc || nc.kind !== 'video'
-        })
-      }, [folderGrid, brandFolderGrid, activeFolder, folders, flatEntries])
-      const kbCount = showingFolderGrid ? visibleFolders.length : flatEntries.length
-      const kbActiveKey = !showingFolderGrid && flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
-      const listSignature = `${open ? 1 : 0}|${showingFolderGrid ? (folderGrid ? 'grid' : 'brand-grid') : 'list'}|${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}|${query}|${activeFilterKeys.join(',')}|${searchAll ? 1 : 0}|${showNonChat ? 1 : 0}|${showingFolderGrid ? visibleFolders.length : flatEntries.length}`
-      const scopeKey = `${nav}|${activeFolder ? activeFolder.key : ''}|${activeBrandFolder ? activeBrandFolder.key : ''}`
-      scopeKeyRef.current = scopeKey
+      }, [job, health])
 
-      const applyProbePayload = (payload, fromOpen) => {
-        if (!payload || payload.ok === false) return
-        if (payload.health && typeof payload.health === 'object') {
-          setProbeHealth(prev => mergeProbeHealth(prev, payload.health))
+      const effectiveStateOf = useCallback((key) => {
+        if (probingKeySet && probingKeySet.has(key)) return 'probing'
+        return effectiveProbeState(health[key])
+      }, [probingKeySet, health])
+
+      /* --- filtering + grouping --- */
+
+      const queryTokens = useMemo(() => query.trim().toLowerCase().split(/\s+/).filter(Boolean), [query])
+
+      const matchSourceFilter = useCallback((entry) => {
+        if (!sourceFilter) return true
+        if (sourceFilter.startsWith('src:')) return entry.source === sourceFilter.slice(4)
+        if (sourceFilter.startsWith('p:')) return entry.providerId === sourceFilter.slice(2)
+        return true
+      }, [sourceFilter])
+
+      const visibleEntries = useMemo(() => entries.filter(entry => {
+        if (tab === 'fav' && !favorites.includes(entry.key)) return false
+        if (tab === 'recent' && !recent.includes(entry.key)) return false
+        if (!matchSourceFilter(entry)) return false
+        if (queryTokens.length && !queryTokens.every(token => entry.search.includes(token))) return false
+        if (onlyAvailable) {
+          const st = (probingKeySet && probingKeySet.has(entry.key)) ? 'probing' : effectiveProbeState(health[entry.key])
+          if (st !== 'available') return false
         }
-        if (payload.job) {
-          const job = payload.job
-          if (Array.isArray(job.keys)) setProbeScopeKeys(prev => (sameKeyList(prev, job.keys) ? prev : job.keys))
-          if (job.results && typeof job.results === 'object') {
-            setProbeHealth(prev => mergeProbeHealth(prev, job.results))
+        return true
+      }), [entries, tab, favorites, recent, matchSourceFilter, queryTokens, onlyAvailable, health, probingKeySet])
+
+      const sections = useMemo(() => {
+        const pickOrdered = keys => {
+          const map = new Map(visibleEntries.map(e => [e.key, e]))
+          return keys.map(k => map.get(k)).filter(Boolean)
+        }
+        if (tab === 'fav') return [{ key: 'fav', title: '收藏', entries: pickOrdered(favorites) }]
+        if (tab === 'recent') return [{ key: 'recent', title: '最近使用', entries: pickOrdered(recent) }]
+
+        const isPlain = !queryTokens.length && !sourceFilter && !onlyAvailable
+        const used = new Set()
+        const out = []
+        if (isPlain && settings.showFavorites) {
+          const list = favorites.map(k => entryMap.get(k)).filter(e => e && !used.has(e.key))
+          if (list.length) {
+            out.push({ key: 'fav', title: '收藏', entries: list })
+            for (const e of list) used.add(e.key)
           }
-          setProbeJob(prev => {
-            if (prev
-              && prev.id === job.id
-              && prev.state === job.state
-              && prev.done === job.done
-              && prev.total === job.total
-              && prev.finishedAt === job.finishedAt) return prev
-            return {
-              id: job.id,
-              state: job.state,
-              done: job.done,
-              total: job.total,
-              startedAt: job.startedAt,
-              finishedAt: job.finishedAt,
+        }
+        if (isPlain && settings.showRecent) {
+          const list = recent.map(k => entryMap.get(k)).filter(e => e && !used.has(e.key)).slice(0, MAX_RECENT)
+          if (list.length) {
+            out.push({ key: 'recent', title: '最近使用', entries: list })
+            for (const e of list) used.add(e.key)
+          }
+        }
+        const rest = visibleEntries.filter(e => !used.has(e.key))
+
+        // default: big groups by connection source, sub-grouped by model vendor inside each group
+        if (settings.groupBy === 'source' && !sourceFilter) {
+          const buckets = new Map()
+          for (const entry of rest) {
+            let list = buckets.get(entry.source)
+            if (!list) { list = []; buckets.set(entry.source, list) }
+            list.push(entry)
+          }
+          for (const src of SOURCE_IDS) {
+            const list = buckets.get(src)
+            if (!list || !list.length) continue
+            const subMap = new Map()
+            for (const entry of list) {
+              const vk = entry.vendor.key
+              let sub = subMap.get(vk)
+              if (!sub) { sub = { key: vk, name: entry.vendor.name, entries: [] }; subMap.set(vk, sub) }
+              sub.entries.push(entry)
             }
-          })
-        } else if (fromOpen) {
-          setProbeJob(prev => (prev && prev.state === 'running' ? prev : null))
-          setProbeScopeKeys(prev => (prev.length === 0 ? prev : []))
+            const subgroups = subMap.size > 1 ? [...subMap.values()] : null
+            out.push({ key: 'src:' + src, title: SOURCE_LABELS[src], source: src, entries: list, subgroups })
+          }
+          return out
         }
-      }
 
-      const compareItems = useMemo(() => compareKeys
-        .map(key => {
-          const entry = entryMap.get(key)
-          const metric = entryMetrics.get(key)
-          return entry && metric ? { entry, metric } : null
+        const groups = new Map()
+        for (const entry of rest) {
+          let bucket = groups.get(entry.providerId)
+          if (!bucket) {
+            bucket = { key: 'g:' + entry.providerId, title: entry.providerName, providerId: entry.providerId, entries: [] }
+            groups.set(entry.providerId, bucket)
+          }
+          bucket.entries.push(entry)
+        }
+        for (const bucket of groups.values()) out.push(bucket)
+        return out
+      }, [tab, favorites, recent, entryMap, queryTokens.length, sourceFilter, onlyAvailable, visibleEntries, settings.showFavorites, settings.showRecent, settings.groupBy])
+
+      const flatEntries = useMemo(() => {
+        const arr = []
+        for (const sec of sections) for (const entry of sec.entries) arr.push(entry)
+        return arr
+      }, [sections])
+      const kbKey = flatEntries[kbIndex] ? flatEntries[kbIndex].key : ''
+      const orderIndex = useMemo(() => {
+        const map = new Map()
+        flatEntries.forEach((e, i) => map.set(e.key, i))
+        return map
+      }, [flatEntries])
+
+      // source filter dropdown: top level = connection source, children = concrete provider routes
+      const sourceMenu = useMemo(() => {
+        const srcMap = new Map()
+        for (const entry of entries) {
+          let s = srcMap.get(entry.source)
+          if (!s) { s = { id: entry.source, count: 0, providers: new Map() }; srcMap.set(entry.source, s) }
+          s.count += 1
+          let p = s.providers.get(entry.providerId)
+          if (!p) { p = { id: entry.providerId, name: entry.providerName, count: 0 }; s.providers.set(entry.providerId, p) }
+          p.count += 1
+        }
+        return SOURCE_IDS.filter(id => srcMap.has(id)).map(id => {
+          const s = srcMap.get(id)
+          const providers = [...s.providers.values()].map(p => ({
+            ...p,
+            // OFM routes: free pool vs EAC co-pay lane share "Our Free Model · region-limited"
+            name: /^our[-_]free[-_]model/.test(p.id) ? (id === 'channel' ? 'EAC 渠道' : 'Our Free Model') : p.name,
+          }))
+          const showChildren = id === 'channel' || id === 'api' ? true : providers.length > 1
+          return { id, label: SOURCE_LABELS[id], count: s.count, providers: showChildren ? providers : [] }
         })
-        .filter(Boolean)
-        .slice(0, 3), [compareKeys, entryMap, entryMetrics])
+      }, [entries])
+      const filterLabel = useMemo(() => {
+        if (!sourceFilter) return ''
+        if (sourceFilter.startsWith('src:')) return SOURCE_LABELS[sourceFilter.slice(4)] || ''
+        if (sourceFilter.startsWith('p:')) {
+          const pid = sourceFilter.slice(2)
+          for (const s of sourceMenu) for (const p of s.providers) if (p.id === pid) return p.name
+          const hit = entries.find(e => e.providerId === pid)
+          return hit ? hit.providerName : pid
+        }
+        return ''
+      }, [sourceFilter, sourceMenu, entries])
 
-      const advisorScenario = ADVISOR_SCENARIOS.find(s => s.key === advisorPick) || ADVISOR_SCENARIOS[0]
-      const advisorResults = useMemo(
-        () => (advisorOpen ? recommendModels(entries, advisorScenario, currentKey, fullView) : { measured: [], estimated: [] }),
-        [advisorOpen, entries, advisorScenario, currentKey, fullView],
-      )
+      const probeUnknownTargets = useMemo(() => visibleEntries.filter(entry => {
+        const st = effectiveProbeState(health[entry.key])
+        return st === 'unknown' || st === 'expired'
+      }), [visibleEntries, health])
+      const probeRunning = !!(job && job.state === 'running')
 
-      const updatePosition = useCallback(() => {
+      /* --- position --- */
+
+      const updatePos = useCallback(() => {
         const el = triggerRef.current
         if (!el) return
         const r = el.getBoundingClientRect()
-        const width = Math.min(720, window.innerWidth - 24)
-        const right = Math.max(12, window.innerWidth - r.right)
-        const spaceAbove = r.top - 16
-        if (spaceAbove >= 260 || spaceAbove >= window.innerHeight - r.bottom - 16) {
-          setPos({
-            right,
-            bottom: window.innerHeight - r.top + 8,
-            width,
-            maxHeight: Math.min(560, Math.max(260, spaceAbove)),
+        const preset = SIZE_PRESETS[settings.size] || SIZE_PRESETS.standard
+        const vw = window.innerWidth
+        const vh = window.innerHeight
+        const width = Math.max(320, Math.min(preset.width, vw - 24))
+        const right = Math.max(12, Math.min(vw - width - 12, vw - r.right))
+        const spaceAbove = r.top - 12
+        const spaceBelow = vh - r.bottom - 12
+        const placeBelow = spaceAbove < Math.min(preset.height, 300) && spaceBelow > spaceAbove
+        const availableSpace = placeBelow ? spaceBelow : spaceAbove
+        const height = Math.max(260, Math.min(preset.height, availableSpace))
+        // Origin-aware motion: grow out of the trigger button's center.
+        const panelLeft = vw - right - width
+        const panelTop = placeBelow ? r.bottom + 8 : r.top - 8 - height
+        const ox = Math.max(12, Math.min(width - 12, r.left + r.width / 2 - panelLeft))
+        const oy = Math.max(0, Math.min(height, r.top + r.height / 2 - panelTop))
+        const origin = `${Math.round(ox)}px ${Math.round(oy)}px`
+        const next = placeBelow
+          ? { width, height, right, top: r.bottom + 8, origin }
+          : { width, height, right, bottom: vh - r.top + 8, origin }
+        setPos(prev => {
+          if (prev && prev.width === next.width && prev.height === next.height && prev.right === next.right
+            && prev.top === next.top && prev.bottom === next.bottom && prev.origin === next.origin) return prev
+          return next
+        })
+      }, [settings.size])
+
+      /* --- probe IO --- */
+
+      const applyProbePayload = useCallback((payload) => {
+        if (!payload || payload.ok === false) return
+        if (payload.health && typeof payload.health === 'object') {
+          setHealth(prev => ({ ...prev, ...payload.health }))
+        }
+        if (payload.job) {
+          const j = payload.job
+          const nextJob = {
+            id: j.id,
+            state: j.state,
+            done: j.done,
+            total: j.total,
+            startedAt: j.startedAt || Date.now(),
+            keys: Array.isArray(j.keys) ? j.keys : [],
+          }
+          setJob(prev => {
+            if (prev && prev.id === nextJob.id && prev.state === nextJob.state && prev.done === nextJob.done && prev.total === nextJob.total) return prev
+            return nextJob
           })
+          if (j.results && typeof j.results === 'object') {
+            setHealth(prev => ({ ...prev, ...j.results }))
+          }
         } else {
-          setPos({
-            right,
-            top: r.bottom + 8,
-            width,
-            maxHeight: Math.min(560, Math.max(220, window.innerHeight - r.bottom - 16)),
-          })
+          setJob(prev => (prev && prev.state === 'running' ? prev : null))
         }
       }, [])
 
-      const closePanel = useCallback(() => {
-        const job = probeJobRef.current
-        if (job && job.state === 'running') {
-          postProbe({ action: 'cancel', jobId: job.id }).catch(() => {})
+      const refreshHealth = useCallback(() => {
+        fetchProbeHealth()
+          .then(payload => applyProbePayload(payload))
+          .catch(() => {})
+      }, [applyProbePayload])
+
+      const startProbe = useCallback(async (targets) => {
+        if (!targets || !targets.length || !settings.showProbe) return
+        setError('')
+        try {
+          const payload = await postProbe({
+            action: 'probe',
+            items: targets.map(entry => ({ key: entry.key, provider: entry.providerId, model: entry.model.id })),
+          })
+          if (!payload || payload.ok === false) {
+            setError((payload && payload.error) || '探测启动失败')
+            return
+          }
+          applyProbePayload(payload)
+        } catch (err) {
+          setError('探测启动失败：' + (err instanceof Error ? err.message : String(err)))
         }
-        probeJobRef.current = null
-        setProbeJob(null)
-        setProbeScopeKeys([])
-        resetSwarmPanelCache()
-        setOpen(false)
-        setDetailKey(null)
-        setAdvisorOpen(false)
-        setCompareOpen(false)
-        setCompareKeys([])
-        setFolder(null)
-        setBrandFolder(null)
-        setFilters({})
-        setFiltersOpen(false)
-        setShowNonChat(false)
-        setSearchAll(false)
-        setNotice(null)
-        scrollMemRef.current.clear()
-        lastViewKeyRef.current = ''
-        window.clearTimeout(tipTimerRef.current)
-        window.clearTimeout(noticeTimerRef.current)
-        tipTargetRef.current = null
-        setTipValue(null)
+      }, [settings.showProbe, applyProbePayload])
+
+      /* --- open / close --- */
+
+      const focusSearch = useCallback(() => {
+        const el = searchRef.current
+        if (!el) return
+        try {
+          el.focus()
+          if (typeof el.select === 'function') el.select()
+        } catch { /* ignore */ }
       }, [])
+
+      const cancelRunningJob = useCallback(() => {
+        const active = jobRef.current
+        if (active && active.state === 'running') {
+          postProbe({ action: 'cancel', jobId: active.id }).catch(() => {})
+        }
+      }, [])
+
+      const closeMenu = useCallback(() => {
+        cancelRunningJob()
+        setJob(null)
+        setOpen(false)
+        setView('list')
+        setQuery('')
+        setTab('all')
+        setSourceFilter('')
+        setProviderMenuOpen(false)
+        setOnlyAvailable(false)
+        setRowMenu(null)
+        setPendingChoice(null)
+        setStageIndex(0)
+        setError('')
+        setKbIndex(0)
+      }, [cancelRunningJob])
+
+      const openMenu = useCallback(() => {
+        if (!available) return
+        for (const inst of SELECTOR_INSTANCES) {
+          if (inst && inst.el !== rootRef.current && inst.isOpen()) inst.close()
+        }
+        setView('list')
+        setQuery('')
+        setTab('all')
+        setSourceFilter('')
+        setProviderMenuOpen(false)
+        setOnlyAvailable(false)
+        setRowMenu(null)
+        setPendingChoice(null)
+        setStageIndex(0)
+        setError('')
+        setKbIndex(0)
+        setPreviewNonce(prev => prev + 1)
+        updatePos()
+        setOpen(true)
+        try { load() } catch { /* store exposes load errors */ }
+        refreshHealth()
+      }, [available, load, updatePos, refreshHealth])
+
+      actionsRef.current.open = openMenu
+      actionsRef.current.close = closeMenu
+
+      /* --- favorites / recents / effort memory --- */
+
+      const pushRecent = useCallback((key) => {
+        if (!key) return
+        setRecent(prev => {
+          const next = [key, ...prev.filter(x => x !== key)].slice(0, MAX_RECENT)
+          writeJsonStorage(RECENT_KEY, next)
+          return next
+        })
+      }, [])
+
+      const rememberEffort = useCallback((modelKey, effortId, effortName, updateGlobal) => {
+        if (!modelKey || effortId === undefined || effortId === null || effortId === '') return
+        const bucket = effortBucket({ id: effortId, name: effortName })
+        setEffortMap(prev => {
+          const next = { ...prev, [modelKey]: { id: effortId, bucket } }
+          writeJsonStorage(EFFORT_MAP_KEY, next)
+          return next
+        })
+        if (!updateGlobal) return
+        setEffortPref(prev => {
+          const next = { id: effortId, bucket, label: textOf(effortName) || prev.label || '' }
+          writeJsonStorage(EFFORT_PREF_KEY, next)
+          return next
+        })
+      }, [])
+
+      const toggleFavorite = useCallback((key) => {
+        setFavorites(prev => {
+          const next = prev.includes(key) ? prev.filter(x => x !== key) : [key, ...prev]
+          writeJsonStorage(FAV_KEY, next)
+          return next
+        })
+      }, [])
+
+      const hideModel = useCallback((entry) => {
+        setHidden(prev => {
+          if (prev.includes(entry.key)) return prev
+          const next = [...prev, entry.key]
+          writeJsonStorage(HIDDEN_KEY, next)
+          return next
+        })
+        showToast(`已隐藏「${entry.name}」，可在设置里恢复`)
+      }, [showToast])
+
+      const copyModelId = useCallback((entry) => {
+        const text = `${entry.providerId}/${entry.model.id}`
+        try {
+          if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(text).then(() => showToast('已复制模型 ID'), () => showToast(text))
+          } else {
+            showToast(text)
+          }
+        } catch {
+          showToast(text)
+        }
+      }, [showToast])
+
+      const setSourceOverride = useCallback((entry, sourceId) => {
+        if (!entry) return
+        const manual = SOURCE_IDS.includes(sourceId) ? sourceId : ''
+        setOverrides(prev => {
+          const next = { ...prev }
+          if (!manual) delete next[entry.key]
+          else next[entry.key] = manual
+          writeJsonStorage(SOURCE_OVERRIDE_KEY, next)
+          return next
+        })
+        if (manual) showToast(`已将「${entry.name}」归入「${SOURCE_LABELS[manual]}」`)
+        else showToast('已恢复自动归类')
+      }, [showToast])
+
+      const clearOverrides = useCallback(() => {
+        setOverrides({})
+        writeJsonStorage(SOURCE_OVERRIDE_KEY, {})
+        showToast('已恢复全部自动归类')
+      }, [showToast])
+
+      /* --- select model / apply effort --- */
+
+      const effortChoicesOf = useCallback((entry) => {
+        const r = entry && entry.model && entry.model.reasoning
+        if (!r || !Array.isArray(r.efforts)) return []
+        return r.efforts.map(level => ({ id: String(level.id), name: textOf(level.name) || String(level.id) }))
+      }, [])
+
+      const recommendedEffortFor = useCallback((entry) => {
+        const r = entry && entry.model && entry.model.reasoning
+        if (!r) return undefined
+        const sameRoute = !!(state.current && state.current.provider === entry.providerId && state.current.model === entry.model.id)
+        const currentEffort = sameRoute
+          ? (state.current.reasoningEffort !== undefined && state.current.reasoningEffort !== null ? state.current.reasoningEffort : r.defaultEffort)
+          : (state.current && state.current.reasoningEffort)
+        return resolveEffort({
+          efforts: r.efforts,
+          defaultEffort: r.defaultEffort,
+          modelKey: entry.key,
+          effortMap,
+          globalPref: effortPref,
+          currentEffort,
+        })
+      }, [state, effortMap, effortPref])
+
+      const commitSelection = useCallback(async (entry, explicitEffort) => {
+        if (!entry || busyKey || effortBusyRef.current) return false
+        const targetReasoning = entry.model.reasoning
+        const explicit = explicitEffort !== undefined && explicitEffort !== null && explicitEffort !== ''
+        const reasoningEffort = explicit ? explicitEffort : recommendedEffortFor(entry)
+        const selection = {
+          provider: entry.providerId,
+          model: entry.model.id,
+          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        }
+        effortBusyRef.current = true
+        setBusyKey(entry.key)
+        setError('')
+        try {
+          const result = await select(selection)
+          if (result && result.ok === false) {
+            const err = result.error || {}
+            setError(`${err.code || 'model/select'}: ${err.message || '模型切换失败'}`)
+            return false
+          }
+          if (reasoningEffort !== undefined) {
+            const level = (targetReasoning && targetReasoning.efforts || []).find(x => String(x.id) === String(reasoningEffort))
+            rememberEffort(entry.key, reasoningEffort, level && level.name, explicit)
+          }
+          pushRecent(entry.key)
+          return true
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+          return false
+        } finally {
+          effortBusyRef.current = false
+          setBusyKey('')
+        }
+      }, [busyKey, recommendedEffortFor, select, rememberEffort, pushRecent])
+
+      /** Shrink the panel into the effort-picking stage: nothing is committed until an effort is clicked. */
+      const enterStage = useCallback((entry) => {
+        const choices = effortChoicesOf(entry)
+        const rec = recommendedEffortFor(entry)
+        let idx = choices.findIndex(c => c.id === String(rec))
+        if (idx < 0) idx = 0
+        setError('')
+        setRowMenu(null)
+        setProviderMenuOpen(false)
+        setStageIndex(idx)
+        setPendingChoice({ key: entry.key, entry, effort: rec })
+      }, [effortChoicesOf, recommendedEffortFor])
+
+      // Measure a row's brand mark (source side of the shared-element transition into the stage card).
+      const findRowBrandRect = useCallback((key) => {
+        const root = panelRef.current
+        if (!root || !key) return null
+        const rows = root.querySelectorAll('.ma-row')
+        for (const row of rows) {
+          if (row.getAttribute('data-ma-key') !== key) continue
+          const brand = row.querySelector('.ma-brand')
+          if (brand && typeof brand.getBoundingClientRect === 'function') {
+            const rect = brand.getBoundingClientRect()
+            if (rect.width) return rect
+          }
+        }
+        return null
+      }, [])
+
+      const cancelStage = useCallback(() => {
+        let flip = null
+        if (pendingChoice && fxFlip && panelRef.current) {
+          const brand = panelRef.current.querySelector('.ma-stage-head .ma-brand')
+          if (brand && typeof brand.getBoundingClientRect === 'function') {
+            const rect = brand.getBoundingClientRect()
+            if (rect.width) flip = { key: pendingChoice.key, rect, mode: 'back' }
+          }
+        }
+        flipRef.current = flip
+        setPendingChoice(null)
+        setStageIndex(0)
+        window.setTimeout(() => focusSearch(), 0)
+      }, [focusSearch, pendingChoice, fxFlip])
+
+      const confirmStage = useCallback(async (effortId) => {
+        const pending = pendingChoice
+        if (!pending || busyKey || effortBusyRef.current) return
+        const ok = await commitSelection(pending.entry, effortId)
+        if (!ok) return
+        if (settings.closeOnSelect) closeMenu()
+        else cancelStage()
+      }, [pendingChoice, busyKey, commitSelection, settings.closeOnSelect, closeMenu, cancelStage])
+
+      const choose = useCallback(async (entry) => {
+        if (!entry || busyKey || effortBusyRef.current) return
+        const r = entry.model.reasoning
+        const count = r && Array.isArray(r.efforts) ? r.efforts.length : 0
+        const wait = settings.askEffort && (count >= 2 || (count === 1 && settings.confirmSingleEffort))
+        if (wait) {
+          const rect = fxFlip ? findRowBrandRect(entry.key) : null
+          flipRef.current = rect ? { key: entry.key, rect, mode: 'enter' } : null
+          enterStage(entry)
+          return
+        }
+        flipRef.current = null
+        const ok = await commitSelection(entry)
+        if (ok && settings.closeOnSelect) closeMenu()
+      }, [busyKey, settings.askEffort, settings.confirmSingleEffort, settings.closeOnSelect, enterStage, commitSelection, closeMenu, findRowBrandRect, fxFlip])
+
+      const applyEffort = useCallback(async (effortId) => {
+        const provider = state.current && state.current.provider
+        const modelId = state.current && state.current.model
+        if (!provider || !modelId || busyKey || effortBusyRef.current) return
+        effortBusyRef.current = true
+        setEffortPending(String(effortId))
+        setError('')
+        try {
+          const selection = { provider, model: modelId, ...(effortId ? { reasoningEffort: effortId } : {}) }
+          const result = await select(selection)
+          if (result && result.ok === false) {
+            const err = result.error || {}
+            setError(`${err.code || 'model/select'}: ${err.message || '推理强度切换失败'}`)
+            return
+          }
+          const level = effortChoices.find(x => x.id === String(effortId))
+          rememberEffort(currentKey, effortId, level && level.name, true)
+          pushRecent(currentKey)
+        } catch (err) {
+          setError(err instanceof Error ? err.message : String(err))
+        } finally {
+          effortBusyRef.current = false
+          setEffortPending('')
+        }
+      }, [state, busyKey, select, effortChoices, rememberEffort, pushRecent, currentKey])
+
+      /* --- sliding indicators + glass glint --- */
+
+      const listEffortActive = settings.showEffort && rawCurrent && effortChoices.length
+        ? [String(effortPending || effectiveEffort || ''), currentKey, effortChoices.length].join('|')
+        : ''
+      const listEffortRef = useIndicatorGroup(listEffortActive, fxSlide)
+      const stageEffortActive = pendingChoice
+        ? [pendingChoice.key, stageIndex, ((pendingChoice.entry.model.reasoning && pendingChoice.entry.model.reasoning.efforts) || []).length].join('|')
+        : ''
+      const stageEffortRef = useIndicatorGroup(stageEffortActive, fxSlide)
+      const tabsIndicatorRef = useIndicatorGroup([tab, favorites.length, recent.length].join('|'), fxSlide)
+
+      // Pointer-follow glass reflection: moves one small composited light spot with transform only.
+      // (No inherited custom properties and no gradient repaint on the panel — keeps weak CPUs smooth.)
+      const handlePanelGlint = useCallback((event) => {
+        if (!fxGlint || settings.glass === 'off') return
+        glintPosRef.current = { x: event.clientX, y: event.clientY }
+        if (glintRafRef.current) return
+        glintRafRef.current = window.requestAnimationFrame(() => {
+          glintRafRef.current = 0
+          const el = panelRef.current
+          const node = glintRef.current
+          const p = glintPosRef.current
+          if (!el || !node || !p) return
+          const rect = el.getBoundingClientRect()
+          if (!rect.width || !rect.height) return
+          const x = Math.max(0, Math.min(rect.width, p.x - rect.left))
+          const y = Math.max(0, Math.min(rect.height, p.y - rect.top))
+          node.style.transform = 'translate3d(' + x.toFixed(0) + 'px,' + y.toFixed(0) + 'px,0)'
+        })
+      }, [fxGlint, settings.glass])
+      useEffect(() => () => {
+        if (glintRafRef.current) window.cancelAnimationFrame(glintRafRef.current)
+      }, [])
+
+      /* --- settings handlers --- */
+
+      const updateSetting = useCallback((key, value) => {
+        setSettings(prev => {
+          const next = { ...prev, [key]: value }
+          writeJsonStorage(SETTINGS_KEY, next)
+          return next
+        })
+      }, [])
+
+      const clearFavorites = useCallback(() => {
+        setFavorites([])
+        writeJsonStorage(FAV_KEY, [])
+        showToast('已清空收藏')
+      }, [showToast])
+
+      const clearRecent = useCallback(() => {
+        setRecent([])
+        writeJsonStorage(RECENT_KEY, [])
+        showToast('已清空最近使用')
+      }, [showToast])
+
+      const handleExportConfig = useCallback(() => {
+        try {
+          const payload = { app: 'dsh-model-atlas', version: 2, exportedAt: new Date().toISOString(), settings, favorites, recent, hidden, overrides }
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = 'dsh-model-atlas-config.json'
+          document.body.appendChild(a)
+          a.click()
+          a.remove()
+          window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+          showToast('已导出配置文件')
+        } catch (err) {
+          setError('导出失败：' + (err instanceof Error ? err.message : String(err)))
+        }
+      }, [settings, favorites, recent, hidden, overrides, showToast])
+
+      const handleImportFile = useCallback((file) => {
+        try {
+          const reader = new FileReader()
+          reader.onload = () => {
+            try {
+              const parsed = JSON.parse(String(reader.result || '{}'))
+              if (!parsed || typeof parsed !== 'object') throw new Error('bad config')
+              const nextSettings = normalizeSettings(parsed.settings)
+              setSettings(nextSettings)
+              writeJsonStorage(SETTINGS_KEY, nextSettings)
+              if (Array.isArray(parsed.favorites)) {
+                const value = parsed.favorites.filter(x => typeof x === 'string')
+                setFavorites(value)
+                writeJsonStorage(FAV_KEY, value)
+              }
+              if (Array.isArray(parsed.recent)) {
+                const value = parsed.recent.filter(x => typeof x === 'string').slice(0, MAX_RECENT)
+                setRecent(value)
+                writeJsonStorage(RECENT_KEY, value)
+              }
+              if (Array.isArray(parsed.hidden)) {
+                const value = parsed.hidden.filter(x => typeof x === 'string')
+                setHidden(value)
+                writeJsonStorage(HIDDEN_KEY, value)
+              }
+              if (parsed.overrides && typeof parsed.overrides === 'object' && !Array.isArray(parsed.overrides)) {
+                const value = {}
+                for (const [k, v] of Object.entries(parsed.overrides)) {
+                  if (typeof k === 'string' && SOURCE_IDS.includes(v)) value[k] = v
+                }
+                setOverrides(value)
+                writeJsonStorage(SOURCE_OVERRIDE_KEY, value)
+              }
+              showToast('已导入配置')
+            } catch (err) {
+              setError('导入失败：文件不是有效的配置 JSON')
+            }
+          }
+          reader.onerror = () => setError('导入失败：无法读取文件')
+          reader.readAsText(file)
+        } catch (err) {
+          setError('导入失败：' + (err instanceof Error ? err.message : String(err)))
+        }
+      }, [showToast])
+
+      const handleResetSettings = useCallback(() => {
+        const next = { ...DEFAULT_SETTINGS }
+        setSettings(next)
+        writeJsonStorage(SETTINGS_KEY, next)
+        setPreviewNonce(prev => prev + 1)
+        showToast('已恢复默认设置')
+      }, [showToast])
+
+      const handleUnhideAll = useCallback(() => {
+        setHidden([])
+        writeJsonStorage(HIDDEN_KEY, [])
+        showToast('已恢复全部隐藏模型')
+      }, [showToast])
+
+      /* --- effects --- */
 
       useEffect(() => {
         const inst = {
           el: rootRef.current,
           isOpen: () => openRef.current,
-          open: () => { if (actionsRef.current.openMenu) actionsRef.current.openMenu() },
-          close: () => { if (actionsRef.current.closePanel) actionsRef.current.closePanel() },
+          open: () => { if (actionsRef.current.open) actionsRef.current.open() },
+          close: () => { if (actionsRef.current.close) actionsRef.current.close() },
         }
         SELECTOR_INSTANCES.add(inst)
         ensureGlobalHotkey()
         return () => { SELECTOR_INSTANCES.delete(inst) }
       }, [])
 
-      // One-time lazy read of the local health cache (localhost only, 0 model requests)
-      // so the closed trigger can warn when the current model recently failed probing.
-      useEffect(() => {
-        let cancelled = false
-        const timer = window.setTimeout(() => {
-          if (cancelled) return
-          fetchProbeState()
-            .then(payload => {
-              if (cancelled || !payload || payload.ok === false || !payload.health) return
-              setProbeHealth(prev => mergeProbeHealth(prev, payload.health))
-            })
-            .catch(() => {})
-        }, 2000)
-        return () => { cancelled = true; window.clearTimeout(timer) }
-      }, [])
+      useEffect(() => { HOTKEY_STATE.enabled = settings.hotkey }, [settings.hotkey])
 
       useEffect(() => () => {
-        window.clearTimeout(tipTimerRef.current)
-        window.clearTimeout(noticeTimerRef.current)
-        setTipValue(null)
-        const job = probeJobRef.current
-        if (job && job.state === 'running') {
-          postProbe({ action: 'cancel', jobId: job.id }).catch(() => {})
-        }
+        const active = jobRef.current
+        if (active && active.state === 'running') postProbe({ action: 'cancel', jobId: active.id }).catch(() => {})
+        window.clearTimeout(toastTimerRef.current)
       }, [])
 
+      // Warm up probe health once after mount (feeds the trigger health dot). Run it when the
+      // main thread is idle so it never competes with DSH's own first paint.
       useEffect(() => {
-        if (!open || probeJob?.state !== 'running') return undefined
-        const jobId = probeJob.id
-        const startedAt = probeJob.startedAt || Date.now()
+        let timer = 0
+        if (typeof window.requestIdleCallback === 'function') {
+          const id = window.requestIdleCallback(() => { refreshHealth() }, { timeout: 1600 })
+          return () => window.cancelIdleCallback(id)
+        }
+        timer = window.setTimeout(() => { refreshHealth() }, 1200)
+        return () => window.clearTimeout(timer)
+      }, [refreshHealth])
+
+      useEffect(() => {
+        if (!open) return undefined
+        updatePos()
+        let raf = 0
+        const schedulePos = () => {
+          if (raf) return
+          raf = window.requestAnimationFrame(() => { raf = 0; updatePos() })
+        }
+        const onScroll = (event) => {
+          if (panelRef.current && event.target instanceof Node && panelRef.current.contains(event.target)) return
+          schedulePos()
+        }
+        window.addEventListener('resize', schedulePos)
+        window.addEventListener('scroll', onScroll, true)
+        let focusTimer = 0
+        if (settings.autofocus) focusTimer = window.setTimeout(() => focusSearch(), 30)
+        return () => {
+          if (raf) window.cancelAnimationFrame(raf)
+          window.clearTimeout(focusTimer)
+          window.removeEventListener('resize', schedulePos)
+          window.removeEventListener('scroll', onScroll, true)
+        }
+      }, [open, updatePos, settings.autofocus, focusSearch])
+
+      useEffect(() => {
+        if (!open) return undefined
+        const onDown = (event) => {
+          const target = event.target
+          if (rootRef.current && rootRef.current.contains(target)) return
+          if (panelRef.current && panelRef.current.contains(target)) return
+          if (rowMenuRef.current && rowMenuRef.current.contains(target)) return
+          if (teamPopRef.current && teamPopRef.current.contains(target)) return
+          closeMenu()
+        }
+        document.addEventListener('mousedown', onDown)
+        return () => document.removeEventListener('mousedown', onDown)
+      }, [open, closeMenu])
+
+      useEffect(() => {
+        if (!open) return undefined
+        const onKey = (event) => {
+          if (event.isComposing || event.keyCode === 229 || composingRef.current) return
+          if (event.key !== 'Escape') return
+          event.preventDefault()
+          if (rowMenu) { setRowMenu(null); return }
+          if (providerMenuOpen) { setProviderMenuOpen(false); return }
+          // Esc while choosing an effort = cancel the switch and close the panel
+          if (pendingChoice) {
+            closeMenu()
+            if (triggerRef.current && typeof triggerRef.current.focus === 'function') triggerRef.current.focus()
+            return
+          }
+          if (query) { setQuery(''); focusSearch(); return }
+          if (view === 'settings') { setView('list'); return }
+          closeMenu()
+          if (triggerRef.current && typeof triggerRef.current.focus === 'function') triggerRef.current.focus()
+        }
+        document.addEventListener('keydown', onKey)
+        return () => document.removeEventListener('keydown', onKey)
+      }, [open, rowMenu, providerMenuOpen, pendingChoice, query, view, closeMenu, focusSearch])
+
+      useEffect(() => {
+        if (!open || !job || job.state !== 'running') return undefined
+        const jobId = job.id
         let stopped = false
         let timer = 0
         let failures = 0
         const tick = async () => {
           try {
-            const payload = await fetchProbeState(jobId)
+            const payload = await fetchProbeHealth(jobId)
             if (stopped) return
+            if (!payload || payload.ok === false) throw new Error('bad payload')
             failures = 0
-            applyProbePayload(payload, false)
-            const nextJob = payload?.job
-            if (nextJob && nextJob.state === 'running') {
-              // Local progress polling (0 tokens): ~0.9s cadence, easing to 1.5s on long jobs.
-              timer = window.setTimeout(tick, Date.now() - startedAt > 20000 ? 1500 : 900)
-            } else if (!nextJob) {
-              setProbeJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
-            } else if (nextJob.state === 'done' || nextJob.state === 'cancelled') {
-              // Final sync of persisted health once the job finishes.
-              fetchProbeState().then(full => applyProbePayload(full, false)).catch(() => {})
+            applyProbePayload(payload)
+            const next = payload.job
+            if (next && next.state === 'running') {
+              // Local progress polling only: zero model tokens, 700ms cadence while a job is in flight.
+              timer = window.setTimeout(tick, 700)
+            } else if (!next) {
+              setJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
+            } else {
+              refreshHealth()
             }
           } catch {
             if (stopped) return
             failures += 1
-            if (failures <= 8) {
-              timer = window.setTimeout(tick, 1500)
+            if (failures <= 6) {
+              timer = window.setTimeout(tick, 1200)
             } else {
-              setProbeJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled', finishedAt: Date.now() } : prev))
-              setActionError('探测进度查询失败，可稍后重新点「探测」')
+              setJob(prev => (prev && prev.id === jobId ? { ...prev, state: 'cancelled' } : prev))
+              setError('探测进度查询失败，可稍后重新点「探测」')
             }
           }
         }
-        timer = window.setTimeout(tick, 350)
+        timer = window.setTimeout(tick, 500)
         return () => {
           stopped = true
           window.clearTimeout(timer)
         }
-      }, [open, probeJob?.id, probeJob?.state])
+      }, [open, job && job.id, job && job.state, applyProbePayload, refreshHealth])
 
-      useEffect(() => {
-        if (!open) return undefined
-        if (!pos) updatePosition()
-        const onResize = () => updatePosition()
-        const onScroll = (event) => {
-          if (menuRef.current && event.target instanceof Node && menuRef.current.contains(event.target)) return
-          updatePosition()
-        }
-        window.addEventListener('resize', onResize)
-        window.addEventListener('scroll', onScroll, true)
-        const timer = window.setTimeout(() => {
-          if (searchRef.current) searchRef.current.focus()
-        }, 30)
-        return () => {
-          window.clearTimeout(timer)
-          window.removeEventListener('resize', onResize)
-          window.removeEventListener('scroll', onScroll, true)
-        }
-      }, [open, updatePosition])
+      useEffect(() => { setKbIndex(0) }, [open, query, tab, sourceFilter, onlyAvailable, view])
 
-      useEffect(() => {
-        if (!open) return undefined
-        const onDown = (event) => {
-          if (rootRef.current?.contains(event.target)) return
-          if (menuRef.current?.contains(event.target)) return
-          if (teamPopRef.current?.contains(event.target)) return
-          closePanel()
-        }
-        const onKey = (event) => {
-          if (event.isComposing || event.keyCode === 229 || composingRef.current) return
-          if (event.key === 'Escape') {
-            event.preventDefault()
-            if (advisorOpen) {
-              setAdvisorOpen(false)
-              return
+      // FLIP shared-element transition: row brand mark <-> stage header brand mark.
+      const stageKey = pendingChoice ? pendingChoice.key : ''
+      useLayoutEffect(() => {
+        const flip = flipRef.current
+        if (flip) {
+          flipRef.current = null
+          if (fxFlip && flip.rect) {
+            const root = panelRef.current
+            let target = null
+            if (root) {
+              if (flip.mode === 'back') {
+                const rows = root.querySelectorAll('.ma-row')
+                for (const row of rows) {
+                  if (row.getAttribute('data-ma-key') !== flip.key) continue
+                  target = row.querySelector('.ma-brand')
+                  break
+                }
+              } else {
+                target = root.querySelector('.ma-stage-head .ma-brand')
+              }
             }
-            if (detailKey) {
-              setDetailKey(null)
-              return
+            if (target && typeof target.getBoundingClientRect === 'function' && typeof target.animate === 'function') {
+              const to = target.getBoundingClientRect()
+              if (to.width) {
+                const dx = flip.rect.left - to.left
+                const dy = flip.rect.top - to.top
+                const sc = flip.rect.width / to.width
+                try {
+                  target.animate([
+                    { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})` },
+                    { transform: 'none' },
+                  ], { duration: flip.mode === 'back' ? 210 : 240, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+                  if (flip.mode !== 'back' && root) {
+                    const nameEl = root.querySelector('.ma-stage-head .ma-stage-name')
+                    if (nameEl && typeof nameEl.animate === 'function') {
+                      nameEl.animate([
+                        { opacity: 0, transform: `translateY(${Math.max(-8, Math.min(8, dy * 0.25)).toFixed(1)}px)` },
+                        { opacity: 1, transform: 'none' },
+                      ], { duration: 180, delay: 45, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' })
+                    }
+                  }
+                } catch { /* WAAPI unavailable: skip */ }
+              }
             }
-            if (compareOpen) {
-              setCompareOpen(false)
-              return
-            }
-            if (query) {
-              setQuery('')
-              return
-            }
-            closePanel()
-            triggerRef.current?.focus()
           }
         }
-        document.addEventListener('mousedown', onDown)
-        document.addEventListener('keydown', onKey)
-        return () => {
-          document.removeEventListener('mousedown', onDown)
-          document.removeEventListener('keydown', onKey)
-        }
-      }, [open, closePanel, detailKey, advisorOpen, compareOpen, query])
-
-      useEffect(() => {
-        setKbIndex(0)
-      }, [listSignature])
-
-      // Restore remembered scroll position synchronously before paint on nav/folder change.
-      const viewNavKey = `${open ? 1 : 0}|${scopeKey}|${searchAll ? 1 : 0}`
-      React.useLayoutEffect(() => {
-        if (lastViewKeyRef.current === viewNavKey) return
-        lastViewKeyRef.current = viewNavKey
-        if (!open) return
-        const el = contentRef.current
-        if (!el) return
-        const saved = scrollMemRef.current.get(scopeKey)
-        el.scrollTop = typeof saved === 'number' && saved > 0 ? saved : 0
-        skipKbScrollRef.current = true
-      }, [open, viewNavKey, scopeKey])
-
-      // Warm detail guides in small idle slices so opening details/compare is instant,
-      // and cancel immediately when the menu closes.
-      useEffect(() => {
-        if (!open || !computeCatalog) return undefined
-        let cancelled = false
-        let idleId = 0
-        let timerId = 0
-        let cursor = 0
-        const queue = entries.slice(0, 96)
-        const schedule = (fn) => {
-          if (typeof window.requestIdleCallback === 'function') idleId = window.requestIdleCallback(fn, { timeout: 500 })
-          else timerId = window.setTimeout(fn, 48)
-        }
-        const step = () => {
-          if (cancelled) return
-          const end = Math.min(queue.length, cursor + 8)
-          for (; cursor < end; cursor++) {
-            const item = queue[cursor]
-            buildModelGuide(item, entryMetrics.get(item.key))
+        if (stageKey) {
+          const el = panelRef.current
+          if (el && typeof el.focus === 'function') {
+            try { el.focus({ preventScroll: true }) } catch { el.focus() }
           }
-          if (cursor < queue.length) schedule(step)
         }
-        schedule(step)
-        return () => {
-          cancelled = true
-          if (idleId && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(idleId)
-          if (timerId) window.clearTimeout(timerId)
-        }
-      }, [open, computeCatalog, entries, entryMetrics])
+      }, [stageKey, view, fxFlip])
 
-      const wasOpenRef = useRef(false)
       useEffect(() => {
-        const wasOpen = wasOpenRef.current
-        wasOpenRef.current = open
-        if (skipKbScrollRef.current) {
-          skipKbScrollRef.current = false
-          return
-        }
-        if (!open || detailKey || advisorOpen || compareOpen) return
-        if (!wasOpen && kbIndex === 0) return
-        const selector = showingFolderGrid ? '.dsmc-folder-card.is-kb' : '.dsmc-row.is-kb'
-        const el = menuRef.current && menuRef.current.querySelector(selector)
+        if (!open || view !== 'list' || !settings.keyboard) return
+        const el = listRef.current && listRef.current.querySelector('[data-kb="1"]')
         if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
-      }, [kbIndex, listSignature, open, detailKey, advisorOpen, compareOpen, showingFolderGrid])
+      }, [kbIndex, open, view, settings.keyboard, sections])
 
-      if (available === false) return null
+      /* --- interaction handlers --- */
 
-      const saveScroll = () => {
-        const el = contentRef.current
-        if (el) scrollMemRef.current.set(scopeKeyRef.current, el.scrollTop)
-      }
-
-      const showNotice = (text, canForce = false) => {
-        window.clearTimeout(noticeTimerRef.current)
-        if (!text) {
-          setNotice(null)
-          return
-        }
-        setNotice({ text, canForce })
-        noticeTimerRef.current = window.setTimeout(() => setNotice(null), 7500)
-      }
-
-      const runProbeEntries = async (list, forceAll = false) => {
-        const now = Date.now()
-        const unique = []
-        const seen = new Set()
-        for (const entry of list || []) {
-          if (!entry || seen.has(entry.key)) continue
-          const nc = nonChatInfo(entry)
-          if (nc && nc.kind === 'video') continue
-          seen.add(entry.key)
-          unique.push(entry)
-        }
-        // Default: only probe never-tested or expired models; fresh cached results cost 0 tokens.
-        const candidates = forceAll
-          ? unique
-          : unique.filter(entry => effectiveProbeState(probeHealth[entry.key], now) === 'unknown')
-        const skippedCount = unique.length - candidates.length
-        if (candidates.length === 0) {
-          if (unique.length > 0) {
-            showNotice('当前范围内模型均在检测有效期内，本次无需消耗 Token 重测', true)
-          }
-          return
-        }
-        if (!forceAll && skippedCount > 0) {
-          showNotice(`已跳过 ${skippedCount} 款有效期内的模型，本次只测 ${candidates.length} 款（按住 Shift 点探测可全部重测）`, false)
-        } else {
-          showNotice('', false)
-        }
-        const ordered = candidates
-          .map((entry, index) => {
-            const status = effectiveProbeState(probeHealth[entry.key], now)
-            const priority = status === 'unknown' ? 0 : (status === 'rate_limited' || status === 'busy' || status === 'timeout') ? 1 : 2
-            return { entry, priority, index }
-          })
-          .sort((a, b) => a.priority - b.priority || a.index - b.index)
-        const targets = ordered.map(item => item.entry)
-        setActionError('')
-        const keys = targets.map(entry => entry.key)
-        setProbeScopeKeys(keys)
-        try {
-          const payload = await postProbe({
-            action: 'probe',
-            items: targets.map(entry => ({
-              key: entry.key,
-              provider: entry.providerId,
-              model: entry.model.id,
-            })),
-          })
-          if (payload?.job) applyProbePayload(payload, false)
-        } catch (error) {
-          setProbeJob(null)
-          setProbeScopeKeys([])
-          setActionError(`探测失败：${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-
-      const cancelProbe = () => {
-        const job = probeJobRef.current
-        if (!job || job.state !== 'running') return
-        const cancelled = { ...job, state: 'cancelled', finishedAt: Date.now() }
-        probeJobRef.current = cancelled
-        setProbeJob(cancelled)
-        postProbe({ action: 'cancel', jobId: job.id })
-          .then(payload => applyProbePayload(payload, false))
-          .catch(() => {})
-      }
-
-      const loadProbeState = () => {
-        fetchProbeState()
-          .then(payload => applyProbePayload(payload, true))
-          .catch(() => {})
-      }
-
-      const openMenu = () => {
-        for (const inst of SELECTOR_INSTANCES) {
-          if (inst && inst.el !== rootRef.current && inst.isOpen()) inst.close()
-        }
-        setQuery('')
-        setActionError('')
-        setNotice(null)
-        setDetailKey(null)
-        setAdvisorOpen(false)
-        setCompareOpen(false)
-        setFolder(null)
-        setBrandFolder(null)
-        setFilters({})
-        setFiltersOpen(false)
-        setShowNonChat(false)
-        setSearchAll(false)
-        setKbIndex(0)
-        setProbeJob(null)
-        setProbeScopeKeys([])
-        probeJobRef.current = null
-        scrollMemRef.current.clear()
-        lastViewKeyRef.current = ''
-        window.clearTimeout(tipTimerRef.current)
-        window.clearTimeout(noticeTimerRef.current)
-        tipTargetRef.current = null
-        setTipValue(null)
-        setCatalogReady(true)
-        resetSwarmPanelCache()
-        if (sessionId && SWARM_BRIDGE.isArmed(sessionId)) setNav('all')
-        updatePosition()
-        setOpen(true)
-        loadProbeState()
-        try { load() } catch { /* store exposes load errors */ }
-        const st = getBenchSnapshot()
-        if (!st.lastAttemptAt || Date.now() - st.lastAttemptAt > 5 * 60 * 1000) {
-          refreshBenchmark(false)
-        }
-      }
-
-      const toggleFavorite = (key) => {
-        setFavorites(prev => {
-          const next = prev.includes(key) ? prev.filter(x => x !== key) : [key, ...prev]
-          writeStorage(FAV_KEY, next)
-          return next
-        })
-      }
-
-      const pushRecent = (key) => {
-        setRecent(prev => {
-          const next = [key, ...prev.filter(x => x !== key)].slice(0, MAX_RECENT)
-          writeStorage(RECENT_KEY, next)
-          return next
-        })
-      }
-
-      const toggleCompare = (key) => {
-        setActionError('')
-        if (compareKeys.includes(key)) {
-          setCompareKeys(compareKeys.filter(x => x !== key))
-          return
-        }
-        if (compareKeys.length >= 3) {
-          setActionError('最多同时对比 3 款模型，请先移出一款')
-          return
-        }
-        setCompareKeys([...compareKeys, key])
-      }
-
-      const rememberEffort = (modelKey, effortId, effortName, updateGlobal) => {
-        if (effortId === undefined || effortId === null || effortId === '') return
-        const bucket = effortBucket({ id: effortId, name: effortName })
-        setEffortMap(prev => {
-          const next = { ...prev, [modelKey]: { id: effortId, bucket } }
-          writeStorage(EFFORT_MAP_KEY, next)
-          return next
-        })
-        if (!updateGlobal) return
-        setEffortPref(prev => {
-          const next = { id: effortId, bucket, label: textOf(effortName) || prev.label || '' }
-          writeStorage(EFFORT_PREF_KEY, next)
-          return next
-        })
-      }
-
-      const choose = async (entry) => {
-        if (!entry || busyKey || effortBusyRef.current) return
-        const sameRoute = state.current?.provider === entry.providerId
-          && state.current?.model === entry.model.id
-        const targetReasoning = entry.model.reasoning
-        const reasoningEffort = resolveEffort({
-          efforts: targetReasoning?.efforts,
-          defaultEffort: targetReasoning?.defaultEffort,
-          modelKey: entry.key,
-          effortMap,
-          globalPref: effortPref,
-          currentEffort: sameRoute
-            ? state.current?.reasoningEffort ?? targetReasoning?.defaultEffort
-            : state.current?.reasoningEffort,
-        })
-        const selection = {
-          provider: entry.providerId,
-          model: entry.model.id,
-          ...reasoningEffort === undefined ? {} : { reasoningEffort },
-        }
-        setBusyKey(entry.key)
-        setActionError('')
-        try {
-          const result = await select(selection)
-          if (result && result.ok === false) {
-            setActionError(`${result.error.code || 'model/select'}: ${result.error.message || '模型切换失败'}`)
-            return
-          }
-          if (reasoningEffort !== undefined) {
-            const level = (targetReasoning?.efforts || []).find(x => String(x.id) === String(reasoningEffort))
-            rememberEffort(entry.key, reasoningEffort, level?.name, false)
-          }
-          if (sessionId && SWARM_BRIDGE.isArmed(sessionId)) SWARM_BRIDGE.disarm(sessionId)
-          pushRecent(entry.key)
-          closePanel()
-        } catch (error) {
-          setActionError(error instanceof Error ? error.message : String(error))
-        } finally {
-          setBusyKey(null)
-        }
-      }
-
-      const applyEffort = async (effortId, route) => {
-        const provider = route?.providerId ?? state.current?.provider
-        const modelId = route?.modelId ?? state.current?.model
-        const routeKey = route?.key ?? currentKey
-        if (!provider || !modelId || busyKey || effortBusyRef.current) return false
-        const selection = {
-          provider,
-          model: modelId,
-          ...effortId ? { reasoningEffort: effortId } : {},
-        }
-        effortBusyRef.current = true
-        setActionError('')
-        try {
-          const result = await select(selection)
-          if (result && result.ok === false) {
-            setActionError(`${result.error.code || 'model/select'}: ${result.error.message || '推理强度切换失败'}`)
-            return false
-          }
-          const choices = route?.efforts || effortChoices
-          const level = choices.find(x => String(x.id) === String(effortId))
-          rememberEffort(routeKey, effortId, level?.name, true)
-          pushRecent(routeKey)
-          return true
-        } catch (error) {
-          setActionError(error instanceof Error ? error.message : String(error))
-          return false
-        } finally {
-          effortBusyRef.current = false
-        }
-      }
-
-      const chooseEffort = (effortId) => applyEffort(effortId)
-
-      const triggerName = currentEntry
-        ? currentModel.name
-        : state.current?.model || '选择模型'
-      const triggerEffort = effectiveEffort && reasoning
-        ? (reasoning.efforts?.find(x => x.id === effectiveEffort)?.name || effectiveEffort)
-        : state.retainedEffort
-      const triggerHealthRec = currentKey ? probeHealth[currentKey] || null : null
-      const triggerHealthState = triggerHealthRec ? effectiveProbeState(triggerHealthRec, Date.now()) : 'unknown'
-      const triggerEfforts = currentEntry && currentEntry.model && currentEntry.model.reasoning && Array.isArray(currentEntry.model.reasoning.efforts)
-        ? currentEntry.model.reasoning.efforts
-        : null
-      const triggerEffortUnknown = !!(triggerEfforts && triggerEfforts.length > 0 && effectiveEffort && !triggerEfforts.some(l => String(l.id) === String(effectiveEffort)))
-      const triggerHealthDot = (triggerHealthState === 'rate_limited' || triggerHealthState === 'busy')
-        ? { cls: 'is-warn', text: `最近探测提示：${triggerHealthState === 'busy' ? '服务繁忙' : '接口限流'}${triggerHealthRec && triggerHealthRec.detail ? `（${triggerHealthRec.detail}）` : ''} · 点开可切换其他模型` }
-        : (triggerHealthState === 'timeout' || triggerHealthState === 'unavailable' || triggerHealthState === 'auth')
-          ? { cls: 'is-bad', text: `最近探测提示：${triggerHealthState === 'timeout' ? '响应超时' : triggerHealthState === 'auth' ? '凭据不可用' : '当前不可用'}${triggerHealthRec && triggerHealthRec.detail ? `（${triggerHealthRec.detail}）` : ''} · 点开可切换其他模型` }
-          : triggerEffortUnknown
-            ? { cls: 'is-warn', text: `推理档位待确认：当前档位（${effectiveEffort}）不在该模型已知档位内，点开列表底部可重新选择` }
-            : null
-
-      // Team mode subscriptions live inside TeamOrb, which only mounts while
-      // the menu is open. Closed, the selector is just a trigger button and
-      // never re-renders when session projections change.
-      const teamOrbNode = h(TeamOrb, {
-        teamProps: props,
-        locked,
-        popRef: teamPopRef,
-        onError: reportTeamError,
-      })
-
-      const visibleNav = NAV_ITEMS.filter(item => {
-        if (item.type === 'separator') return true
-        if (item.key === 'all' || item.key === 'swarm') return true
-        return (counts[item.key] || 0) > 0
-      })
-      const isSwarmNav = nav === 'swarm'
-
-      // Fixed outer menu geometry: matches 「我的 API」 height (460px content / 482px outer box on desktop).
-      // Small windows clamp by exact outer pixel room (keeping 12px viewport margin and 8px trigger gap),
-      // accounting for the 22px content-box padding+border chrome so menu never pokes above screen top.
-      const fixedOuterAvail = pos
-        ? (pos.bottom !== undefined
-          ? (window.innerHeight - pos.bottom) - 12
-          : window.innerHeight - pos.top - 12)
-        : 560
-      const fixedMenuContentH = Math.max(180, Math.min(460, fixedOuterAvail - 22, pos ? pos.maxHeight : 460))
-      const menuStyle = pos ? {
-        right: pos.right,
-        width: pos.width,
-        transformOrigin: pos.bottom !== undefined ? 'bottom right' : 'top right',
-        height: fixedMenuContentH,
-        minHeight: fixedMenuContentH,
-        maxHeight: fixedMenuContentH,
-        '--dsmc-fixed-detail-w': (pos.width + 20) + 'px',
-        '--dsmc-fixed-detail-h': (fixedMenuContentH + 20) + 'px',
-        ...(pos.bottom !== undefined ? { bottom: pos.bottom } : {}),
-        ...(pos.top !== undefined ? { top: pos.top } : {}),
-      } : { visibility: 'hidden' }
-
-      const errorNode = actionError
-        ? h('div', { className: 'dsmc-error' },
-          h(Icon, { name: 'warning', size: 14 }),
-          h('span', null, actionError))
-        : null
-
-            const dataLine = bench.status === 'error'
-        ? `刷新失败：${bench.error} · 使用${bench.liveAt ? '上次数据' : '内置基线'}（${formatDate(bench.data.fetchedAt, true)}）`
-        : bench.refreshing
-          ? '正在刷新公开榜单…'
-          : `${bench.liveAt ? '榜单' : '内置基线'} ${formatDate(bench.data.fetchedAt, true)} · 实测 ${view?.measuredTotal ?? 0} 款 · 17nas ${bench.data.board.length} 条 / OpenRouter ${bench.data.models.length} 条`
-      const benchFetched = bench.data.fetchedAt
-
-      const openDetail = (key) => {
-        setActionError('')
-        setAdvisorOpen(false)
-        setCompareOpen(false)
-        setDetailKey(key)
-      }
-
-      const toggleCompareAndStay = (key) => toggleCompare(key)
-
-      const focusSearch = () => {
-        const el = searchRef.current
-        if (!el) return
-        el.focus()
-        if (typeof el.select === 'function') el.select()
-      }
-
-      const openFolder = (key) => {
-        saveScroll()
-        setFolder(key)
-        setBrandFolder(null)
-        setQuery('')
-        setSearchAll(false)
-        setShowNonChat(false)
-        setKbIndex(0)
-        setTipValue(null)
-      }
-
-      const openBrandFolder = (key) => {
-        saveScroll()
-        setBrandFolder(key)
-        setQuery('')
-        setSearchAll(false)
-        setShowNonChat(false)
-        setKbIndex(0)
-        setTipValue(null)
-      }
-
-      const returnToParentFolder = () => {
-        saveScroll()
-        setBrandFolder(null)
-        setSearchAll(false)
-        setKbIndex(0)
-        setTipValue(null)
-      }
-
-      const returnToFolders = () => {
-        saveScroll()
-        setFolder(null)
-        setBrandFolder(null)
-        setSearchAll(false)
-        setKbIndex(0)
-        setTipValue(null)
-      }
-
-      const applyNavChange = (key) => {
-        saveScroll()
-        if (key === 'swarm' || nav === 'swarm') {
-          setFilters({})
-          setFiltersOpen(false)
-          setDetailKey(null)
-          setCompareOpen(false)
-          setAdvisorOpen(false)
-        }
-        setNav(key)
-        setQuery('')
-        setFolder(null)
-        setBrandFolder(null)
-        setSearchAll(false)
-        setShowNonChat(false)
-        setAdvisorOpen(false)
-        setKbIndex(0)
-        setTipValue(null)
-      }
-
-      const selectNav = (key) => {
-        if (key === nav && !folder && !brandFolder) return
-        // Scheme D crossfade applies only to entering or leaving Swarm; other category switches keep native behavior.
-        if (key === 'swarm' || nav === 'swarm') {
-          runSwarmNavTransition(() => applyNavChange(key), key === 'swarm')
-          return
-        }
-        applyNavChange(key)
-      }
-
-      const setViewModeForNav = (targetNav, mode) => {
-        saveScroll()
-        setViewModes(prev => {
-          const next = { ...prev, [targetNav]: mode }
-          writeStorage(VIEW_MODE_KEY, next)
-          return next
-        })
-        setFolder(null)
-        setBrandFolder(null)
-        setQuery('')
-        setSearchAll(false)
-        setShowNonChat(false)
-        setKbIndex(0)
-      }
-
-      const toggleFilter = (key) => {
-        setFilters(prev => ({ ...prev, [key]: !prev[key] }))
-        setKbIndex(0)
-      }
-
-      const handleMenuKeyDown = (event) => {
+      const handlePanelKeyDown = (event) => {
         if (event.isComposing || event.keyCode === 229 || composingRef.current) return
-        const key = event.key
+        if (event.altKey || event.ctrlKey || event.metaKey) return
+        if (pendingChoice) {
+          if (!settings.keyboard) return
+          const choices = effortChoicesOf(pendingChoice.entry)
+          if (!choices.length) return
+          if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown'
+            const step = forward ? 1 : -1
+            setStageIndex(prev => (prev + step + choices.length) % choices.length)
+            return
+          }
+          if (event.key === 'Enter') {
+            const tag = event.target && event.target.tagName
+            if (tag === 'BUTTON') return
+            const level = choices[Math.max(0, Math.min(stageIndex, choices.length - 1))]
+            if (!level) return
+            event.preventDefault()
+            void confirmStage(level.id)
+          }
+          return
+        }
+        if (view !== 'list' || !settings.keyboard) return
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          if (!flatEntries.length) return
+          event.preventDefault()
+          const step = event.key === 'ArrowDown' ? 1 : -1
+          setKbIndex(prev => (prev + step + flatEntries.length) % flatEntries.length)
+          return
+        }
+        if (event.key === 'Enter') {
+          if (rowMenu || providerMenuOpen) return
+          const tag = event.target && event.target.tagName
+          if (tag === 'BUTTON' || tag === 'TEXTAREA') return
+          const entry = flatEntries[kbIndex]
+          if (!entry) return
+          event.preventDefault()
+          choose(entry)
+        }
+      }
+
+      const handlePanelMouseDown = (event) => {
         const target = event.target
-        const inInput = !!(target && target.classList && target.classList.contains('dsmc-search-input'))
-        const typing = !!(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
-        const mod = event.metaKey || event.ctrlKey
-        if (mod && key.toLowerCase() === 'k') {
-          event.preventDefault()
-          focusSearch()
-          return
-        }
-        if (mod && !event.altKey && !event.shiftKey && /^[1-9]$/.test(key)) {
-          const navButtons = visibleNav.filter(item => item.type !== 'separator')
-          const item = navButtons[Number(key) - 1]
-          if (item) {
-            event.preventDefault()
-            selectNav(item.key)
-          }
-          return
-        }
-        if (isSwarmNav) return
-        if (key === '/' && !typing) {
-          event.preventDefault()
-          focusSearch()
-          return
-        }
-        if (detailEntry || advisorOpen || compareOpen) return
-        if (target && target.closest && target.closest('.dsmc-efforts')) return
-        if (activeFolder && !query && key === 'ArrowLeft' && (inInput || !(target && target.closest && target.closest('button')))) {
-          event.preventDefault()
-          if (activeBrandFolder) returnToParentFolder()
-          else returnToFolders()
-          return
-        }
-        if (key === 'Backspace' && inInput && !query && activeFolder) {
-          event.preventDefault()
-          if (activeBrandFolder) returnToParentFolder()
-          else returnToFolders()
-          return
-        }
-        if (mod && key === 'Enter') {
-          event.preventDefault()
-          if (showingFolderGrid) {
-            const folderItem = visibleFolders[kbIndex]
-            if (folderItem) {
-              if (folderGrid) openFolder(folderItem.key)
-              else openBrandFolder(folderItem.key)
-            }
-          } else {
-            const entry = flatEntries[kbIndex]
-            if (entry) openDetail(entry.key)
-          }
-          return
-        }
-        if (key === 'ArrowRight' && !showingFolderGrid && (!inInput || !query) && !(target && target.closest && target.closest('button'))) {
-          const entry = flatEntries[kbIndex]
-          if (entry) {
-            event.preventDefault()
-            openDetail(entry.key)
-            return
-          }
-        }
-        if (key === 'ArrowDown' || key === 'ArrowUp' || ((key === 'ArrowRight' || key === 'ArrowLeft') && showingFolderGrid)) {
-          const count = showingFolderGrid ? visibleFolders.length : flatEntries.length
-          if (count === 0) return
-          if (key === 'ArrowLeft' && inInput && query) return
-          event.preventDefault()
-          setKbIndex(prev => {
-            const i = Math.max(0, Math.min(prev, count - 1))
-            if (showingFolderGrid) {
-              if (key === 'ArrowDown') return Math.min(count - 1, i + 2)
-              if (key === 'ArrowUp') return Math.max(0, i - 2)
-              if (key === 'ArrowRight') return Math.min(count - 1, i + 1)
-              return Math.max(0, i - 1)
-            }
-            if (key === 'ArrowDown') return (i + 1) % count
-            if (key === 'ArrowUp') return (i - 1 + count) % count
-            return i
-          })
-          return
-        }
-        if (key === 'Enter') {
-          if (target && target.closest && target.closest('button, [role="button"]')) return
-          if (!inInput && typing) return
-          if (showingFolderGrid) {
-            const folderItem = visibleFolders[kbIndex]
-            if (folderItem) {
-              event.preventDefault()
-              if (folderGrid) openFolder(folderItem.key)
-              else openBrandFolder(folderItem.key)
-            }
-            return
-          }
-          const entry = flatEntries[kbIndex]
-          if (entry) {
-            event.preventDefault()
-            choose(entry)
-          }
-        }
+        if (providerMenuOpen && !(target && target.closest && target.closest('.ma-provider-wrap'))) setProviderMenuOpen(false)
       }
 
-      actionsRef.current = {
-        choose,
-        favorite: toggleFavorite,
-        compare: toggleCompareAndStay,
-        info: openDetail,
-        openMenu,
-        closePanel,
+      const handleProbeClick = () => {
+        if (probeRunning) return
+        if (probeUnknownTargets.length > 0) startProbe(probeUnknownTargets)
+        else if (visibleEntries.length > 0) startProbe(visibleEntries)
       }
 
-      const hideTip = () => {
-        window.clearTimeout(tipTimerRef.current)
-        tipTimerRef.current = 0
-        tipTargetRef.current = null
-        setTipValue(null)
-      }
-
-      const handleMenuMouseOver = (event) => {
-        const target = event.target && event.target.closest ? event.target.closest('[data-tip]') : null
-        if (!target || !menuRef.current || !menuRef.current.contains(target)) {
-          if (tipTargetRef.current || tipTimerRef.current) hideTip()
+      const openRowMenu = useCallback((event, entry) => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (rowMenu && rowMenu.key === entry.key) {
+          setRowMenu(null)
           return
         }
-        const text = target.getAttribute('data-tip')
-        if (!text) {
-          if (tipTargetRef.current) hideTip()
-          return
-        }
-        if (tipTargetRef.current === target) return
-        tipTargetRef.current = target
-        window.clearTimeout(tipTimerRef.current)
-        setTipValue(null)
-        const delay = event.type === 'focus' ? 0 : 220
-        tipTimerRef.current = window.setTimeout(() => {
-          if (tipTargetRef.current !== target) return
-          const r = target.getBoundingClientRect()
-          const below = r.top < 48
-          setTipValue({
-            text,
-            below,
-            left: Math.max(14, Math.min(window.innerWidth - 14, r.left + r.width / 2)),
-            ...(below
-              ? { top: r.bottom + 8, bottom: undefined }
-              : { top: undefined, bottom: Math.max(8, window.innerHeight - r.top + 8) }),
-          })
-        }, delay)
+        const r = event.currentTarget.getBoundingClientRect()
+        const menuWidth = 184
+        const menuHeight = settings.showProbe ? 212 : 172
+        const vw = window.innerWidth
+        const vh = window.innerHeight
+        const left = Math.max(8, Math.min(r.right - menuWidth, vw - menuWidth - 8))
+        let top = r.bottom + 4
+        if (top + menuHeight > vh - 8) top = Math.max(8, r.top - menuHeight - 4)
+        const ox = Math.max(10, Math.min(menuWidth - 10, r.left + r.width / 2 - left))
+        const oy = top >= r.bottom ? 0 : menuHeight
+        setRowMenu({ key: entry.key, left, top, screen: 'main', origin: `${Math.round(ox)}px ${oy}px` })
+      }, [rowMenu, settings.showProbe])
+
+      /* --- trigger + panel rendering --- */
+
+      const themeAttr = settings.theme === 'auto' ? undefined : settings.theme
+      const triggerName = rawCurrent ? rawCurrent.name : ((state.current && state.current.model) || '选择模型')
+      const triggerEffort = effectiveEffort && effortChoices.length
+        ? ((effortChoices.find(x => x.id === String(effectiveEffort)) || {}).name || state.retainedEffort)
+        : state.retainedEffort
+      const triggerHealthRec = currentKey ? health[currentKey] : null
+      const triggerHealthState = triggerHealthRec ? effectiveProbeState(triggerHealthRec) : 'unknown'
+      const triggerTone = PROBE_TONES[triggerHealthState]
+      const triggerWarn = !!(settings.showProbe && triggerHealthRec && (triggerTone === 'warn' || triggerTone === 'bad'))
+
+      const probeButtonText = probeRunning
+        ? `探测中 ${job.done}/${job.total}`
+        : probeUnknownTargets.length > 0
+          ? `探测 ${probeUnknownTargets.length}`
+          : '重新探测'
+      const probeDisabled = probeRunning || visibleEntries.length === 0
+
+      const renderRow = (entry) => {
+        const key = entry.key
+        const st = effectiveStateOf(key)
+        const probe = probeSummary(st, health[key])
+        return h(ModelRow, {
+          key,
+          entry,
+          selected: key === currentKey,
+          kb: kbKey === key,
+          fav: favorites.includes(key),
+          busy: busyKey === key,
+          busyAny: !!busyKey,
+          showTags: settings.showTags,
+          showProbe: settings.showProbe,
+          probeTone: probe.tone,
+          probeDetail: probe.detail,
+          index: Math.min(orderIndex.get(key) || 0, 12),
+          choose,
+          toggleFavorite,
+          openRowMenu,
+        })
       }
 
-      const handleMenuMouseLeave = () => hideTip()
+      const renderListView = () => {
+        const showEffortBar = settings.showEffort && !!rawCurrent && effortChoices.length > 0
+        return h(React.Fragment, null,
+          h('div', { className: 'ma-head' },
+            h('div', { className: 'ma-search' },
+              h(Icon, { name: 'search', size: 15, className: 'ma-search-icon' }),
+              h('input', {
+                ref: searchRef,
+                className: 'ma-search-input',
+                value: query,
+                onChange: e => setQuery(e.target.value),
+                onCompositionStart: () => { composingRef.current = true },
+                onCompositionEnd: () => { composingRef.current = false },
+                placeholder: '搜索模型或厂商',
+                'aria-label': '搜索模型或厂商',
+                autoComplete: 'off',
+                spellCheck: false,
+              }),
+              query ? h('button', {
+                type: 'button', className: 'ma-search-clear', 'aria-label': '清空搜索', title: '清空',
+                onClick: () => { setQuery(''); focusSearch() },
+              }, h(Icon, { name: 'close', size: 12 })) : null),
+            h('button', {
+              type: 'button', className: 'ma-icon-btn', 'aria-label': '设置', title: '设置',
+              onClick: () => { setView('settings'); setProviderMenuOpen(false); setRowMenu(null) },
+            }, h(Icon, { name: 'sliders', size: 17 }))),
 
-      const probeDisabled = !probeRunning && probeTargetEntries.length === 0
-      const probeTipText = probeRunning
-        ? `正在探测 ${probeJob.done}/${probeJob.total} · 点击取消（查询进度走本机通信，不消耗 Token）`
-        : probeTargetEntries.length === 0
-          ? '当前范围没有可探测的对话模型'
-          : `只探测当前范围内「未检测 / 已过期」的模型（当前范围共 ${probeTargetEntries.length} 款对话模型）：结果在 3–10 分钟有效期内不重测、不重复耗 Token；按住 Shift 点击可强制全部重测。查询进度走本机接口，0 Token。视频生成等非对话模型自动跳过 · 绿点可用 / 黄点限流或繁忙 / 红点不可用 / 灰点未检测`
-      const navLabel = sectionLabel(nav)
-      const baseTriggerTitle = triggerEffort ? `${triggerName} · ${textOf(triggerEffort)}` : triggerName
-      const noticeNode = notice && notice.text
-        ? h('div', { className: 'dsmc-notice', role: 'status' },
-          h('span', { className: 'dsmc-notice-text' }, notice.text),
-          notice.canForce
-            ? h('button', {
-              type: 'button',
-              className: 'dsmc-notice-btn',
-              onClick: () => { showNotice('', false); runProbeEntries(probeTargetEntries, true) },
-            }, '全部重测')
+          h('div', { className: 'ma-tabs-row' },
+            h('div', { ref: tabsIndicatorRef, className: 'ma-tabs', role: 'tablist' },
+              h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+              [['all', '全部'], ['fav', '收藏'], ['recent', '最近']].map(([id, label]) => h('button', {
+                key: id,
+                type: 'button',
+                role: 'tab',
+                'aria-selected': tab === id,
+                className: 'ma-tab' + (tab === id ? ' is-active' : ''),
+                'data-ma-slide': tab === id ? '1' : undefined,
+                onClick: () => { setTab(id); setKbIndex(0) },
+              }, label,
+                id === 'fav' && favorites.length ? h('span', { className: 'ma-tab-n' }, favorites.length) : null,
+                id === 'recent' && recent.length ? h('span', { className: 'ma-tab-n' }, recent.length) : null))),
+            h('div', { className: 'ma-provider-wrap' },
+              h('button', {
+                type: 'button',
+                className: 'ma-chip-btn' + (sourceFilter ? ' is-active' : ''),
+                'aria-expanded': providerMenuOpen,
+                'aria-haspopup': 'menu',
+                title: sourceFilter ? `当前按连接来源筛选：${filterLabel}（点击切换）` : '按连接来源筛选',
+                onClick: () => setProviderMenuOpen(v => !v),
+              },
+                h(Icon, { name: 'folder', size: 13 }),
+                h('span', { className: 'ma-chip-btn-text' }, sourceFilter ? filterLabel : '来源'),
+                h(Icon, { name: 'chevron', size: 12, className: 'ma-chev' + (providerMenuOpen ? ' is-open' : '') })),
+              (providerMenuOpen || sourcePopMounted) ? h('div', {
+                className: 'ma-pop ma-source-pop',
+                role: 'menu',
+                'aria-label': '按连接来源筛选',
+                'data-ma-closing': (sourcePopClosing || !providerMenuOpen) ? '1' : undefined,
+              },
+                h('button', {
+                  type: 'button', role: 'menuitemradio', 'aria-checked': !sourceFilter,
+                  className: 'ma-pop-item' + (!sourceFilter ? ' is-active' : ''),
+                  onClick: () => { setSourceFilter(''); setProviderMenuOpen(false) },
+                }, h('span', { className: 'ma-pop-name' }, '全部来源'), h('span', { className: 'ma-pop-n' }, entries.length)),
+                sourceMenu.map(src => h(React.Fragment, { key: src.id },
+                  h('button', {
+                    type: 'button', role: 'menuitemradio', 'aria-checked': sourceFilter === 'src:' + src.id,
+                    className: 'ma-pop-item ma-pop-src' + (sourceFilter === 'src:' + src.id ? ' is-active' : ''),
+                    onClick: () => { setSourceFilter('src:' + src.id); setProviderMenuOpen(false) },
+                  }, h('span', { className: 'ma-pop-name' }, src.label), h('span', { className: 'ma-pop-n' }, src.count)),
+                  src.providers.map(p => h('button', {
+                    key: src.id + '/' + p.id,
+                    type: 'button', role: 'menuitemradio', 'aria-checked': sourceFilter === 'p:' + p.id,
+                    className: 'ma-pop-item is-sub' + (sourceFilter === 'p:' + p.id ? ' is-active' : ''),
+                    onClick: () => { setSourceFilter('p:' + p.id); setProviderMenuOpen(false) },
+                  }, h('span', { className: 'ma-pop-name' }, p.name), h('span', { className: 'ma-pop-n' }, p.count)))))) : null),
+            h('div', { className: 'ma-tabs-spacer' }),
+            settings.showProbe ? h(React.Fragment, null,
+              h('button', {
+                type: 'button',
+                className: 'ma-chip-btn' + (onlyAvailable ? ' is-active' : ''),
+                'aria-pressed': onlyAvailable,
+                title: '只显示探测结果为可用的模型',
+                onClick: () => setOnlyAvailable(v => !v),
+              }, '仅可用'),
+              h('button', {
+                type: 'button',
+                className: 'ma-chip-btn ma-probe-btn',
+                disabled: probeDisabled,
+                title: probeRunning
+                  ? '正在探测：进度走本机接口，不消耗 Token'
+                  : probeUnknownTargets.length > 0
+                    ? `探测列表里 ${probeUnknownTargets.length} 款未检测或已过期的模型（每款发一条极短请求）`
+                    : '列表内均已检测且在有效期内；点击将重新探测全部可见模型',
+                onClick: handleProbeClick,
+              },
+                probeRunning ? h(Spinner, { size: 12 }) : h(Icon, { name: 'pulse', size: 13 }),
+                h('span', null, probeButtonText))) : null),
+
+          h('div', { className: 'ma-list', ref: listRef, role: 'listbox', 'aria-label': '模型列表' },
+            flatEntries.length === 0
+              ? h('div', { className: 'ma-empty' },
+                tab === 'fav' && !favorites.length ? '还没有收藏，点模型行右侧的星星即可收藏。'
+                  : tab === 'recent' && !recent.length ? '还没有最近使用记录。'
+                    : onlyAvailable ? '当前筛选下没有可用模型，关掉「仅可用」看看。'
+                      : query ? '没有找到匹配的模型。'
+                        : '暂无可用模型')
+              : sections.map(section => h('div', { key: section.key, className: 'ma-section' + (section.source ? ' is-source' : '') },
+                h('div', { className: 'ma-section-title' },
+                  h('span', null, section.title),
+                  h('span', { className: 'ma-section-n' }, section.entries.length)),
+                section.subgroups
+                  ? section.subgroups.map(sub => h(React.Fragment, { key: sub.key },
+                    h('div', { className: 'ma-sub-title' }, sub.name),
+                    sub.entries.map(entry => renderRow(entry))))
+                  : section.entries.map(entry => renderRow(entry))))),
+
+          (showEffortBar || settings.showTeam)
+            ? h('div', { className: 'ma-foot' },
+              showEffortBar ? h(React.Fragment, null,
+                h('span', { className: 'ma-foot-label' }, '推理强度'),
+                h('div', { ref: listEffortRef, className: 'ma-efforts', role: 'group', 'aria-label': '推理强度' },
+                  h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+                  effortChoices.map(level => {
+                    const active = String(level.id) === String(effectiveEffort) || String(level.id) === effortPending
+                    const pending = String(level.id) === effortPending
+                    return h('button', {
+                      key: level.id,
+                      type: 'button',
+                      className: 'ma-effort' + (active ? ' is-active' : ''),
+                      'aria-pressed': String(level.id) === String(effectiveEffort),
+                      'data-ma-slide': String(level.id) === String(effortPending || effectiveEffort) ? '1' : undefined,
+                      disabled: locked || !!busyKey || !!effortPending,
+                      onClick: () => applyEffort(level.id),
+                    }, pending ? h(Spinner, { size: 11 }) : null, level.name)
+                  }))) : null,
+              settings.showTeam ? h(TeamOrb, { teamProps: props, locked: locked || !!busyKey, popRef: teamPopRef, onError: setError, themeAttr, glassAttr: settings.glass, exitMs, magnet: fxMagnet, origin: fxOrigin, press: fxPress }) : null)
             : null,
         )
-        : null
-      const recentChips = nav === 'all' && !query && !anyFilter
-        ? recent.map(k => entryMap.get(k)).filter(Boolean).slice(0, 5)
-        : []
-      const showRecentBar = nav === 'all' && !query && !anyFilter && !activeFolder && recentChips.length > 0
-      const showViewBar = adaptiveSection && sectionEntries.length >= ADAPTIVE_FOLDER_THRESHOLD && !query && (!folderViewPref || !activeFolder)
+      }
 
-      return h('div', { ref: rootRef, className: 'dsmc-root' },
+      /** Shrunk stage: the list/header are gone; only model hint + effort bar + team orb remain. */
+      const renderStage = () => {
+        const entry = pendingChoice.entry
+        const choices = effortChoicesOf(entry)
+        const submitting = !!busyKey
+        const activeIdx = Math.max(0, Math.min(stageIndex, choices.length - 1))
+        return h(React.Fragment, null,
+          h('div', { className: 'ma-stage-head' },
+            h('button', {
+              type: 'button', className: 'ma-icon-btn ma-stage-back',
+              'aria-label': '返回模型列表', title: '返回模型列表（Esc 取消）',
+              onClick: cancelStage,
+            }, h(Icon, { name: 'back', size: 17 })),
+            h(BrandMark, { entry, size: 20 }),
+            h('span', { className: 'ma-stage-name', title: entry.name }, entry.name),
+            h('span', { className: 'ma-stage-hint' }, submitting ? '正在应用…' : '选择推理强度')),
+          h('div', { className: 'ma-foot ma-stage-foot' },
+            h('span', { className: 'ma-foot-label' }, '推理强度'),
+            h('div', { ref: stageEffortRef, className: 'ma-efforts', role: 'group', 'aria-label': '选择推理强度' },
+              h('span', { className: 'ma-indicator', 'aria-hidden': true }),
+              choices.map((level, i) => {
+                const active = i === activeIdx
+                return h('button', {
+                  key: level.id,
+                  type: 'button',
+                  className: 'ma-effort' + (active ? ' is-active' : ''),
+                  'aria-pressed': active,
+                  'data-ma-slide': active ? '1' : undefined,
+                  disabled: locked || submitting,
+                  onClick: () => { void confirmStage(level.id) },
+                }, level.name)
+              })),
+            settings.showTeam ? h(TeamOrb, { teamProps: props, locked: locked || submitting, popRef: teamPopRef, onError: setError, themeAttr, glassAttr: settings.glass, exitMs, magnet: fxMagnet, origin: fxOrigin, press: fxPress }) : null))
+      }
+
+      const livePanelStyle = pos
+        ? (stageMode ? { ...pos, height: error ? 136 : STAGE_HEIGHT } : pos)
+        : { visibility: 'hidden' }
+
+      /* Snapshot the live dialog content so the exit animation can keep showing it while state resets. */
+      const buildLiveSnapshot = () => {
+        const body = view === 'settings'
+          ? h(SettingsView, {
+            settings,
+            onSetting: updateSetting,
+            onBack: () => setView('list'),
+            stats: { hiddenCount: hidden.length, favCount: favorites.length, recentCount: recent.length, overrideCount: Object.keys(overrides).length },
+            actions: {
+              onUnhideAll: handleUnhideAll,
+              onClearFavorites: clearFavorites,
+              onClearRecent: clearRecent,
+              onClearOverrides: clearOverrides,
+              onExport: handleExportConfig,
+              onImportFile: handleImportFile,
+              onReset: handleResetSettings,
+            },
+            previewNonce,
+            onPreview: () => setPreviewNonce(prev => prev + 1),
+          })
+          : stageMode ? renderStage() : renderListView()
+        const wrapped = h('div', {
+          key: view === 'settings' ? 'settings' : stageMode ? 'stage' : 'list',
+          className: 'ma-view-dip',
+        }, body)
+        return {
+          content: h(React.Fragment, null,
+            error ? h('div', { className: 'ma-error', role: 'alert' },
+              h(Icon, { name: 'pulse', size: 14 }),
+              h('span', { className: 'ma-error-text' }, error),
+              h('button', { type: 'button', className: 'ma-icon-btn ma-error-x', 'aria-label': '关闭提示', onClick: () => setError('') }, h(Icon, { name: 'close', size: 12 }))) : null,
+            wrapped),
+          stage: stageMode,
+          label: view === 'settings' ? '模型选择器设置' : stageMode ? '选择推理强度' : '选择模型',
+          style: livePanelStyle,
+        }
+      }
+      if (open) lastPanelRef.current = buildLiveSnapshot()
+      const panelSnap = lastPanelRef.current
+      const panelIsClosing = panelClosing || !open
+      const panelInline = panelSnap
+        ? { ...panelSnap.style, transformOrigin: (fxOrigin && panelSnap.style && panelSnap.style.origin) || 'right bottom' }
+        : { visibility: 'hidden' }
+      if (panelInline.origin !== undefined) delete panelInline.origin
+      if (panelIsClosing) panelInline.pointerEvents = 'none'
+
+      const menuNode = panelMounted && panelSnap ? ReactDOM.createPortal(
+        h('div', {
+          className: 'ma-layer',
+          'data-ma-theme': themeAttr,
+          'data-ma-glass': settings.glass,
+          'data-ma-fx-origin': fxOrigin ? undefined : '0',
+          'data-ma-fx-press': fxPress ? undefined : '0',
+          onKeyDown: handlePanelKeyDown,
+        },
+          h('div', {
+            ref: panelRef,
+            className: 'ma-panel' + (panelIsClosing ? ' is-closing' : ''),
+            'data-ma-anim': settings.animation,
+            'data-ma-density': settings.density,
+            'data-ma-stage': panelSnap.stage ? '1' : undefined,
+            'data-ma-closing': panelIsClosing ? '1' : undefined,
+            'data-ma-fx-micro': fxMicro ? undefined : '0',
+            'data-ma-fx-dip': fxDip ? undefined : '0',
+            'data-ma-fx-stagger': fxStagger ? undefined : '0',
+            'aria-hidden': panelIsClosing ? 'true' : undefined,
+            style: panelInline,
+            tabIndex: -1,
+            role: 'dialog',
+            'aria-label': panelSnap.label,
+            onMouseDown: handlePanelMouseDown,
+            onMouseMove: handlePanelGlint,
+          },
+            settings.glass !== 'off' && fxGlint ? h('span', { className: 'ma-glint', ref: glintRef, 'aria-hidden': true }) : null,
+            panelSnap.content,
+          ),
+        ),
+        document.body,
+      ) : null
+
+      const buildRowMenuContent = (menu, entry) => menu.screen === 'source'
+        ? [
+          h('div', { key: 'title', className: 'ma-menu-title' }, '修改来源分类'),
+          ...SOURCE_IDS.map(id => h('button', {
+            key: id,
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': entry.source === id,
+            className: 'ma-menu-item' + (entry.source === id ? ' is-active' : ''),
+            onClick: () => { setRowMenu(null); setSourceOverride(entry, id) },
+          },
+            h(Icon, { name: 'tag', size: 14 }),
+            h('span', { className: 'ma-menu-name' }, SOURCE_LABELS[id]),
+            entry.source === id
+              ? h(Icon, { name: 'check', size: 13 })
+              : (entry.autoSource === id ? h('span', { className: 'ma-menu-auto' }, '自动') : null))),
+          entry.override
+            ? h('button', {
+              key: 'auto',
+              type: 'button', role: 'menuitem', className: 'ma-menu-item ma-menu-back',
+              onClick: () => { setRowMenu(null); setSourceOverride(entry, '') },
+            }, h(Icon, { name: 'back', size: 14 }), h('span', { className: 'ma-menu-name' }, '恢复自动识别（' + SOURCE_LABELS[entry.autoSource] + '）'))
+            : null,
+        ]
+        : [
+          h('button', {
+            key: 'fav', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            onClick: () => { toggleFavorite(entry.key); setRowMenu(null) },
+          }, h(Icon, { name: 'star', size: 14 }), h('span', { className: 'ma-menu-name' }, favorites.includes(entry.key) ? '取消收藏' : '收藏')),
+          h('button', {
+            key: 'copy', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            onClick: () => { copyModelId(entry); setRowMenu(null) },
+          }, h(Icon, { name: 'copy', size: 14 }), h('span', { className: 'ma-menu-name' }, '复制模型 ID')),
+          h('button', {
+            key: 'source', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            'aria-haspopup': 'menu',
+            onClick: () => setRowMenu(prev => (prev ? { ...prev, screen: 'source' } : prev)),
+          }, h(Icon, { name: 'tag', size: 14 }), h('span', { className: 'ma-menu-name' }, '修改来源分类'),
+            h('span', { className: 'ma-menu-auto' }, SOURCE_LABELS[entry.source]), h(Icon, { name: 'chevron', size: 12, className: 'ma-menu-chev' })),
+          settings.showProbe ? h('button', {
+            key: 'probe', type: 'button', role: 'menuitem', className: 'ma-menu-item',
+            onClick: () => { setRowMenu(null); startProbe([entry]) },
+          }, h(Icon, { name: 'pulse', size: 14 }), h('span', { className: 'ma-menu-name' }, '探测此模型')) : null,
+          h('button', {
+            key: 'hide', type: 'button', role: 'menuitem', className: 'ma-menu-item is-danger',
+            onClick: () => { setRowMenu(null); hideModel(entry) },
+          }, h(Icon, { name: 'hide', size: 14 }), h('span', { className: 'ma-menu-name' }, '隐藏此模型')),
+        ]
+
+      if (rowMenuVisible) {
+        lastRowMenuNodeRef.current = {
+          menu: rowMenu,
+          content: buildRowMenuContent(rowMenu, rowMenuEntry),
+        }
+      }
+      const rowMenuSnap = rowMenuMounted ? lastRowMenuNodeRef.current : null
+      const rowMenuIsClosing = rowMenuClosing || !rowMenuVisible
+      const rowMenuNode = rowMenuMounted && rowMenuSnap ? ReactDOM.createPortal(
+        h('div', {
+          ref: rowMenuRef,
+          className: 'ma-layer ma-rowmenu' + (rowMenuSnap.menu.screen === 'source' ? ' is-wide' : ''),
+          'data-ma-theme': themeAttr,
+          'data-ma-glass': settings.glass,
+          'data-ma-fx-press': fxPress ? undefined : '0',
+          'data-ma-closing': rowMenuIsClosing ? '1' : undefined,
+          style: { left: rowMenuSnap.menu.left, top: rowMenuSnap.menu.top, transformOrigin: fxOrigin ? (rowMenuSnap.menu.origin || 'top right') : 'top right' },
+          role: 'menu',
+        }, rowMenuSnap.content),
+        document.body,
+      ) : null
+
+      if (toast) lastToastRef.current = toast
+      const toastText = toast || lastToastRef.current
+      const toastIsClosing = toastClosing || !toast
+      const toastNode = toastMounted && toastText
+        ? h('div', {
+          className: 'ma-toast',
+          role: 'status',
+          'data-ma-closing': toastIsClosing ? '1' : undefined,
+        },
+          fxMicro && /^已/.test(toastText) ? h(Icon, { name: 'check', size: 13 }) : null,
+          h('span', null, toastText))
+        : null
+
+      return h('div', { ref: rootRef, className: 'ma-root' },
         h('button', {
           ref: triggerRef,
           type: 'button',
-          className: `dsmc-trigger${swarmArmed ? ' is-swarm-active' : triggerHealthDot ? ' has-health-warn' : ''}`,
-          disabled: locked,
-          title: swarmArmed
-            ? 'Swarm 多智能体编排已启用：在输入框直接打字回车启动；点我选择普通模型即可退出'
-            : (triggerHealthDot ? `${baseTriggerTitle}\n${triggerHealthDot.text}` : baseTriggerTitle),
-          'aria-haspopup': 'menu',
+          className: 'ma-trigger',
+          disabled: locked || available === false,
+          'aria-haspopup': 'dialog',
           'aria-expanded': open,
-          onClick: () => open ? closePanel() : openMenu(),
+          title: available === false
+            ? '子代理会话不支持单独切换模型'
+            : (triggerEffort ? `当前模型：${triggerName} · 推理强度：${triggerEffort}` : `当前模型：${triggerName}`),
+          onClick: () => { if (open) closeMenu(); else openMenu() },
         },
-          h('span', { className: 'dsmc-trigger-mark' },
-            swarmArmed
-              ? h(Icon, { name: 'swarm', size: 16 })
-              : currentEntry ? h(BrandMark, { entry: currentEntry, size: 18 }) : h(Icon, { name: 'vendor', size: 15 }),
-            !swarmArmed && triggerHealthDot ? h('span', { className: `dsmc-trigger-health ${triggerHealthDot.cls}`, 'aria-hidden': true }) : null,
-          ),
-          h('span', { className: 'dsmc-trigger-name' }, swarmArmed ? 'Swarm' : triggerName),
-          triggerEffort && !swarmArmed ? h('span', { className: 'dsmc-trigger-effort' }, textOf(triggerEffort)) : null,
-          h(Icon, { name: 'chevron', size: 13, className: `dsmc-chevron${open ? ' is-open' : ''}` }),
-        ),
-        open && ReactDOM.createPortal(
-          h('div', {
-            ref: menuRef,
-            className: `dsmc-menu${detailEntry ? ' is-detail' : compareOpen ? ' is-compare' : ''}${isSwarmNav ? ' is-swarm' : ''}`,
-            style: menuStyle,
-            role: 'dialog',
-            onKeyDown: handleMenuKeyDown,
-            onMouseOver: handleMenuMouseOver,
-            onMouseLeave: handleMenuMouseLeave,
-            onFocus: handleMenuMouseOver,
-            onBlur: () => setTipValue(null),
-            'aria-label': detailEntry ? '模型详情与评价' : compareOpen ? '模型并排对比' : isSwarmNav ? 'Swarm 编排设置' : '分类模型选择器',
-          },
-            detailEntry
-              ? h(React.Fragment, null,
-                errorNode,
-                h(ModelDetail, {
-                  key: detailEntry.key,
-                  entry: detailEntry,
-                  metric: detailMetric,
-                  view: fullView,
-                  entries,
-                  guide: buildModelGuide(detailEntry, detailMetric),
-                  currentMetric,
-                  currentName: triggerName,
-                  selected: detailEntry.key === currentKey,
-                  pending: busyKey === detailEntry.key,
-                  compared: compareKeys.includes(detailEntry.key),
-                  compareDisabled: compareKeys.length >= 3,
-                  probeInfo: describeProbe(probeHealth[detailEntry.key], probingSet.has(detailEntry.key), Date.now()),
-                  onBack: () => setDetailKey(null),
-                  onChoose: () => choose(detailEntry),
-                  onToggleCompare: () => toggleCompareAndStay(detailEntry.key),
-                  onTest: () => runProbeEntries([detailEntry], true),
-                }),
-              )
-              : compareOpen
-                ? h(React.Fragment, null,
-                  errorNode,
-                  h(ModelCompare, {
-                    items: compareItems,
-                    onRemove: (key) => {
-                      const next = compareKeys.filter(x => x !== key)
-                      setCompareKeys(next)
-                      if (next.length === 0) setCompareOpen(false)
-                    },
-                    onOpenDetail: (entry) => openDetail(entry.key),
-                    onBack: () => { setCompareOpen(false) },
-                  }),
-                )
-              : h(React.Fragment, null,
-                !isSwarmNav ? h('div', { className: 'dsmc-search' },
-                  h(Icon, { name: 'search', size: 15, className: 'dsmc-search-icon' }),
-                  h('input', {
-                    ref: searchRef,
-                    value: query,
-                    onChange: e => setQuery(e.target.value),
-                    onCompositionStart: () => { composingRef.current = true },
-                    onCompositionEnd: () => { composingRef.current = false },
-                    placeholder: activeBrandFolder
-                      ? `在「${activeBrandFolder.label}」中搜索模型`
-                      : activeFolder
-                        ? `在「${activeFolder.label}」中搜索模型`
-                        : '搜索模型、厂商或平台（可按名称找）',
-                    'aria-label': '搜索模型',
-                    className: 'dsmc-search-input',
-                  }),
-                  query
-                    ? h('button', {
-                      type: 'button',
-                      className: 'dsmc-search-clear',
-                      onClick: () => { setQuery(''); focusSearch() },
-                      'aria-label': '清除搜索',
-                    }, h(Icon, { name: 'close', size: 13 }))
-                    : null,
-                  h('button', {
-                    type: 'button',
-                    className: `dsmc-search-tool-btn dsmc-advisor-icon-btn${advisorOpen ? ' is-active' : ''}`,
-                    'data-tip': '按场景推荐模型（实测优先）',
-                    'aria-label': '按场景推荐模型',
-                    'aria-expanded': advisorOpen,
-                    onClick: () => {
-                      setActionError('')
-                      setAdvisorOpen(prev => !prev)
-                    },
-                  }, h(Icon, { name: 'spark', size: 15 })),
-                  h('button', {
-                    type: 'button',
-                    className: `dsmc-search-tool-btn dsmc-filter-toggle${filtersOpen || anyFilter ? ' is-active' : ''}`,
-                    'data-tip': '筛选条件与榜单数据设置',
-                    'aria-label': anyFilter ? `筛选，已启用 ${activeFilterKeys.length} 项` : '筛选',
-                    'aria-expanded': filtersOpen,
-                    onClick: () => { setFiltersOpen(v => !v); setAdvisorOpen(false) },
-                  },
-                    h('span', null, '筛选'),
-                    anyFilter ? h('span', { className: 'dsmc-filter-badge' }, String(activeFilterKeys.length)) : null,
-                    h(Icon, { name: 'chevron', size: 11, className: `dsmc-mini-chevron${filtersOpen ? ' is-open' : ''}` }),
-                  ),
-                  h('button', {
-                    type: 'button',
-                    className: `dsmc-probe-btn${probeRunning ? ' is-running' : ''}`,
-                    disabled: probeDisabled,
-                    'data-tip': probeTipText,
-                    'aria-label': probeRunning ? `正在探测 ${probeJob.done}/${probeJob.total}，点击取消` : `探测未检测或已过期的模型（当前范围 ${probeTargetEntries.length} 款对话模型，按住 Shift 全部重测）`,
-                    onClick: (event) => {
-                      if (probeRunning) cancelProbe()
-                      else runProbeEntries(probeTargetEntries, !!(event && event.shiftKey))
-                    },
-                  },
-                    probeRunning
-                      ? h('span', { className: 'dsmc-spinner dsmc-probe-spinner', 'aria-hidden': true })
-                      : h(Icon, { name: 'probe', size: 13 }),
-                    h('span', { className: 'dsmc-probe-btn-text' }, probeRunning ? `检测中 ${probeJob.done}/${probeJob.total}` : '探测'),
-                  ),
-                ) : null,
-                !isSwarmNav && filtersOpen
-                  ? h('div', { className: 'dsmc-filter-panel' },
-                    h('div', { className: 'dsmc-filters', role: 'group', 'aria-label': '筛选模型' },
-                      FILTER_DEFS.map(def => h('button', {
-                        key: def.key,
-                        type: 'button',
-                        className: `dsmc-filter-chip${filters[def.key] ? ' is-active' : ''}`,
-                        'aria-pressed': !!filters[def.key],
-                        'data-tip': def.tip,
-                        onClick: () => toggleFilter(def.key),
-                      }, def.label)),
-                      anyFilter
-                        ? h('button', {
-                          type: 'button',
-                          className: 'dsmc-filter-clear',
-                          onClick: () => { setFilters({}); setKbIndex(0) },
-                        }, '清除')
-                        : null,
-                    ),
-                    h('div', { className: 'dsmc-filter-data-row', 'data-tip': benchFetched ? `数据抓取时间：${formatDate(benchFetched, true)}` : '' },
-                      h('span', { className: `dsmc-dataline-dot${bench.status === 'error' ? ' is-error' : bench.liveAt ? ' is-live' : ''}` }),
-                      h('span', { className: 'dsmc-filter-data-text' }, dataLine),
-                      h('button', {
-                        type: 'button',
-                        className: `dsmc-bench-refresh-btn${bench.refreshing ? ' is-spinning' : ''}`,
-                        disabled: bench.refreshing,
-                        onClick: () => refreshBenchmark(true),
-                      }, bench.refreshing ? '刷新中…' : '刷新榜单'),
-                    ),
-                  )
-                  : null,
-                advisorOpen
-                  ? h(React.Fragment, null,
-                    h('div', { className: 'dsmc-pop-backdrop', onMouseDown: (event) => { event.stopPropagation(); setAdvisorOpen(false) } }),
-                    h(ModelAdvisor, {
-                      pick: advisorScenario.key,
-                      results: advisorResults,
-                      pendingKey: busyKey,
-                      onPick: (key) => setAdvisorPick(key),
-                      onClose: () => setAdvisorOpen(false),
-                      onUse: (entry) => choose(entry),
-                      onOpenDetail: (entry) => { setAdvisorOpen(false); openDetail(entry.key) },
-                    }),
-                  )
-                  : null,
-                !isSwarmNav && bench.status === 'error' && !filtersOpen
-                  ? h('button', {
-                    type: 'button',
-                    className: 'dsmc-bench-alert',
-                    'data-tip': `榜单刷新失败：${bench.error || ''}（点击重试）`,
-                    onClick: () => refreshBenchmark(true),
-                  },
-                    h(Icon, { name: 'warning', size: 12 }),
-                    h('span', null, `榜单暂未更新，使用${bench.liveAt ? '上次数据' : '内置基线'} · 点击重试`),
-                  )
-                  : null,
-                !isSwarmNav ? errorNode : null,
-                !isSwarmNav ? noticeNode : null,
-                h('div', { className: 'dsmc-body' },
-                  h('nav', { className: 'dsmc-nav', 'aria-label': '模型分类' },
-                    visibleNav.map((item, index) => item.type === 'separator'
-                      ? h('div', { key: `sep-${index}`, className: 'dsmc-nav-sep' })
-                      : h('button', {
-                        key: item.key,
-                        type: 'button',
-                        className: `dsmc-nav-item${nav === item.key && (!query || !!activeFolder) ? ' is-active' : ''}`,
-                        onClick: () => selectNav(item.key),
-                      },
-                        h(Icon, { name: item.icon, size: 15 }),
-                        h('span', { className: 'dsmc-nav-label' }, item.label),
-                        item.key !== 'swarm' ? h('span', { className: 'dsmc-nav-count' }, counts[item.key] ?? 0) : null,
-                      )),
-                  ),
-                  h('div', { className: 'dsmc-main-col' },
-                    isSwarmNav
-                      ? h('div', { ref: contentRef, className: 'dsmc-content dsmc-swarm-content' },
-                        h(SwarmPanel, {
-                          sessionId,
-                          entries,
-                          useProjection: props.useProjection,
-                          setTeamMode: props.setTeamMode,
-                          onClosePanel: closePanel,
-                        }))
-                      : h(React.Fragment, null,
-                    showRecentBar
-                      ? h('div', { className: 'dsmc-recent-bar', role: 'group', 'aria-label': '最近使用' },
-                        h('span', { className: 'dsmc-recent-label' }, '最近'),
-                        h('div', { className: 'dsmc-recent-chips' },
-                          recentChips.map(entry => h('button', {
-                            key: entry.key,
-                            type: 'button',
-                            className: `dsmc-recent-chip${entry.key === currentKey ? ' is-current' : ''}`,
-                            title: `${entry.classification.platformName} · ${entry.model.name} · 点击直接切换`,
-                            disabled: !!busyKey,
-                            onClick: () => choose(entry),
-                          },
-                            h(BrandMark, { entry, size: 14 }),
-                            h('span', { className: 'dsmc-recent-chip-name' }, entry.model.name),
-                          )),
-                        ),
-                      )
-                      : null,
-                    showViewBar
-                      ? h('div', { className: 'dsmc-view-bar' },
-                        h('span', { className: 'dsmc-view-bar-text' }, folderViewPref
-                          ? `${sectionEntries.length} 款模型 · ${folders.length} 个文件夹`
-                          : `${sectionEntries.length} 款模型 · 平铺列表`),
-                        h('div', { className: 'dsmc-view-switch', role: 'group', 'aria-label': '列表视图' },
-                          h('button', {
-                            type: 'button',
-                            className: `dsmc-view-btn${folderViewPref ? ' is-active' : ''}`,
-                            'aria-pressed': folderViewPref,
-                            onClick: () => setViewModeForNav(nav, 'folder'),
-                          }, '文件夹'),
-                          h('button', {
-                            type: 'button',
-                            className: `dsmc-view-btn${!folderViewPref ? ' is-active' : ''}`,
-                            'aria-pressed': !folderViewPref,
-                            onClick: () => setViewModeForNav(nav, 'flat'),
-                          }, '平铺'),
-                        ),
-                      )
-                      : null,
-                    h('div', { ref: contentRef, className: 'dsmc-content' },
-                      state.status === 'loading' && entries.length === 0
-                        ? h('div', { className: 'dsmc-empty' }, '正在读取模型目录…')
-                        : h('div', { className: 'dsmc-folder-pane' },
-                          showingFolderGrid
-                            ? (visibleFolders.length === 0
-                              ? h('div', { className: 'dsmc-empty' }, '这个分类暂时没有模型')
-                              : h(React.Fragment, null,
-                                h('div', { className: 'dsmc-folder-tip' }, folderTip),
-                                h('div', { className: 'dsmc-folders' },
-                                  visibleFolders.map((folderItem, folderIndex) => {
-                                    const stats = probeStatsFor(folderItem.entries)
-                                    return h('button', {
-                                      key: folderItem.key,
-                                      type: 'button',
-                                      className: `dsmc-folder-card${kbIndex === folderIndex ? ' is-kb' : ''}`,
-                                      onClick: () => {
-                                        if (folderGrid) openFolder(folderItem.key)
-                                        else openBrandFolder(folderItem.key)
-                                      },
-                                    },
-                                      h('span', { className: 'dsmc-folder-icon' }, h(CompanyMark, { brand: folderItem.brand, size: 32 })),
-                                      h('span', { className: 'dsmc-folder-copy' },
-                                        h('span', { className: 'dsmc-folder-name' }, folderItem.label),
-                                        folderItem.sub ? h('span', { className: 'dsmc-folder-sub' }, folderItem.sub) : null,
-                                      ),
-                                      h('span', {
-                                        className: `dsmc-folder-count${stats.known > 0 ? (stats.available > 0 ? ' is-ok' : ' is-bad') : ''}`,
-                                        'data-tip': stats.known > 0
-                                          ? `已检测 ${stats.known}/${folderItem.entries.length} 款，其中 ${stats.available} 款可用`
-                                          : `尚未检测 · 点「探测」只测未检测/已过期模型`,
-                                      }, stats.known > 0 ? `${stats.available}/${folderItem.entries.length} 可用` : `${folderItem.entries.length} 款`),
-                                    )
-                                  }),
-                                ),
-                              ))
-                            : h(React.Fragment, null,
-                              activeFolder
-                                ? h('div', { className: 'dsmc-folder-head' },
-                                  h('button', {
-                                    type: 'button',
-                                    className: 'dsmc-folder-back',
-                                    onClick: () => {
-                                      if (query) setQuery('')
-                                      if (activeBrandFolder) returnToParentFolder()
-                                      else returnToFolders()
-                                    },
-                                  },
-                                    h(Icon, { name: 'back', size: 13 }),
-                                    h('span', null, activeBrandFolder ? activeFolder.label : navLabel),
-                                  ),
-                                  activeBrandFolder
-                                    ? h('span', { className: 'dsmc-folder-crumb-path' },
-                                      h('button', {
-                                        type: 'button',
-                                        className: 'dsmc-folder-crumb-parent',
-                                        title: `返回「${activeFolder.label}」`,
-                                        onClick: returnToParentFolder,
-                                      }, activeFolder.label),
-                                      h('span', { className: 'dsmc-folder-crumb-sep', 'aria-hidden': 'true' }, '›'),
-                                      h('span', { className: 'dsmc-folder-crumb-name' }, activeBrandFolder.label),
-                                    )
-                                    : h('span', { className: 'dsmc-folder-crumb-name' }, activeFolder.label),
-                                  (query || anyFilter)
-                                    ? h('div', { className: 'dsmc-scope-toggle', role: 'group', 'aria-label': '搜索范围' },
-                                      h('button', {
-                                        type: 'button',
-                                        className: `dsmc-scope-btn${!searchAll ? ' is-active' : ''}`,
-                                        'aria-pressed': !searchAll,
-                                        onClick: () => { setSearchAll(false); setKbIndex(0) },
-                                      }, '仅此文件夹'),
-                                      h('button', {
-                                        type: 'button',
-                                        className: `dsmc-scope-btn${searchAll ? ' is-active' : ''}`,
-                                        'aria-pressed': searchAll,
-                                        onClick: () => { setSearchAll(true); setKbIndex(0) },
-                                      }, '搜全部'),
-                                    )
-                                    : null,
-                                  h('span', { className: 'dsmc-folder-crumb-count' }, (query || anyFilter)
-                                    ? `${flatEntries.length} 条结果`
-                                    : (() => {
-                                      const scopeEntries = activeBrandFolder ? activeBrandFolder.entries : activeFolder.entries
-                                      const stats = probeStatsFor(scopeEntries)
-                                      return stats.known > 0
-                                        ? `${stats.available}/${scopeEntries.length} 可用`
-                                        : `${scopeEntries.length} 款`
-                                    })()),
-                                )
-                                : null,
-                              displayedSections.length === 0
-                                ? h('div', { className: 'dsmc-empty' },
-                                  query
-                                    ? ((activeBrandFolder || activeFolder) && !searchAll ? `「${(activeBrandFolder || activeFolder).label}」里没有匹配的模型（可切「搜全部」）` : '没有匹配的模型')
-                                    : anyFilter
-                                      ? (filters.available && Object.keys(probeHealth).length === 0
-                                        ? '先点右上角「探测」检测当前列表，再筛选可用模型'
-                                        : filters.available
-                                          ? '当前筛选下没有已确认可用的模型（可取消其他筛选或重新探测）'
-                                          : '没有符合筛选条件的模型')
-                                      : '这个分类暂时没有模型')
-                                : displayedSections.map(section => h('section', { key: section.key, className: `dsmc-group${section.isNonChat ? ' is-nonchat' : ''}` },
-                                  section.isNonChat
-                                    ? h('button', {
-                                      type: 'button',
-                                      className: 'dsmc-group-title dsmc-nonchat-head',
-                                      'aria-expanded': !section.collapsed,
-                                      onClick: () => {
-                                        saveScroll()
-                                        setShowNonChat(v => !v)
-                                        setKbIndex(0)
-                                      },
-                                    },
-                                      h(Icon, { name: 'chevron', size: 11, className: `dsmc-mini-chevron${!section.collapsed ? ' is-open' : ''}` }),
-                                      h('span', null, section.title),
-                                      h('span', { className: 'dsmc-nonchat-hint' }, section.collapsed ? '点击展开' : '点击收起'),
-                                    )
-                                    : h('div', { className: 'dsmc-group-title' }, section.title),
-                                  section.entries.map((entry, rowIndex) => h(ModelRow, {
-                                    key: entry.key,
-                                    entry,
-                                    index: rowIndex,
-                                    metric: entryMetrics.get(entry.key),
-                                    selected: entry.key === currentKey,
-                                    pending: busyKey === entry.key,
-                                    favorite: favorites.includes(entry.key),
-                                    compared: compareKeys.includes(entry.key),
-                                    compareDisabled: compareKeys.length >= 3,
-                                    kbActive: entry.key === kbActiveKey,
-                                    probeRecord: probeHealth[entry.key] || null,
-                                    probing: probingSet.has(entry.key),
-                                    onToggleFavorite: handleFavoriteAction,
-                                    onToggleCompare: handleCompareAction,
-                                    onChoose: handleChooseAction,
-                                    onInfo: handleInfoAction,
-                                  })),
-                                )),
-                            ),
-                        ),
-                    ),
-                      ),
-                  ),
-                ),
-                !isSwarmNav && compareItems.length > 0
-                  ? h('div', { className: 'dsmc-compare-tray' },
-                    h('div', { className: 'dsmc-tray-chips' },
-                      compareItems.map(({ entry }) => h('span', { key: entry.key, className: 'dsmc-tray-chip' },
-                        h(BrandMark, { entry, size: 17 }),
-                        h('span', { className: 'dsmc-tray-chip-name' }, entry.model.name),
-                        h('button', {
-                          type: 'button',
-                          className: 'dsmc-tray-chip-x',
-                          'aria-label': `移出 ${entry.model.name}`,
-                          'data-tip': '移出对比',
-                          onClick: () => setCompareKeys(prev => prev.filter(k => k !== entry.key)),
-                        }, h(Icon, { name: 'close', size: 11 })),
-                      )),
-                    ),
-                    h('div', { className: 'dsmc-tray-actions' },
-                      h('button', {
-                        type: 'button',
-                        className: 'dsmc-tray-clear',
-                        onClick: () => setCompareKeys([]),
-                      }, '清空'),
-                      h('button', {
-                        type: 'button',
-                        className: 'dsmc-tray-go',
-                        disabled: compareItems.length < 2,
-                        'data-tip': compareItems.length < 2 ? '至少选择 2 款模型才能并排对比' : '并排对比已选模型',
-                        onClick: () => {
-                          if (compareItems.length < 2) return
-                          setActionError('')
-                          setDetailKey(null)
-                          setAdvisorOpen(false)
-                          setCompareOpen(true)
-                        },
-                      },
-                        h(Icon, { name: 'compare', size: 12 }),
-                        h('span', null, compareItems.length < 2 ? `对比 (${compareItems.length}/2)` : `开始对比 (${compareItems.length})`),
-                      ),
-                    ),
-                  )
-                  : null,
-                !isSwarmNav ? h('div', { className: `dsmc-footer${effortChoices.length > 0 && currentEntry ? '' : ' is-team-only'}` },
-                  effortChoices.length > 0 && currentEntry
-                    ? h(React.Fragment, null,
-                      h('span', { className: 'dsmc-footer-label' }, '推理强度'),
-                      h(EffortTube, {
-                        levels: effortChoices,
-                        value: effectiveEffort,
-                        disabled: locked,
-                        busy: !!busyKey,
-                        onPick: effortId => chooseEffort(effortId),
-                      }),
-                    )
-                    : null,
-                  teamOrbNode,
-                ) : null,
-                !isSwarmNav ? h('div', { className: 'dsmc-shortcuts', 'aria-hidden': true },
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '↑↓'), '选择'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Enter'), '使用'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, '→'), '详情'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Alt M'), '唤起'),
-                  h('span', { className: 'dsmc-shortcut' }, h('kbd', null, 'Esc'), '关闭'),
-                ) : null,
-              ),
-          ),
-          document.body,
-        ),
-        h(TipLayer, { open }),
+          h('span', { className: 'ma-trigger-mark' },
+            rawCurrent
+              ? h(BrandMark, { entry: rawCurrent, size: 18 })
+              : h(Icon, { name: 'folder', size: 15 }),
+            triggerWarn ? h('span', { className: `ma-trigger-dot is-${triggerTone}`, 'aria-hidden': true }) : null),
+          h('span', { className: 'ma-trigger-name' }, triggerName),
+          triggerEffort ? h('span', { className: 'ma-trigger-effort' }, triggerEffort) : null,
+          h(Icon, { name: 'chevron', size: 13, className: 'ma-chevron' + (open ? ' is-open' : '') })),
+        menuNode,
+        rowMenuNode,
+        toastNode,
       )
     }
 
-    const CSS = `
-.dsmc-root{position:relative;min-width:0;display:inline-flex;}
-.dsmc-trigger{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:360px;height:28px;padding:0 7px 0 5px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-size:13px;line-height:20px;font-weight:400;cursor:pointer;outline:none;transition:background .16s ease,transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease;}
-.dsmc-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.055));transform:translateY(-.5px);}
-.dsmc-trigger:active:not(:disabled){transform:scale(.97);}
-.dsmc-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0A84FF));}
-.dsmc-trigger:disabled{opacity:.45;cursor:default;}
-.dsmc-trigger-mark{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.5));}
-.dsmc-trigger-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-trigger-effort{flex:1000 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:1px;padding:0 6px;border-radius:6px;background:color-mix(in srgb,rgba(60,60,67,.08) 100%,transparent);color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-size:11px;font-weight:600;line-height:17px;}
-.dsmc-chevron{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));transition:transform .22s cubic-bezier(.2,.8,.2,1);}
-.dsmc-chevron.is-open{transform:rotate(180deg);}
-.dsmc-menu{position:fixed;z-index:1200;display:flex;flex-direction:column;overflow:hidden;padding:10px;isolation:isolate;border:.5px solid rgba(255,255,255,.6);border-radius:20px;background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 62%,transparent);background-image:linear-gradient(158deg,rgba(255,255,255,.5) 0%,rgba(255,255,255,.12) 30%,rgba(255,255,255,0) 54%),radial-gradient(130% 100% at 100% 100%,rgba(10,132,255,.12),rgba(10,132,255,0) 62%),radial-gradient(90% 70% at 0% 0%,rgba(255,255,255,.35),rgba(255,255,255,0) 60%);box-shadow:0 1px 0 rgba(255,255,255,.75) inset,0 0 0 .5px rgba(15,23,42,.08),0 2px 6px rgba(15,23,42,.08),0 24px 60px -12px rgba(15,23,42,.28);-webkit-backdrop-filter:blur(18px) saturate(155%);backdrop-filter:blur(18px) saturate(155%);color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;animation:dsmc-pop .22s cubic-bezier(.2,.8,.2,1);transform-origin:bottom right;}
-.dsmc-menu::before{display:none;}
-.dsmc-menu::after{content:'';position:absolute;top:0;left:12%;right:12%;z-index:2;height:1px;border-radius:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.95),transparent);pointer-events:none;}
-.dsmc-menu>*{position:relative;z-index:1;}
-@keyframes dsmc-pop{from{opacity:0}to{opacity:1}}
-.dsmc-search{display:flex;align-items:center;gap:7px;height:36px;margin:2px 2px 10px;padding:0 11px;border:.5px solid rgba(15,23,42,.08);border-radius:12px;background:color-mix(in srgb,var(--dsw-alias-bg-inputs,#fff) 52%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.05),0 1px 0 rgba(255,255,255,.55);transition:background .18s ease,box-shadow .18s ease,border-color .18s ease;}
-.dsmc-search:focus-within{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 30%,transparent);background:color-mix(in srgb,var(--dsw-alias-bg-inputs,#fff) 78%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.05),0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 16%,transparent);}
-.dsmc-search-icon{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.4));}
-.dsmc-search-input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:inherit;font-size:13px;line-height:20px;}
-.dsmc-search-input::placeholder{color:var(--dsw-alias-label-caption,rgba(60,60,67,.4));}
-.dsmc-search-clear{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:color-mix(in srgb,var(--dsw-alias-label-tertiary,rgba(60,60,67,.4)) 14%,transparent);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));cursor:pointer;transition:background .14s ease,transform .18s cubic-bezier(.2,.8,.2,1);}
-.dsmc-search-clear:hover{background:color-mix(in srgb,var(--dsw-alias-label-tertiary,rgba(60,60,67,.4)) 24%,transparent);transform:scale(1.08);}
-.dsmc-error{display:flex;align-items:flex-start;gap:7px;margin:0 2px 8px;padding:8px 10px;border-radius:11px;background:var(--dsw-alias-interactive-bg-hover-danger,rgba(255,59,48,.1));color:var(--dsw-alias-state-error-primary,#FF3B30);font-size:12px;line-height:17px;}
-.dsmc-body{display:flex;flex:1;min-height:0;gap:8px;}
-.dsmc-nav{display:flex;flex:0 0 154px;flex-direction:column;gap:2px;padding:4px;overflow-y:auto;}
-.dsmc-nav-sep{height:1px;margin:6px 10px;background:linear-gradient(90deg,transparent,rgba(15,23,42,.1),transparent);}
-.dsmc-nav-item{display:flex;align-items:center;gap:8px;width:100%;min-height:33px;padding:0 10px;border:.5px solid transparent;border-radius:10px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-size:12.5px;text-align:left;cursor:pointer;transition:background .18s ease,color .18s ease,border-color .18s ease,box-shadow .22s ease,transform .22s cubic-bezier(.2,.8,.2,1);}
-.dsmc-nav-item:hover{background:color-mix(in srgb,#fff 46%,transparent);transform:translateX(2px);}
-.dsmc-nav-item:active{transform:scale(.975);}
-.dsmc-nav-item.is-active{border-color:rgba(255,255,255,.7);background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(255,255,255,.68));color:var(--dsw-alias-state-business-primary,#0A84FF);font-weight:650;box-shadow:0 1px 2px rgba(15,23,42,.08),0 5px 14px -6px rgba(15,23,42,.16),inset 0 1px 0 #fff;}
-.dsmc-nav-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-nav-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:18px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,rgba(60,60,67,.1) 100%,transparent);color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:10px;font-weight:600;font-variant-numeric:tabular-nums;transition:background .18s ease,color .18s ease;}
-.dsmc-nav-item.is-active .dsmc-nav-count{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 14%,transparent);color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-content{flex:1;min-width:0;overflow-x:hidden;overflow-y:auto;padding:1px 4px 4px 2px;scroll-behavior:auto;}
-.dsmc-content::-webkit-scrollbar,.dsmc-nav::-webkit-scrollbar{width:8px;}
-.dsmc-content::-webkit-scrollbar-thumb,.dsmc-nav::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:8px;background-clip:padding-box;background:rgba(60,60,67,.18);}
-.dsmc-content::-webkit-scrollbar-thumb:hover,.dsmc-nav::-webkit-scrollbar-thumb:hover{background:rgba(60,60,67,.3);background-clip:padding-box;border:3px solid transparent;}
-.dsmc-empty{padding:38px 16px;text-align:center;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.48));font-size:12.5px;line-height:18px;}
-.dsmc-group{margin-bottom:8px;}
-.dsmc-group-title{position:sticky;top:0;z-index:2;padding:8px 10px 6px;font-size:10.5px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 94%,transparent) 78%,transparent);}
-.dsmc-row{position:relative;display:flex;align-items:center;gap:2px;min-height:50px;margin:2px 0;border-radius:13px;content-visibility:auto;contain-intrinsic-size:auto 54px;animation:dsmc-row-in .28s cubic-bezier(.2,.8,.2,1) backwards;animation-delay:calc(var(--dsmc-i,0) * 12ms);transition:transform .22s cubic-bezier(.2,.8,.2,1),background .18s ease,box-shadow .22s ease;}
-@keyframes dsmc-row-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.dsmc-group>.dsmc-row:nth-child(n+13){animation:none;}
-.dsmc-row::before{content:'';position:absolute;left:2px;top:14px;bottom:14px;width:3px;border-radius:3px;background:linear-gradient(180deg,#34a1ff,#0a84ff);box-shadow:0 0 10px rgba(10,132,255,.55);opacity:0;transform:scaleY(.25);transition:opacity .2s ease,transform .28s cubic-bezier(.2,.9,.25,1);}
-.dsmc-row:hover{background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.42));transform:translateY(-1px);box-shadow:0 1px 0 rgba(255,255,255,.85) inset,0 6px 18px -10px rgba(15,23,42,.2);}
-.dsmc-row:active{transform:scale(.986);transition-duration:.08s;}
-.dsmc-row.is-selected{background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 15%,rgba(255,255,255,.5)),color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 9%,rgba(255,255,255,.35)));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 24%,transparent),inset 0 1px 0 rgba(255,255,255,.7),0 6px 18px -10px rgba(10,132,255,.35);}
-.dsmc-row:hover::before,.dsmc-row.is-selected::before{opacity:1;transform:scaleY(1);}
-.dsmc-row-main{display:flex;flex:1;align-items:center;gap:10px;min-width:0;height:50px;padding:7px 9px;border:0;background:transparent;color:inherit;text-align:left;cursor:pointer;border-radius:13px;}
-.dsmc-row-main:disabled{cursor:wait;opacity:.7;}
-.dsmc-brand{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;border-radius:10px;background:linear-gradient(150deg,color-mix(in srgb,var(--dsmc-brand) 82%,white) 0%,var(--dsmc-brand) 58%,color-mix(in srgb,var(--dsmc-brand) 82%,black) 100%);color:#fff;font-size:12px;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -2px 4px rgba(0,0,0,.14),0 3px 8px color-mix(in srgb,var(--dsmc-brand) 28%,transparent);transition:transform .28s cubic-bezier(.2,.9,.3,1.5),box-shadow .26s ease;}
-.dsmc-row:hover .dsmc-brand{transform:scale(1.1) rotate(-4deg);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 4px rgba(0,0,0,.14),0 8px 18px -4px color-mix(in srgb,var(--dsmc-brand) 48%,transparent);}
-.dsmc-brand-icon{background:linear-gradient(180deg,#ffffff,#eef0f5);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.09),0 2px 7px rgba(15,23,42,.12);}
-.dsmc-brand-img{display:block;width:66%;height:66%;object-fit:contain;pointer-events:none;}
-.dsmc-row:hover .dsmc-brand-icon{box-shadow:inset 0 0 0 .5px rgba(15,23,42,.08),0 8px 18px -6px color-mix(in srgb,var(--dsmc-brand) 42%,transparent);}
-.dsmc-row-copy{display:flex;flex:1;flex-direction:column;min-width:0;gap:2px;}
-.dsmc-row-title-line{display:flex;align-items:center;gap:6px;min-width:0;}
-.dsmc-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;font-weight:600;letter-spacing:-.01em;}
-.dsmc-row-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));font-size:11px;line-height:15px;}
-.dsmc-free-tag{flex:0 0 auto;padding:1px 7px;border-radius:999px;background:linear-gradient(180deg,rgba(52,199,89,.22),rgba(52,199,89,.12));color:#178a3c;font-size:10px;font-weight:700;line-height:16px;box-shadow:inset 0 0 0 .5px rgba(38,168,74,.28),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-badge{flex:0 0 auto;padding:1px 7px;border-radius:999px;background:linear-gradient(180deg,rgba(10,132,255,.16),rgba(10,132,255,.09));color:var(--dsw-alias-state-business-primary,#0A84FF);font-size:10px;font-weight:700;line-height:16px;box-shadow:inset 0 0 0 .5px rgba(10,132,255,.2),inset 0 1px 0 rgba(255,255,255,.55);}
-.dsmc-row-state{display:inline-flex;flex:0 0 22px;align-items:center;justify-content:center;margin-right:2px;}
-.dsmc-check-badge{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:linear-gradient(180deg,#33a2ff,#0a84ff);box-shadow:0 2px 7px rgba(10,132,255,.45),inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 2px rgba(0,60,140,.35);animation:dsmc-check-in .3s cubic-bezier(.2,.9,.3,1.5);}
-.dsmc-check-badge .dsmc-check{width:11px;height:11px;color:#fff;}
-.dsmc-check-ring{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1.5px solid rgba(60,60,67,.22);color:var(--dsw-alias-state-business-primary,#0A84FF);transition:border-color .2s ease,background .2s ease,box-shadow .2s ease;}
-.dsmc-check-ring .dsmc-check{width:10px;height:10px;opacity:0;transform:scale(.4);transition:opacity .2s ease,transform .28s cubic-bezier(.2,.9,.3,1.4);}
-.dsmc-row:hover .dsmc-check-ring{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 10%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 8%,transparent);}
-.dsmc-row:hover .dsmc-check-ring .dsmc-check{opacity:.75;transform:none;}
-@keyframes dsmc-check-in{from{opacity:0;transform:scale(.3) rotate(-18deg)}to{opacity:1;transform:none}}
-.dsmc-fav{display:inline-flex;flex:0 0 26px;align-items:center;justify-content:center;width:26px;height:26px;margin-right:5px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.3));cursor:pointer;opacity:0;transition:opacity .16s ease,background .16s ease,color .16s ease,transform .22s cubic-bezier(.2,.8,.2,1);}
-.dsmc-row:hover .dsmc-fav,.dsmc-fav.is-on,.dsmc-fav:focus-visible{opacity:1;}
-.dsmc-fav:hover{background:color-mix(in srgb,#fff 60%,transparent);box-shadow:0 2px 8px -2px rgba(15,23,42,.18);transform:scale(1.18);}
-.dsmc-fav:active{transform:scale(.9);}
-.dsmc-fav.is-on{color:#FFB300;filter:drop-shadow(0 1px 3px rgba(255,179,0,.45));}
-.dsmc-fav.is-on svg{fill:currentColor;}
-.dsmc-spinner{width:14px;height:14px;border:2px solid color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 22%,transparent);border-top-color:var(--dsw-alias-state-business-primary,#0A84FF);border-radius:50%;animation:dsmc-spin .7s linear infinite;}
-@keyframes dsmc-spin{to{transform:rotate(360deg)}}
-.dsmc-footer{display:flex;align-items:center;gap:10px;margin:9px 2px 2px;padding:10px 8px 3px;border-top:.5px solid rgba(15,23,42,.09);}
-.dsmc-footer:empty{display:none;}
-.dsmc-footer-label{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:11px;font-weight:600;letter-spacing:.02em;}
-.dsmc-efforts{display:flex;flex:1;gap:2px;overflow-x:auto;padding:2px;border-radius:11px;background:color-mix(in srgb,rgba(60,60,67,.09) 100%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.08);scrollbar-width:none;}
-.dsmc-efforts::-webkit-scrollbar{display:none;}
-.dsmc-effort{flex:0 0 auto;height:26px;padding:0 13px;border:0;border-radius:9px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .08s linear,color .08s linear,box-shadow .08s ease-out,transform .06s ease-out;}
-.dsmc-effort:hover:not(.is-active):not(:disabled):not([aria-disabled="true"]){color:var(--dsw-alias-label-primary,#1d1d1f);background:rgba(255,255,255,.5);}
-.dsmc-effort:active:not(:disabled):not([aria-disabled="true"]){transform:scale(.96);}
-.dsmc-effort:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);}
-.dsmc-effort:disabled{opacity:.55;cursor:default;}
-.dsmc-effort[aria-disabled="true"]{cursor:default;}
-.dsmc-effort.is-active{background:linear-gradient(180deg,#fff,rgba(255,255,255,.86));color:var(--dsw-alias-state-business-primary,#0A84FF);font-weight:700;box-shadow:0 1px 2px rgba(15,23,42,.12),0 3px 8px -3px rgba(15,23,42,.14),inset 0 1px 0 #fff;}
-.dsmc-menu.is-dock{width:auto!important;min-width:0;padding:8px 10px;border-radius:16px;animation:dsmc-dock-in .24s cubic-bezier(.2,.8,.2,1);}
-.dsmc-dock{display:flex;align-items:center;gap:10px;white-space:nowrap;}
-.dsmc-dock .dsmc-efforts{flex:0 1 auto;}
-.dsmc-dock .dsmc-effort{height:27px;}
-.dsmc-dock-spinner{flex:0 0 auto;width:13px;height:13px;margin-right:2px;}
-@keyframes dsmc-dock-in{from{opacity:0;transform:translateY(7px) scale(.97)}to{opacity:1;transform:none}}
-.dsmc-icon{flex:0 0 auto;}
-body[data-ds-dark-theme] .dsmc-menu{border-color:rgba(255,255,255,.14);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#1c1c1e) 58%,transparent);background-image:linear-gradient(158deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.04) 30%,rgba(255,255,255,0) 54%),radial-gradient(130% 100% at 100% 100%,rgba(10,132,255,.2),rgba(10,132,255,0) 62%),radial-gradient(90% 70% at 0% 0%,rgba(255,255,255,.06),rgba(255,255,255,0) 60%);box-shadow:0 1px 0 rgba(255,255,255,.12) inset,0 0 0 .5px rgba(0,0,0,.5),0 24px 70px -12px rgba(0,0,0,.75),0 40px 90px -30px rgba(0,0,0,.8);}
-body[data-ds-dark-theme] .dsmc-menu::before{opacity:.22;}
-body[data-ds-dark-theme] .dsmc-search{border-color:rgba(255,255,255,.09);background:color-mix(in srgb,var(--dsw-alias-bg-inputs,#2c2c2e) 52%,transparent);box-shadow:inset 0 1px 2px rgba(0,0,0,.35);}
-body[data-ds-dark-theme] .dsmc-search:focus-within{background:color-mix(in srgb,var(--dsw-alias-bg-inputs,#2c2c2e) 78%,transparent);}
-body[data-ds-dark-theme] .dsmc-nav-item:hover{background:rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-nav-item.is-active{border-color:rgba(255,255,255,.1);background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.1));box-shadow:0 1px 2px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.14);}
-body[data-ds-dark-theme] .dsmc-nav-count{background:rgba(255,255,255,.1);}
-body[data-ds-dark-theme] .dsmc-group-title{color:rgba(235,235,245,.4);background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-bg-module-platform,#1c1c1e) 78%,transparent) 70%,transparent);}
-body[data-ds-dark-theme] .dsmc-row:hover{background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.05));box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 8px 22px -8px rgba(0,0,0,.6);}
-body[data-ds-dark-theme] .dsmc-row.is-selected{background:linear-gradient(180deg,rgba(10,132,255,.26),rgba(10,132,255,.14));box-shadow:inset 0 0 0 .5px rgba(64,156,255,.35),inset 0 1px 0 rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-fav:hover{background:rgba(255,255,255,.12);}
-body[data-ds-dark-theme] .dsmc-check-ring{border-color:rgba(235,235,245,.28);}
-body[data-ds-dark-theme] .dsmc-footer{border-top-color:rgba(255,255,255,.09);}
-body[data-ds-dark-theme] .dsmc-efforts{background:rgba(0,0,0,.32);box-shadow:inset 0 1px 2px rgba(0,0,0,.5);}
-body[data-ds-dark-theme] .dsmc-effort{color:var(--dsw-alias-label-secondary,rgba(235,235,245,.68));}
-body[data-ds-dark-theme] .dsmc-effort:hover:not(.is-active):not(:disabled){background:rgba(255,255,255,.08);color:#fff;}
-body[data-ds-dark-theme] .dsmc-effort.is-active{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.14));color:#70b4ff;box-shadow:0 1px 3px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.16);}
-body[data-ds-dark-theme] .dsmc-trigger-effort{background:rgba(255,255,255,.1);color:rgba(235,235,245,.55);}
-.dsmc-row-main:focus-visible{outline:none;box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);}
-.dsmc-row-main.is-busy{cursor:wait;opacity:.7;}
-.dsmc-row-name-btn{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;margin-left:-4px;padding:2px 6px 2px 4px;border:0;border-radius:8px;background:transparent;color:inherit;font-family:inherit;cursor:pointer;transition:background .16s ease,color .16s ease;}
-.dsmc-row-name-btn:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 11%,transparent);color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-row-name-btn:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 45%,transparent);}
-.dsmc-row-info{flex:0 0 auto;opacity:.4;transition:opacity .16s ease,transform .2s cubic-bezier(.2,.8,.2,1);}
-.dsmc-row-name-btn:hover .dsmc-row-info{opacity:1;transform:scale(1.12);}
-.dsmc-menu.is-detail{width:min(580px,calc(100vw - 24px))!important;padding:0;}
-.dsmc-detail{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;padding:14px 16px 14px;animation:dsmc-detail-in .26s cubic-bezier(.2,.8,.2,1);}
-@keyframes dsmc-detail-in{from{opacity:0;transform:translateX(10px)}to{opacity:1;transform:none}}
-.dsmc-detail::-webkit-scrollbar{width:8px;}
-.dsmc-detail::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:8px;background-clip:padding-box;background:rgba(60,60,67,.18);}
-.dsmc-detail-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:11px;}
-.dsmc-detail-back{display:inline-flex;align-items:center;gap:3px;height:28px;padding:0 10px 0 7px;border:.5px solid rgba(15,23,42,.08);border-radius:999px;background:rgba(255,255,255,.55);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 2px 6px -2px rgba(15,23,42,.1);transition:background .16s ease,color .16s ease,transform .2s cubic-bezier(.2,.8,.2,1);}
-.dsmc-detail-back:hover{background:#fff;color:var(--dsw-alias-label-primary,#1d1d1f);transform:translateX(-2px);}
-.dsmc-detail-back:active{transform:scale(.96);}
-.dsmc-detail-current{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 12%,transparent);color:var(--dsw-alias-state-business-primary,#0A84FF);font-size:11px;font-weight:650;line-height:17px;}
-.dsmc-detail-hero{display:flex;align-items:center;gap:12px;padding:2px 2px 12px;}
-.dsmc-detail-head-copy{display:flex;flex-direction:column;gap:3px;min-width:0;}
-.dsmc-detail-name-line{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap;}
-.dsmc-detail-name{font-size:19px;line-height:25px;font-weight:700;letter-spacing:-.02em;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-detail-tagline{font-size:12px;line-height:17px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));}
-.dsmc-detail-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;}
-.dsmc-chip{display:inline-flex;align-items:center;gap:5px;height:24px;max-width:100%;padding:0 9px;border-radius:8px;background:color-mix(in srgb,#fff 50%,transparent);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.7);font-size:11px;line-height:16px;}
-.dsmc-chip-key{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-weight:500;}
-.dsmc-chip-val{min-width:0;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-primary,#1d1d1f);font-weight:600;}
-.dsmc-detail-section{margin-bottom:14px;}
-.dsmc-detail-label{margin-bottom:6px;font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-detail-text{margin:0;font-size:13px;line-height:20px;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-ratings{display:grid;grid-template-columns:1fr 1fr;gap:9px 20px;padding:11px 12px 10px;border-radius:14px;background:color-mix(in srgb,#fff 42%,transparent);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-rating{display:flex;align-items:center;gap:8px;min-width:0;}
-.dsmc-rating-name{flex:0 0 52px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));}
-.dsmc-rating-track{position:relative;flex:1;height:6px;border-radius:999px;background:rgba(15,23,42,.08);overflow:hidden;}
-.dsmc-rating-fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#34a1ff,#0a84ff);box-shadow:0 0 8px rgba(10,132,255,.35);transition:width .5s cubic-bezier(.2,.8,.2,1);}
-.dsmc-rating-fill.is-soft{background:linear-gradient(90deg,#b8bfc9,#8e98a6);box-shadow:none;}
-.dsmc-rating-word{flex:0 0 30px;text-align:right;font-size:11px;font-weight:650;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));}
-.dsmc-rating-word.is-top{color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-detail-scale{margin-top:7px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-modalities{display:flex;flex-wrap:wrap;gap:6px;}
-.dsmc-modality{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;font-size:11.5px;font-weight:600;box-shadow:inset 0 0 0 .5px rgba(15,23,42,.08),inset 0 1px 0 rgba(255,255,255,.5);}
-.dsmc-modality-dot{flex:0 0 auto;width:6px;height:6px;border-radius:50%;}
-.dsmc-modality.is-on{background:linear-gradient(180deg,rgba(52,199,89,.15),rgba(52,199,89,.07));color:#1c8a3e;}
-.dsmc-modality.is-on .dsmc-modality-dot{background:#34c759;box-shadow:0 0 6px rgba(52,199,89,.6);}
-.dsmc-modality.is-off{background:rgba(120,120,128,.08);color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-modality.is-off .dsmc-modality-dot{background:rgba(120,120,128,.45);}
-.dsmc-modality.is-unknown{background:rgba(255,159,10,.11);color:#a16207;}
-.dsmc-modality.is-unknown .dsmc-modality-dot{background:#ff9f0a;}
-.dsmc-modality-state{font-weight:500;opacity:.82;}
-.dsmc-advisor-entry{display:flex;align-items:center;gap:7px;width:calc(100% - 4px);margin:0 2px 8px;padding:8px 11px;border:.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 22%,transparent);border-radius:12px;background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 10%,rgba(255,255,255,.5)),color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 5%,rgba(255,255,255,.4)));color:var(--dsw-alias-state-business-primary,#0A84FF);font-family:inherit;font-size:12.5px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.6);transition:transform .22s cubic-bezier(.2,.8,.2,1),box-shadow .22s ease,background .18s ease;}
-.dsmc-advisor-entry:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 8px 18px -10px rgba(10,132,255,.55);}
-.dsmc-advisor-entry:active{transform:scale(.985);}
-.dsmc-advisor-entry-text{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-advisor-entry-arrow{flex:0 0 auto;transform:rotate(-90deg);opacity:.7;transition:transform .22s cubic-bezier(.2,.8,.2,1);}
-.dsmc-advisor-entry:hover .dsmc-advisor-entry-arrow{transform:rotate(-90deg) translateY(-2px);}
-.dsmc-menu.is-advisor{width:min(620px,calc(100vw - 24px))!important;padding:0;}
-.dsmc-advisor{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;padding:14px 16px 14px;animation:dsmc-detail-in .26s cubic-bezier(.2,.8,.2,1);}
-.dsmc-advisor::-webkit-scrollbar{width:8px;}
-.dsmc-advisor::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:8px;background-clip:padding-box;background:rgba(60,60,67,.18);}
-.dsmc-advisor-badge{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 16%,transparent),color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 8%,transparent));color:var(--dsw-alias-state-business-primary,#0A84FF);font-size:11px;font-weight:700;box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 24%,transparent),inset 0 1px 0 rgba(255,255,255,.5);}
-.dsmc-advisor-head{padding:0 2px 10px;}
-.dsmc-advisor-title{font-size:18px;line-height:24px;font-weight:700;letter-spacing:-.02em;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-advisor-sub{margin-top:4px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));}
-.dsmc-scenarios{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;}
-.dsmc-scenario{height:30px;padding:0 12px;border:.5px solid rgba(15,23,42,.08);border-radius:999px;background:rgba(255,255,255,.5);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.6);transition:background .16s ease,color .16s ease,transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease;}
-.dsmc-scenario:hover{background:#fff;color:var(--dsw-alias-label-primary,#1d1d1f);transform:translateY(-1px);}
-.dsmc-scenario:active{transform:scale(.96);}
-.dsmc-scenario.is-active{border-color:transparent;background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 14px -6px rgba(10,132,255,.6);}
-.dsmc-advisor-note{margin-bottom:8px;padding:0 2px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-picks{display:flex;flex-direction:column;gap:6px;margin-bottom:10px;}
-.dsmc-pick{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:14px;background:color-mix(in srgb,#fff 46%,transparent);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.07),inset 0 1px 0 rgba(255,255,255,.6);transition:transform .22s cubic-bezier(.2,.8,.2,1),background .2s ease,box-shadow .22s ease;}
-.dsmc-pick:hover{background:rgba(255,255,255,.72);transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 8px 20px -10px rgba(15,23,42,.2);}
-.dsmc-pick.is-best{background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 11%,rgba(255,255,255,.55)),rgba(255,255,255,.4));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 26%,transparent),inset 0 1px 0 rgba(255,255,255,.7);}
-.dsmc-pick-rank{display:inline-flex;flex:0 0 20px;align-items:center;justify-content:center;height:20px;border-radius:50%;background:rgba(120,120,128,.14);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;}
-.dsmc-pick.is-best .dsmc-pick-rank{background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;box-shadow:0 2px 6px rgba(10,132,255,.4);}
-.dsmc-pick-copy{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0;}
-.dsmc-pick-name{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;max-width:100%;min-width:0;padding:1px 4px;margin-left:-4px;border:0;border-radius:7px;background:transparent;color:inherit;font-family:inherit;cursor:pointer;text-align:left;transition:background .16s ease,color .16s ease;}
-.dsmc-pick-name:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 11%,transparent);color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-pick-name-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:18px;font-weight:650;letter-spacing:-.01em;}
-.dsmc-pick-best{flex:0 0 auto;padding:1px 7px;border-radius:999px;background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;font-size:10px;font-weight:700;line-height:16px;box-shadow:0 2px 6px -1px rgba(10,132,255,.45);}
-.dsmc-pick-reason{font-size:12px;line-height:17px;font-weight:600;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-pick-sub{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-pick-use{flex:0 0 auto;height:30px;padding:0 13px;border:0;border-radius:10px;background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;font-family:inherit;font-size:12px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 5px 12px -6px rgba(10,132,255,.6);transition:transform .2s cubic-bezier(.2,.8,.2,1),filter .16s ease,opacity .16s ease;}
-.dsmc-pick-use:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px);}
-.dsmc-pick-use:active:not(:disabled){transform:scale(.96);}
-.dsmc-pick-use:disabled{opacity:.55;cursor:default;}
-.dsmc-advisor-foot{padding:0 2px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-detail-missing{padding:10px 12px;border-radius:12px;background:rgba(120,120,128,.08);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));font-size:12px;line-height:17px;}
-.dsmc-detail-cols{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;}
-.dsmc-detail-card{padding:10px 12px;border-radius:14px;box-shadow:inset 0 0 0 .5px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.55);}
-.dsmc-detail-card.is-good{background:linear-gradient(180deg,rgba(52,199,89,.1),rgba(52,199,89,.05));}
-.dsmc-detail-card.is-warn{background:linear-gradient(180deg,rgba(255,159,10,.11),rgba(255,159,10,.05));}
-.dsmc-detail-card-title{margin-bottom:5px;font-size:11.5px;font-weight:700;}
-.dsmc-detail-card.is-good .dsmc-detail-card-title{color:#1c8a3e;}
-.dsmc-detail-card.is-warn .dsmc-detail-card-title{color:#b26a00;}
-.dsmc-detail-list{display:flex;flex-direction:column;gap:4px;margin:0;padding:0 0 0 15px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-detail-list li::marker{color:var(--dsw-alias-label-caption,rgba(60,60,67,.4));}
-.dsmc-detail-verdict{margin-bottom:12px;padding:11px 12px 10px;border-radius:14px;background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 9%,rgba(255,255,255,.5)),rgba(255,255,255,.32));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 18%,transparent),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-detail-verdict p{margin:0;font-size:13px;line-height:20px;font-weight:500;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-detail-note{margin-top:7px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-detail-actions{position:sticky;bottom:-14px;z-index:2;display:flex;align-items:center;gap:8px;margin:0 -16px -14px;padding:12px 16px 14px;background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 98%,transparent) 38%);}
-.dsmc-detail-primary{flex:1;height:36px;padding:0 16px;border:0;border-radius:11px;background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;font-family:inherit;font-size:13px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 6px 16px -6px rgba(10,132,255,.6);transition:transform .2s cubic-bezier(.2,.8,.2,1),filter .16s ease,opacity .16s ease;}
-.dsmc-detail-primary:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px);}
-.dsmc-detail-primary:active:not(:disabled){transform:scale(.98);}
-.dsmc-detail-primary:disabled{opacity:.55;cursor:default;box-shadow:none;background:linear-gradient(180deg,#9fb4cc,#879db8);}
-.dsmc-detail-ghost{height:36px;padding:0 14px;border:.5px solid rgba(15,23,42,.1);border-radius:11px;background:rgba(255,255,255,.55);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.7);transition:background .16s ease,transform .2s cubic-bezier(.2,.8,.2,1);}
-.dsmc-detail-ghost:hover{background:#fff;transform:translateY(-1px);}
-.dsmc-detail-ghost:active{transform:scale(.97);}
-body[data-ds-dark-theme] .dsmc-row-name-btn:hover{background:rgba(64,156,255,.18);color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-row-main:focus-visible{box-shadow:inset 0 0 0 2px rgba(64,156,255,.55);}
-body[data-ds-dark-theme] .dsmc-detail-name,body[data-ds-dark-theme] .dsmc-detail-text,body[data-ds-dark-theme] .dsmc-detail-verdict p,body[data-ds-dark-theme] .dsmc-detail-list,body[data-ds-dark-theme] .dsmc-chip-val{color:var(--dsw-alias-label-primary,#f5f5f7);}
-body[data-ds-dark-theme] .dsmc-detail-back,body[data-ds-dark-theme] .dsmc-detail-ghost{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-detail-back:hover,body[data-ds-dark-theme] .dsmc-detail-ghost:hover{background:rgba(255,255,255,.13);color:#fff;}
-body[data-ds-dark-theme] .dsmc-chip{background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.09),inset 0 1px 0 rgba(255,255,255,.06);}
-body[data-ds-dark-theme] .dsmc-ratings{background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07),inset 0 1px 0 rgba(255,255,255,.05);}
-body[data-ds-dark-theme] .dsmc-rating-track{background:rgba(255,255,255,.1);}
-body[data-ds-dark-theme] .dsmc-rating-word.is-top{color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-detail-card.is-good{background:linear-gradient(180deg,rgba(52,199,89,.15),rgba(52,199,89,.07));}
-body[data-ds-dark-theme] .dsmc-detail-card.is-warn{background:linear-gradient(180deg,rgba(255,159,10,.16),rgba(255,159,10,.07));}
-body[data-ds-dark-theme] .dsmc-detail-card.is-good .dsmc-detail-card-title{color:#5ee08a;}
-body[data-ds-dark-theme] .dsmc-detail-card.is-warn .dsmc-detail-card-title{color:#ffb84d;}
-body[data-ds-dark-theme] .dsmc-detail-verdict{background:linear-gradient(180deg,rgba(10,132,255,.18),rgba(10,132,255,.08));box-shadow:inset 0 0 0 .5px rgba(64,156,255,.24),inset 0 1px 0 rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-detail-missing{background:rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-detail-primary:disabled{background:rgba(255,255,255,.14);color:rgba(235,235,245,.72);}
-body[data-ds-dark-theme] .dsmc-free-tag{color:#6fe696;background:linear-gradient(180deg,rgba(52,199,89,.28),rgba(52,199,89,.16));box-shadow:inset 0 0 0 .5px rgba(94,224,138,.35),inset 0 1px 0 rgba(255,255,255,.12);}
-body[data-ds-dark-theme] .dsmc-badge{color:#70b4ff;background:linear-gradient(180deg,rgba(10,132,255,.3),rgba(10,132,255,.18));box-shadow:inset 0 0 0 .5px rgba(64,156,255,.35),inset 0 1px 0 rgba(255,255,255,.12);}
-body[data-ds-dark-theme] .dsmc-modality.is-on{color:#6fe696;background:linear-gradient(180deg,rgba(52,199,89,.24),rgba(52,199,89,.12));}
-body[data-ds-dark-theme] .dsmc-modality.is-off{background:rgba(255,255,255,.07);color:rgba(235,235,245,.5);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-modality.is-unknown{color:#ffb84d;background:rgba(255,159,10,.16);}
-body[data-ds-dark-theme] .dsmc-advisor-entry{background:linear-gradient(180deg,rgba(10,132,255,.22),rgba(10,132,255,.1));color:#70b4ff;box-shadow:inset 0 1px 0 rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-scenario{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-scenario:hover{background:rgba(255,255,255,.13);color:#fff;}
-body[data-ds-dark-theme] .dsmc-scenario.is-active{background:linear-gradient(180deg,#2f9bff,#0a7bf0);color:#fff;}
-body[data-ds-dark-theme] .dsmc-pick{background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08),inset 0 1px 0 rgba(255,255,255,.05);}
-body[data-ds-dark-theme] .dsmc-pick:hover{background:rgba(255,255,255,.09);}
-body[data-ds-dark-theme] .dsmc-pick.is-best{background:linear-gradient(180deg,rgba(10,132,255,.22),rgba(10,132,255,.1));box-shadow:inset 0 0 0 .5px rgba(64,156,255,.34),inset 0 1px 0 rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-pick-rank{background:rgba(255,255,255,.12);color:rgba(235,235,245,.72);}
-body[data-ds-dark-theme] .dsmc-pick-name:hover{background:rgba(64,156,255,.18);color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-advisor-entry-arrow,body[data-ds-dark-theme] .dsmc-advisor-badge{color:#70b4ff;}
-@media (prefers-reduced-motion:reduce){.dsmc-menu,.dsmc-menu.is-dock,.dsmc-detail,.dsmc-advisor,.dsmc-scenario,.dsmc-pick,.dsmc-advisor-entry,.dsmc-row,.dsmc-row::before,.dsmc-nav-item,.dsmc-effort,.dsmc-trigger,.dsmc-brand,.dsmc-check-ring,.dsmc-check-ring .dsmc-check,.dsmc-check-badge,.dsmc-fav,.dsmc-chevron{animation:none!important;transition:none!important;}}
+    const CSS = ".ma-root{display:inline-flex;align-items:center;min-width:0;}.ma-trigger{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:340px;height:28px;padding:0 7px 0 5px;border:0;border-radius:var(--dsw-radius-sm,8px);background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-size:13px;line-height:20px;font-weight:400;cursor:pointer;outline:none;transition:background .14s ease;}.ma-trigger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.055));}.ma-trigger:disabled{opacity:.45;cursor:not-allowed;}.ma-trigger:focus-visible{box-shadow:0 0 0 2px var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary,#0a84ff));}.ma-trigger-mark{position:relative;display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;color:var(--dsw-alias-label-tertiary,rgba(60,60,67,.5));}.ma-trigger-dot{position:absolute;right:-2px;bottom:-2px;width:7px;height:7px;border-radius:50%;border:1.5px solid var(--dsw-alias-bg-module-platform,#fff);}.ma-trigger-dot.is-warn{background:#f5a623;}.ma-trigger-dot.is-bad{background:#ff453a;}.ma-trigger-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.ma-trigger-effort{flex:0 0 auto;margin-left:1px;padding:0 6px;border-radius:6px;background:color-mix(in srgb,currentColor 12%,transparent);color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-size:11px;font-weight:600;line-height:17px;}.ma-chevron{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));transition:transform .18s cubic-bezier(.2,.8,.2,1);}.ma-chevron.is-open{transform:rotate(180deg);}.ma-chev{flex:0 0 auto;transition:transform .15s ease;}.ma-chev.is-open{transform:rotate(180deg);}.ma-brand{display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;border-radius:6px;color:#fff;font-weight:700;line-height:1;letter-spacing:0;user-select:none;}.ma-brand-icon{background:linear-gradient(180deg,#ffffff,#eef0f5);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.10);}.ma-brand-img{display:block;width:68%;height:68%;object-fit:contain;pointer-events:none;}.ma-layer{--ma-bg:#ffffff;--ma-bg-subtle:#f3f4f7;--ma-bg-hover:#f0f2f5;--ma-bg-active:#e8ebf0;--ma-raise:#ffffff;--ma-raise-shadow:0 0 0 .5px rgba(15,23,42,.14),0 1px 2px rgba(15,23,42,.12);--ma-border:rgba(15,23,42,.13);--ma-border-strong:rgba(15,23,42,.22);--ma-border-soft:rgba(15,23,42,.075);--ma-text:#17181c;--ma-text-2:rgba(23,24,28,.68);--ma-text-3:rgba(23,24,28,.46);--ma-accent:#0a84ff;--ma-accent-ink:#0a6fe0;--ma-accent-soft:rgba(10,132,255,.11);--ma-danger:#d93a2f;--ma-danger-soft:rgba(255,59,48,.10);--ma-ok:#1f9d63;--ma-warn:#d1871c;--ma-idle:rgba(23,24,28,.26);--ma-toggle-on:#34c759;--ma-star:#e39a12;--ma-shadow:0 0 0 .5px rgba(15,23,42,.10),0 2px 6px rgba(15,23,42,.08),0 14px 34px -8px rgba(15,23,42,.22),0 28px 64px -24px rgba(15,23,42,.20);--ma-pop-shadow:0 0 0 .5px rgba(15,23,42,.10),0 6px 16px rgba(15,23,42,.10),0 16px 36px -10px rgba(15,23,42,.24);--ma-noise:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E\");--ma-noise-op:0;--ma-surface:var(--ma-bg);--ma-surface-pop:var(--ma-bg);--ma-sticky-bg:var(--ma-bg);--ma-field-focus:var(--ma-bg);--ma-inset-edge:none;--ma-glass-edge:0 0 rgba(0,0,0,0);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light']),.ma-layer[data-ma-theme='dark']{--ma-bg:#1f2026;--ma-bg-subtle:#282a31;--ma-bg-hover:#2c2f37;--ma-bg-active:#353943;--ma-raise:#3a3e49;--ma-raise-shadow:0 0 0 .5px rgba(255,255,255,.08),0 1px 2px rgba(0,0,0,.35);--ma-border:rgba(255,255,255,.13);--ma-border-strong:rgba(255,255,255,.24);--ma-border-soft:rgba(255,255,255,.075);--ma-text:#f2f3f5;--ma-text-2:rgba(242,243,245,.70);--ma-text-3:rgba(242,243,245,.46);--ma-accent:#0a84ff;--ma-accent-ink:#62b4ff;--ma-accent-soft:rgba(10,132,255,.20);--ma-danger:#ff6b61;--ma-danger-soft:rgba(255,69,58,.16);--ma-ok:#36c77c;--ma-warn:#f0b13a;--ma-idle:rgba(242,243,245,.26);--ma-toggle-on:#32c95f;--ma-star:#f2b13a;--ma-shadow:0 0 0 .5px rgba(0,0,0,.60),0 4px 12px rgba(0,0,0,.40),0 18px 46px -10px rgba(0,0,0,.68),0 32px 80px -30px rgba(0,0,0,.60);--ma-pop-shadow:0 0 0 .5px rgba(0,0,0,.55),0 10px 30px -6px rgba(0,0,0,.68);}.ma-layer[data-ma-glass='light']{--ma-noise-op:.10;--ma-surface:linear-gradient(180deg,rgba(255,255,255,.85) 0%,rgba(255,255,255,0) 92px),linear-gradient(0deg,rgba(255,255,255,.55) 0%,rgba(255,255,255,0) 60px),linear-gradient(170deg,#ffffff 0%,#f8f9fc 48%,#eef1f6 100%);--ma-surface-pop:linear-gradient(122deg,rgba(255,255,255,.75) 0%,rgba(255,255,255,.22) 16%,rgba(255,255,255,0) 36%),linear-gradient(170deg,#ffffff 0%,#f6f8fb 55%,#edf0f6 100%);--ma-sticky-bg:rgba(252,253,254,.96);--ma-field-focus:rgba(255,255,255,.88);--ma-bg-subtle:rgba(15,23,42,.04);--ma-inset-edge:inset 0 1px 0 rgba(255,255,255,.70),inset 0 -1px 0 rgba(15,23,42,.03);--ma-raise-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 0 0 .5px rgba(15,23,42,.12),0 1px 2px rgba(15,23,42,.12);--ma-glass-edge:inset 0 1px 0 rgba(255,255,255,.95),inset 1px 0 0 rgba(255,255,255,.50),inset -1px 0 0 rgba(255,255,255,.30),inset 0 -1px 0 rgba(15,23,42,.05);}.ma-layer[data-ma-glass='medium']{--ma-noise-op:.16;--ma-surface:linear-gradient(180deg,rgba(255,255,255,.95) 0%,rgba(255,255,255,0) 96px),linear-gradient(0deg,rgba(255,255,255,.62) 0%,rgba(255,255,255,0) 64px),linear-gradient(170deg,#fdfeff 0%,#f1f4f9 46%,#e3e8f1 100%);--ma-surface-pop:linear-gradient(122deg,rgba(255,255,255,.92) 0%,rgba(255,255,255,.30) 15%,rgba(255,255,255,0) 38%),linear-gradient(170deg,#fcfdff 0%,#eef1f7 52%,#e0e5ef 100%);--ma-sticky-bg:rgba(247,249,252,.96);--ma-field-focus:rgba(255,255,255,.90);--ma-bg-subtle:rgba(15,23,42,.05);--ma-inset-edge:inset 0 1px 0 rgba(255,255,255,.85),inset 0 -1px 0 rgba(15,23,42,.04);--ma-raise-shadow:inset 0 1px 0 rgba(255,255,255,1),0 0 0 .5px rgba(15,23,42,.12),0 1px 2px rgba(15,23,42,.13);--ma-glass-edge:inset 0 1px 0 rgba(255,255,255,1),inset 1px 0 0 rgba(255,255,255,.60),inset -1px 0 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(15,23,42,.07),inset 0 0 0 1px rgba(255,255,255,.42);}.ma-layer[data-ma-glass='strong']{--ma-noise-op:.24;--ma-surface:linear-gradient(180deg,rgba(255,255,255,1) 0%,rgba(255,255,255,0) 100px),linear-gradient(0deg,rgba(255,255,255,.70) 0%,rgba(255,255,255,0) 68px),linear-gradient(170deg,#fdfeff 0%,#ebeff6 45%,#d5dce9 100%);--ma-surface-pop:linear-gradient(122deg,rgba(255,255,255,1) 0%,rgba(255,255,255,.40) 16%,rgba(255,255,255,0) 42%),linear-gradient(170deg,#fbfcff 0%,#e7ecf4 52%,#d4dbe8 100%);--ma-sticky-bg:rgba(243,246,251,.96);--ma-field-focus:rgba(255,255,255,.94);--ma-bg-subtle:rgba(15,23,42,.06);--ma-inset-edge:inset 0 1px 0 rgba(255,255,255,.95),inset 0 -1px 0 rgba(15,23,42,.06);--ma-raise-shadow:inset 0 1px 0 rgba(255,255,255,1),0 0 0 .5px rgba(15,23,42,.12),0 1px 3px rgba(15,23,42,.15);--ma-glass-edge:inset 0 1px 0 rgba(255,255,255,1),inset 1px 0 0 rgba(255,255,255,.70),inset -1px 0 0 rgba(255,255,255,.45),inset 0 -1px 0 rgba(15,23,42,.10),inset 0 0 0 1px rgba(255,255,255,.55);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='light'],.ma-layer[data-ma-theme='dark'][data-ma-glass='light']{--ma-noise-op:.07;--ma-surface:linear-gradient(180deg,rgba(255,255,255,.10) 0%,rgba(255,255,255,0) 92px),linear-gradient(0deg,rgba(255,255,255,.03) 0%,rgba(255,255,255,0) 56px),linear-gradient(170deg,#262932 0%,#20222a 50%,#1a1c22 100%);--ma-surface-pop:linear-gradient(122deg,rgba(255,255,255,.12) 0%,rgba(255,255,255,.04) 16%,rgba(255,255,255,0) 36%),linear-gradient(170deg,#282b34 0%,#21232b 100%);--ma-sticky-bg:rgba(36,38,46,.96);--ma-field-focus:rgba(255,255,255,.06);--ma-bg-subtle:rgba(255,255,255,.055);--ma-inset-edge:inset 0 1px 0 rgba(255,255,255,.08),inset 0 -1px 0 rgba(0,0,0,.30);--ma-raise-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 0 0 .5px rgba(255,255,255,.08),0 1px 2px rgba(0,0,0,.35);--ma-glass-edge:inset 0 1px 0 rgba(255,255,255,.12),inset 1px 0 0 rgba(255,255,255,.05),inset -1px 0 0 rgba(255,255,255,.04),inset 0 -1px 0 rgba(0,0,0,.35);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='medium'],.ma-layer[data-ma-theme='dark'][data-ma-glass='medium']{--ma-noise-op:.12;--ma-surface:linear-gradient(180deg,rgba(255,255,255,.14) 0%,rgba(255,255,255,0) 96px),linear-gradient(0deg,rgba(255,255,255,.04) 0%,rgba(255,255,255,0) 60px),linear-gradient(170deg,#30333e 0%,#22252d 46%,#16181e 100%);--ma-surface-pop:linear-gradient(122deg,rgba(255,255,255,.16) 0%,rgba(255,255,255,.05) 16%,rgba(255,255,255,0) 38%),linear-gradient(170deg,#31343f 0%,#23262e 52%,#181a20 100%);--ma-sticky-bg:rgba(41,44,54,.96);--ma-field-focus:rgba(255,255,255,.07);--ma-bg-subtle:rgba(255,255,255,.065);--ma-inset-edge:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -1px 0 rgba(0,0,0,.35);--ma-raise-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 .5px rgba(255,255,255,.09),0 1px 2px rgba(0,0,0,.40);--ma-glass-edge:inset 0 1px 0 rgba(255,255,255,.18),inset 1px 0 0 rgba(255,255,255,.08),inset -1px 0 0 rgba(255,255,255,.05),inset 0 -1px 0 rgba(0,0,0,.40),inset 0 0 0 1px rgba(255,255,255,.045);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='strong'],.ma-layer[data-ma-theme='dark'][data-ma-glass='strong']{--ma-noise-op:.18;--ma-surface:linear-gradient(180deg,rgba(255,255,255,.20) 0%,rgba(255,255,255,0) 100px),linear-gradient(0deg,rgba(255,255,255,.06) 0%,rgba(255,255,255,0) 64px),linear-gradient(170deg,#373c4a 0%,#242831 45%,#111318 100%);--ma-surface-pop:linear-gradient(122deg,rgba(255,255,255,.22) 0%,rgba(255,255,255,.07) 16%,rgba(255,255,255,0) 42%),linear-gradient(170deg,#383d4b 0%,#242831 52%,#121419 100%);--ma-sticky-bg:rgba(46,50,62,.96);--ma-field-focus:rgba(255,255,255,.09);--ma-bg-subtle:rgba(255,255,255,.08);--ma-inset-edge:inset 0 1px 0 rgba(255,255,255,.14),inset 0 -1px 0 rgba(0,0,0,.45);--ma-raise-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 0 0 .5px rgba(255,255,255,.10),0 1px 3px rgba(0,0,0,.45);--ma-glass-edge:inset 0 1px 0 rgba(255,255,255,.24),inset 1px 0 0 rgba(255,255,255,.10),inset -1px 0 0 rgba(255,255,255,.06),inset 0 -1px 0 rgba(0,0,0,.50),inset 0 0 0 1px rgba(255,255,255,.07);}.ma-layer{--ma-glint:transparent;}.ma-layer[data-ma-glass='light']{--ma-glint:rgba(255,255,255,.80);}.ma-layer[data-ma-glass='medium']{--ma-glint:rgba(255,255,255,.95);}.ma-layer[data-ma-glass='strong']{--ma-glint:rgba(255,255,255,1);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='light'],.ma-layer[data-ma-theme='dark'][data-ma-glass='light']{--ma-glint:rgba(255,255,255,.14);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='medium'],.ma-layer[data-ma-theme='dark'][data-ma-glass='medium']{--ma-glint:rgba(255,255,255,.20);}body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='strong'],.ma-layer[data-ma-theme='dark'][data-ma-glass='strong']{--ma-glint:rgba(255,255,255,.30);}.ma-layer{color:var(--ma-text);font-family:inherit;font-size:13px;line-height:1.25;text-align:left;-webkit-font-smoothing:antialiased;}.ma-layer button{font-family:inherit;}.ma-layer button:focus-visible{outline:2px solid color-mix(in srgb,var(--ma-accent) 62%,transparent);outline-offset:1px;}.ma-icon{display:block;flex:0 0 auto;}.ma-panel{position:fixed;z-index:1200;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;contain:layout style;border:1px solid var(--ma-border);border-radius:16px;background:var(--ma-surface);box-shadow:var(--ma-glass-edge),var(--ma-shadow);color:var(--ma-text);transform-origin:bottom right;transition:height 180ms cubic-bezier(.22,.9,.28,1);}.ma-panel:focus{outline:none;}.ma-panel *,.ma-layer *{box-sizing:border-box;}.ma-glint{position:absolute;left:0;top:0;z-index:-1;pointer-events:none;width:340px;height:340px;margin:-170px 0 0 -170px;border-radius:50%;background:radial-gradient(closest-side,var(--ma-glint) 0%,rgba(255,255,255,0) 100%);opacity:0;transform:translate3d(170px,90px,0);transition:opacity .26s ease,transform 460ms cubic-bezier(.22,1,.36,1);}.ma-panel:hover .ma-glint{opacity:1;will-change:transform;}.ma-panel[data-ma-closing='1'] .ma-glint{opacity:0;}.ma-panel[data-ma-anim='off'] .ma-glint{display:none;}.ma-layer[data-ma-glass='off'] .ma-glint{display:none;}.ma-panel::before,.ma-pop::before,.ma-team-pop::before,.ma-rowmenu::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;background-image:var(--ma-noise);background-size:160px 160px;opacity:var(--ma-noise-op,0);}.ma-panel[data-ma-anim='off']{animation:none;transition:none;}.ma-panel[data-ma-anim='snappy']{animation:ma-snappy 110ms cubic-bezier(.2,.7,.3,1);}.ma-panel[data-ma-anim='bouncy']{animation:ma-bouncy 420ms cubic-bezier(.3,.65,.3,1);}.ma-panel[data-ma-anim='silky']{animation:ma-silky 260ms cubic-bezier(.22,1,.36,1);}.ma-panel[data-ma-closing='1']{pointer-events:none;}.ma-panel[data-ma-closing='1'][data-ma-anim='off']{animation:none;}.ma-panel[data-ma-closing='1'][data-ma-anim='snappy']{animation:ma-exit-snappy 100ms cubic-bezier(.3,0,.8,.15) forwards;}.ma-panel[data-ma-closing='1'][data-ma-anim='bouncy']{animation:ma-exit-bouncy 180ms cubic-bezier(.4,0,.8,.15) forwards;}.ma-panel[data-ma-closing='1'][data-ma-anim='silky']{animation:ma-exit-silky 150ms cubic-bezier(.3,0,.8,.15) forwards;}.ma-panel[data-ma-anim='silky'] .ma-section-title,.ma-panel[data-ma-anim='silky'] .ma-row{animation:ma-row-in 260ms cubic-bezier(.22,1,.36,1) backwards;animation-delay:calc(var(--ma-i,0) * 16ms);}.ma-panel[data-ma-anim='bouncy'] .ma-section-title,.ma-panel[data-ma-anim='bouncy'] .ma-row{animation:ma-row-bouncy 360ms cubic-bezier(.3,.65,.3,1) backwards;animation-delay:calc(var(--ma-i,0) * 12ms);}.ma-view-dip{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:ma-view-dip 180ms cubic-bezier(.22,1,.36,1);}.ma-panel[data-ma-anim='off'] .ma-view-dip{animation:none;}@keyframes ma-snappy{from{opacity:0;transform:translateY(5px) scale(.965);}to{opacity:1;transform:none;}}@keyframes ma-bouncy{0%{opacity:0;transform:translateY(12px) scale(.93);}55%{opacity:1;transform:translateY(-5px) scale(1.016);}78%{transform:translateY(2px) scale(.996);}100%{opacity:1;transform:none;}}@keyframes ma-silky{0%{opacity:0;transform:translateY(12px) scale(.975);}70%{opacity:1;transform:translateY(-2px) scale(1.004);}100%{opacity:1;transform:none;}}@keyframes ma-exit-snappy{from{opacity:1;transform:none;}to{opacity:0;transform:translateY(5px) scale(.968);}}@keyframes ma-exit-silky{from{opacity:1;transform:none;}to{opacity:0;transform:translateY(9px) scale(.962);}}@keyframes ma-exit-bouncy{0%{opacity:1;transform:scale(1);}28%{opacity:1;transform:scale(1.015);}100%{opacity:0;transform:translateY(6px) scale(.94);}}@keyframes ma-view-dip{from{opacity:0;transform:translateY(7px) scale(.988);}to{opacity:1;transform:none;}}@keyframes ma-row-in{0%{opacity:0;transform:translateY(10px) scale(.985);}66%{opacity:1;transform:translateY(-2px) scale(1.004);}100%{opacity:1;transform:none;}}@keyframes ma-row-bouncy{0%{opacity:0;transform:translateY(12px) scale(.92);}60%{opacity:1;transform:translateY(-4px) scale(1.024);}82%{transform:translateY(1px) scale(.994);}100%{opacity:1;transform:none;}}@keyframes ma-spin{to{transform:rotate(360deg);}}@keyframes ma-pulse{0%,100%{opacity:1;}50%{opacity:.35;}}@keyframes ma-pop-in{from{opacity:0;transform:translateY(-3px) scale(.97);}to{opacity:1;transform:none;}}@keyframes ma-pop-out{from{opacity:1;transform:none;}to{opacity:0;transform:translateY(-3px) scale(.972);}}@keyframes ma-toast-in{from{opacity:0;transform:translateX(-50%) translateY(6px) scale(.96);}to{opacity:1;transform:translateX(-50%);}}@keyframes ma-toast-out{from{opacity:1;transform:translateX(-50%);}to{opacity:0;transform:translateX(-50%) translateY(6px) scale(.96);}}@keyframes ma-check-in{from{opacity:0;transform:scale(.4);}to{opacity:1;transform:none;}}@keyframes ma-check-draw{from{stroke-dashoffset:26;}to{stroke-dashoffset:0;}}@keyframes ma-star-pop{0%{transform:scale(.7);}55%{transform:scale(1.32) rotate(-12deg);}100%{transform:none;}}@keyframes ma-ripple{0%{transform:scale(.6);opacity:.7;}100%{transform:scale(2.1);opacity:0;}}.ma-spinner{display:inline-block;flex:0 0 auto;border-radius:50%;border:2px solid color-mix(in srgb,currentColor 25%,transparent);border-top-color:currentColor;animation:ma-spin .6s linear infinite;}.ma-error{display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:10px 12px 0;padding:7px 6px 7px 10px;border-radius:10px;background:var(--ma-danger-soft);color:var(--ma-danger);font-size:12px;line-height:1.4;}.ma-error-text{flex:1 1 auto;min-width:0;word-break:break-word;}.ma-error-x{width:22px;height:22px;color:inherit;border-radius:6px;}.ma-toast{position:fixed;left:50%;bottom:30px;z-index:1400;transform:translateX(-50%);display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:10px;background:rgba(24,25,30,.93);color:#fff;font-size:12.5px;line-height:1.3;white-space:nowrap;box-shadow:0 8px 24px rgba(0,0,0,.28);animation:ma-toast-in .18s cubic-bezier(.2,.8,.3,1);pointer-events:none;}.ma-toast .ma-icon{color:#6ee7a0;}.ma-toast[data-ma-closing='1']{animation:ma-toast-out 110ms cubic-bezier(.4,0,.8,.2) forwards;}.ma-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:12px 12px 8px;}.ma-search{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:8px;height:38px;padding:0 8px 0 12px;border-radius:11px;background:var(--ma-bg-subtle);border:1px solid transparent;box-shadow:var(--ma-inset-edge,none);transition:background .14s ease,border-color .14s ease,box-shadow .14s ease;}.ma-search:focus-within{background:var(--ma-field-focus);border-color:color-mix(in srgb,var(--ma-accent) 48%,transparent);box-shadow:0 0 0 3px var(--ma-accent-soft);}.ma-search-icon{color:var(--ma-text-3);}.ma-search-input{flex:1 1 auto;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;color:var(--ma-text);font:inherit;font-size:13.5px;}.ma-search-input::placeholder{color:var(--ma-text-3);}.ma-search-input:focus-visible{outline:none;}.ma-search-clear{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:50%;background:var(--ma-bg-active);color:var(--ma-text-2);cursor:pointer;transition:background .12s ease,color .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-search-clear:hover{background:var(--ma-border-strong);color:var(--ma-text);}.ma-icon-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--ma-text-2);cursor:pointer;transition:background .12s ease,color .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-icon-btn:hover{background:var(--ma-bg-hover);color:var(--ma-text);}.ma-tabs-row{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:0 12px 8px;}.ma-tabs{position:relative;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--ma-bg-subtle);box-shadow:var(--ma-inset-edge,none);--ma-ind-r:8px;}.ma-tab{position:relative;z-index:1;display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 11px;border:0;border-radius:8px;background:transparent;color:var(--ma-text-2);font-size:12.5px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .12s linear,color .12s linear,box-shadow .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-tab:hover{color:var(--ma-text);}.ma-tab.is-active{background:var(--ma-raise);color:var(--ma-text);font-weight:650;box-shadow:var(--ma-raise-shadow);}.ma-tabs[data-ma-ind-ready] .ma-tab.is-active{background:transparent;box-shadow:none;}.ma-indicator{position:absolute;left:0;top:0;z-index:0;pointer-events:none;width:var(--ma-ind-w,0px);height:var(--ma-ind-h,0px);transform:translate3d(var(--ma-ind-x,0px),var(--ma-ind-y,0px),0);border-radius:var(--ma-ind-r,8px);background:var(--ma-raise);box-shadow:var(--ma-raise-shadow);opacity:0;}.ma-tabs[data-ma-ind-ready] .ma-indicator,.ma-efforts[data-ma-ind-ready] .ma-indicator,.ma-seg[data-ma-ind-ready] .ma-indicator{opacity:1;transition:transform 210ms cubic-bezier(.3,1.28,.36,1),width 210ms cubic-bezier(.3,1.28,.36,1),height 210ms cubic-bezier(.3,1.28,.36,1);transition-duration:var(--ma-ind-d,210ms);}.ma-panel[data-ma-anim='off'] .ma-indicator{transition:none;}.ma-tab-n{display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:color-mix(in srgb,currentColor 12%,transparent);font-size:10px;font-weight:600;font-variant-numeric:tabular-nums;}.ma-tabs-spacer{flex:1 1 auto;}.ma-provider-wrap{position:relative;display:inline-flex;}.ma-chip-btn{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border:1px solid var(--ma-border-soft);border-radius:8px;background:transparent;color:var(--ma-text-2);font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .12s ease,color .12s ease,border-color .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-chip-btn:hover:not(:disabled){background:var(--ma-bg-hover);color:var(--ma-text);}.ma-chip-btn.is-active{background:var(--ma-accent-soft);color:var(--ma-accent-ink);border-color:color-mix(in srgb,var(--ma-accent) 36%,transparent);}.ma-chip-btn:disabled{opacity:.45;cursor:default;}.ma-chip-btn-text{max-width:92px;overflow:hidden;text-overflow:ellipsis;}.ma-pop{position:absolute;top:calc(100% + 6px);right:0;z-index:6;min-width:208px;max-height:264px;overflow-y:auto;padding:6px;border-radius:12px;background:var(--ma-surface-pop);border:1px solid var(--ma-border);box-shadow:var(--ma-glass-edge),var(--ma-pop-shadow);transform-origin:calc(100% - 46px) 0%;animation:ma-pop-in 130ms cubic-bezier(.2,.8,.3,1);scrollbar-width:thin;scrollbar-color:var(--ma-border-strong) transparent;}.ma-pop-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;height:30px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--ma-text);font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;transition:background .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-pop-item:hover{background:var(--ma-bg-hover);}.ma-pop-item.is-active{color:var(--ma-accent-ink);font-weight:650;}.ma-pop-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.ma-pop-n{flex:0 0 auto;color:var(--ma-text-3);font-size:11px;font-variant-numeric:tabular-nums;}.ma-source-pop{min-width:232px;}.ma-pop-src{font-weight:650;}.ma-pop-item.is-sub{height:27px;padding-left:20px;font-size:12px;font-weight:500;color:var(--ma-text-2);}.ma-pop-item.is-sub .ma-pop-name::before{content:'';display:inline-block;width:7px;height:1px;margin-right:6px;vertical-align:middle;background:var(--ma-border-strong);border-radius:1px;}.ma-pop-item.is-sub:hover{color:var(--ma-text);}.ma-pop-item.is-sub.is-active{color:var(--ma-accent-ink);font-weight:650;}.ma-list{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 8px 8px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--ma-border-strong) transparent;}.ma-list::-webkit-scrollbar,.ma-settings-body::-webkit-scrollbar,.ma-pop::-webkit-scrollbar{width:8px;}.ma-list::-webkit-scrollbar-thumb,.ma-settings-body::-webkit-scrollbar-thumb,.ma-pop::-webkit-scrollbar-thumb{background:var(--ma-border-strong);border-radius:999px;border:2px solid transparent;background-clip:padding-box;}.ma-list::-webkit-scrollbar-track,.ma-settings-body::-webkit-scrollbar-track,.ma-pop::-webkit-scrollbar-track{background:transparent;}.ma-empty{padding:40px 18px;text-align:center;color:var(--ma-text-3);font-size:12.5px;line-height:1.6;}.ma-section-title{position:sticky;top:0;z-index:2;display:flex;align-items:baseline;gap:6px;margin:0 -8px;padding:8px 16px 4px;background:var(--ma-sticky-bg);color:var(--ma-text-3);font-size:11px;font-weight:650;letter-spacing:.02em;}.ma-section-n{font-size:10.5px;font-weight:500;opacity:.8;font-variant-numeric:tabular-nums;}.ma-sub-title{display:flex;align-items:center;gap:6px;padding:5px 8px 2px;color:var(--ma-text-3);font-size:10.5px;font-weight:600;letter-spacing:.02em;}.ma-sub-title::before{content:'';width:6px;height:1px;border-radius:1px;background:var(--ma-border-strong);}.ma-row{position:relative;display:flex;align-items:center;gap:2px;min-height:36px;border-radius:9px;}.ma-panel[data-ma-density='compact'] .ma-row{min-height:30px;}.ma-row:hover{background:var(--ma-bg-hover);}.ma-row.is-selected{background:var(--ma-accent-soft);}.ma-row.is-kb{box-shadow:inset 0 0 0 1.5px var(--ma-border-strong);}.ma-row.is-kb.is-selected{box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--ma-accent) 55%,transparent);}.ma-row-main{flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:9px;align-self:stretch;height:auto;padding:0 6px 0 8px;border:0;border-radius:9px;background:transparent;color:var(--ma-text);font-size:13px;text-align:left;cursor:pointer;}.ma-row-main:focus-visible{outline:none;}.ma-row-main:disabled{cursor:default;opacity:.6;}.ma-row-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550;}.ma-row.is-selected .ma-row-name{color:var(--ma-accent-ink);font-weight:650;}.ma-row-grow{flex:1 1 auto;}.ma-tag{flex:0 0 auto;padding:1px 6px;border-radius:5px;line-height:15px;background:var(--ma-bg-subtle);border:1px solid var(--ma-border-soft);color:var(--ma-text-2);font-size:10.5px;font-weight:600;white-space:nowrap;}.ma-tag.is-free{color:var(--ma-ok);border-color:color-mix(in srgb,var(--ma-ok) 32%,transparent);background:color-mix(in srgb,var(--ma-ok) 10%,transparent);}.ma-tag.is-ctx{color:var(--ma-text-3);font-weight:500;}.ma-probe-wrap{flex:0 0 auto;display:inline-flex;align-items:center;padding:5px;}.ma-probe-dot{position:relative;display:block;width:7px;height:7px;border-radius:50%;background:var(--ma-idle);}.ma-probe-dot.is-ok{background:var(--ma-ok);}.ma-probe-dot.is-warn{background:var(--ma-warn);}.ma-probe-dot.is-bad{background:var(--ma-danger);}.ma-probe-dot.is-idle{background:var(--ma-idle);}.ma-probe-dot.is-probing{background:var(--ma-accent);animation:ma-pulse 1s ease-in-out infinite;}.ma-probe-dot.is-probing::after{content:'';position:absolute;inset:-3px;border-radius:50%;border:1.5px solid var(--ma-accent);opacity:0;animation:ma-ripple 1.1s ease-out infinite;}.ma-panel[data-ma-anim='off'] .ma-probe-dot.is-probing::after{animation:none;display:none;}.ma-row-check{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--ma-accent);color:#fff;animation:ma-check-in 180ms cubic-bezier(.3,1.4,.5,1);}.ma-row-check svg path{stroke-dasharray:26;stroke-dashoffset:0;animation:ma-check-draw 220ms ease-out;}.ma-panel[data-ma-anim='off'] .ma-row-check,.ma-panel[data-ma-anim='off'] .ma-row-check svg path{animation:none;}.ma-row-act{flex:0 0 26px;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--ma-text-3);cursor:pointer;transition:background .12s ease,color .12s ease,opacity .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-row-act:hover{background:var(--ma-bg-active);color:var(--ma-text-2);}.ma-row-star{opacity:0;}.ma-row:hover .ma-row-star,.ma-row-star:focus-visible,.ma-row-star.is-on{opacity:1;}.ma-row-star.is-on{color:var(--ma-star);}.ma-row-star.is-on svg{fill:currentColor;animation:ma-star-pop 320ms cubic-bezier(.3,1.5,.5,1);}.ma-panel[data-ma-anim='off'] .ma-row-star.is-on svg{animation:none;}.ma-row-more{opacity:0;margin-right:2px;}.ma-row:hover .ma-row-more,.ma-row-more:focus-visible,.ma-row.is-kb .ma-row-more{opacity:1;}.ma-foot{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:9px 12px 10px;border-top:1px solid var(--ma-border-soft);}.ma-foot-label{flex:0 0 auto;color:var(--ma-text-3);font-size:11.5px;font-weight:600;white-space:nowrap;}.ma-efforts{position:relative;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:var(--ma-bg-subtle);box-shadow:var(--ma-inset-edge,none);--ma-ind-r:8px;}.ma-effort{position:relative;z-index:1;display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--ma-text-2);font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .09s linear,color .09s linear,box-shadow .09s linear,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-effort:hover:not(.is-active):not(:disabled){color:var(--ma-text);background:var(--ma-bg-hover);}.ma-effort:active:not(:disabled){scale:.93;}.ma-effort.is-active{background:var(--ma-raise);color:var(--ma-accent-ink);font-weight:650;box-shadow:var(--ma-raise-shadow);}.ma-efforts[data-ma-ind-ready] .ma-effort.is-active{background:transparent;box-shadow:none;}.ma-effort:disabled{opacity:.55;cursor:default;}.ma-effort:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ma-accent-soft);}.ma-stage-head{flex:0 0 auto;display:flex;align-items:center;gap:8px;min-height:44px;padding:8px 12px 2px 8px;}.ma-stage-back{width:28px;height:28px;}.ma-stage-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:650;color:var(--ma-text);}.ma-stage-hint{flex:0 0 auto;margin-left:auto;padding-left:10px;color:var(--ma-text-3);font-size:11.5px;font-weight:600;white-space:nowrap;}.ma-stage-foot{border-top:1px solid var(--ma-border-soft);}.ma-team-orb{flex:0 0 auto;margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--ma-border-soft);border-radius:50%;background:transparent;color:var(--ma-text-2);cursor:pointer;transform:translate3d(var(--ma-mag-x,0px),var(--ma-mag-y,0px),0);transition:background .12s ease,color .12s ease,border-color .12s ease,transform .28s cubic-bezier(.22,1,.36,1);}.ma-team-orb:hover:not(:disabled){background:var(--ma-bg-hover);color:var(--ma-text);}.ma-team-orb:active:not(:disabled){transform:translate3d(var(--ma-mag-x,0px),var(--ma-mag-y,0px),0) scale(.92);transition-duration:.12s,.12s,.12s,.09s;}.ma-panel[data-ma-anim='off'] .ma-team-orb{transform:none;transition:background .12s ease,color .12s ease,border-color .12s ease;}.ma-team-orb.is-on{background:var(--ma-accent);border-color:transparent;color:#fff;}.ma-team-orb.is-on:hover:not(:disabled){background:color-mix(in srgb,var(--ma-accent) 86%,#000);color:#fff;}.ma-team-orb:disabled{opacity:.5;cursor:default;}.ma-team-orb.is-pending{cursor:progress;}.ma-team-pop{position:fixed;z-index:1300;width:272px;padding:14px 14px 12px;border-radius:14px;background:var(--ma-surface-pop);border:1px solid var(--ma-border);box-shadow:var(--ma-glass-edge),var(--ma-pop-shadow);animation:ma-pop-in 140ms cubic-bezier(.2,.8,.3,1);}.ma-team-pop-title{font-size:14px;font-weight:650;color:var(--ma-text);}.ma-team-pop-text{margin:6px 0 12px;color:var(--ma-text-2);font-size:12.5px;line-height:1.55;}.ma-team-pop-actions{display:flex;justify-content:flex-end;gap:8px;}.ma-pop[data-ma-closing='1'],.ma-rowmenu[data-ma-closing='1'],.ma-team-pop[data-ma-closing='1']{pointer-events:none;animation:ma-pop-out 90ms cubic-bezier(.4,0,.8,.2) forwards;}.ma-rowmenu{position:fixed;z-index:1300;width:184px;padding:5px;border-radius:12px;background:var(--ma-surface-pop);border:1px solid var(--ma-border);box-shadow:var(--ma-glass-edge),var(--ma-pop-shadow);animation:ma-pop-in 120ms cubic-bezier(.2,.8,.3,1);}.ma-rowmenu.is-wide{width:224px;}.ma-menu-title{padding:5px 9px 4px;color:var(--ma-text-3);font-size:11px;font-weight:650;letter-spacing:.02em;}.ma-menu-item{display:flex;align-items:center;gap:9px;width:100%;height:32px;padding:0 9px;border:0;border-radius:8px;background:transparent;color:var(--ma-text);font-size:12.5px;font-weight:500;text-align:left;cursor:pointer;transition:background .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-menu-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.ma-menu-auto{flex:0 0 auto;color:var(--ma-text-3);font-size:10.5px;font-weight:500;}.ma-menu-chev{flex:0 0 auto;color:var(--ma-text-3);transform:rotate(-90deg);}.ma-menu-item:hover{background:var(--ma-bg-hover);}.ma-menu-item.is-active{color:var(--ma-accent-ink);font-weight:650;}.ma-menu-item.is-active .ma-menu-auto{color:var(--ma-accent-ink);}.ma-menu-item.is-danger{color:var(--ma-danger);}.ma-menu-item.ma-menu-back{margin-top:3px;padding-top:0;border-top:1px solid var(--ma-border-soft);border-radius:0 0 8px 8px;height:34px;color:var(--ma-text-2);}.ma-btn{display:inline-flex;align-items:center;justify-content:center;height:28px;padding:0 11px;border:1px solid var(--ma-border);border-radius:8px;background:transparent;color:var(--ma-text);font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .12s ease,border-color .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-btn:hover:not(:disabled){background:var(--ma-bg-hover);}.ma-btn:disabled{opacity:.4;cursor:default;}.ma-btn.is-danger{color:var(--ma-danger);border-color:color-mix(in srgb,var(--ma-danger) 36%,transparent);}.ma-btn.is-danger:hover:not(:disabled){background:var(--ma-danger-soft);}.ma-link-btn{flex:0 0 auto;padding:2px 4px;border:0;border-radius:6px;background:transparent;color:var(--ma-accent-ink);font-size:11.5px;font-weight:600;cursor:pointer;transition:background .12s ease,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-link-btn:hover{background:var(--ma-accent-soft);}.ma-file-input{display:none;}.ma-settings{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;}.ma-settings-head{flex:0 0 auto;display:flex;align-items:center;gap:6px;padding:10px 12px 6px 8px;}.ma-settings-title{font-size:14.5px;font-weight:700;color:var(--ma-text);}.ma-settings-sub{margin-left:auto;color:var(--ma-text-3);font-size:11.5px;white-space:nowrap;}.ma-settings-body{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 16px 18px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--ma-border-strong) transparent;}.ma-set-group-title{margin:14px 2px 2px;color:var(--ma-text-3);font-size:11px;font-weight:700;letter-spacing:.04em;}.ma-set-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 2px;border-bottom:1px solid var(--ma-border-soft);}.ma-set-copy{flex:1 1 auto;min-width:0;}.ma-set-label{font-size:13px;font-weight:600;color:var(--ma-text);}.ma-set-hint{margin-top:2px;font-size:11.5px;line-height:1.5;color:var(--ma-text-3);}.ma-set-control{flex:0 0 auto;display:flex;align-items:center;}.ma-set-block{display:flex;flex-direction:column;gap:8px;padding:9px 2px 12px;border-bottom:1px solid var(--ma-border-soft);}.ma-set-top{display:flex;align-items:center;justify-content:space-between;gap:14px;}.ma-btn-row{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;}.ma-seg{position:relative;display:inline-flex;align-items:center;gap:2px;padding:3px;border-radius:9px;background:var(--ma-bg-subtle);--ma-ind-r:7px;}.ma-seg-btn{position:relative;z-index:1;height:25px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--ma-text-2);font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;transition:background .1s linear,color .1s linear,box-shadow .1s linear,scale 220ms cubic-bezier(.34,1.56,.64,1);}.ma-seg-btn:hover{color:var(--ma-text);}.ma-seg-btn.is-active{background:var(--ma-raise);color:var(--ma-text);font-weight:650;box-shadow:var(--ma-raise-shadow);}.ma-seg[data-ma-ind-ready] .ma-seg-btn.is-active{background:transparent;box-shadow:none;}.ma-seg-btn:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ma-accent-soft);}.ma-switch{position:relative;flex:0 0 auto;width:36px;height:22px;padding:0;border:0;border-radius:999px;background:var(--ma-border-strong);cursor:pointer;transition:background .16s ease;}.ma-switch.is-on{background:var(--ma-toggle-on);}.ma-switch-thumb{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.28);transition:transform .18s cubic-bezier(.3,.7,.4,1);}.ma-switch.is-on .ma-switch-thumb{transform:translateX(14px);}.ma-switch:focus-visible{outline:none;box-shadow:0 0 0 2px var(--ma-accent-soft);}.ma-anim-demo-wrap{display:flex;align-items:flex-end;gap:10px;}.ma-anim-demo{flex:1 1 auto;display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:11px;background:var(--ma-bg-subtle);border:1px solid var(--ma-border-soft);transform-origin:bottom center;}.ma-anim-demo[data-ma-anim='off']{animation:none;}.ma-anim-demo[data-ma-anim='snappy']{animation:ma-snappy 110ms cubic-bezier(.2,.7,.3,1);}.ma-anim-demo[data-ma-anim='bouncy']{animation:ma-bouncy 420ms cubic-bezier(.3,.65,.3,1);}.ma-anim-demo[data-ma-anim='silky']{animation:ma-silky 260ms cubic-bezier(.22,.9,.28,1);}.ma-anim-demo[data-ma-anim='silky'] .ma-anim-demo-row{animation:ma-row-in 240ms cubic-bezier(.22,.9,.28,1) backwards;animation-delay:calc(var(--ma-i,0) * 14ms);}.ma-anim-demo[data-ma-anim='bouncy'] .ma-anim-demo-row{animation:ma-row-bouncy 360ms cubic-bezier(.3,.65,.3,1) backwards;animation-delay:calc(var(--ma-i,0) * 10ms);}.ma-anim-demo-row{display:flex;align-items:center;gap:8px;height:26px;padding:0 8px;border-radius:7px;background:var(--ma-raise);border:1px solid var(--ma-border-soft);color:var(--ma-text);font-size:11.5px;font-weight:550;}.ma-anim-demo-dot{flex:0 0 auto;width:8px;height:8px;border-radius:2.5px;background:var(--ma-accent);}.ma-anim-demo-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}.ma-anim-demo-row .ma-icon{color:var(--ma-accent-ink);}:is(.ma-icon-btn,.ma-btn,.ma-tab,.ma-seg-btn,.ma-effort,.ma-chip-btn,.ma-row-act,.ma-pop-item,.ma-menu-item,.ma-link-btn,.ma-search-clear,.ma-stage-back):not(:disabled):active{scale:.93;}.ma-panel[data-ma-anim='off']:is(.ma-icon-btn,.ma-btn,.ma-tab,.ma-seg-btn,.ma-effort,.ma-chip-btn,.ma-row-act,.ma-pop-item,.ma-menu-item,.ma-link-btn,.ma-search-clear,.ma-stage-back):not(:disabled):active{scale:none;}.ma-layer[data-ma-fx-origin='0'] .ma-pop{transform-origin:100% 0%;}.ma-panel[data-ma-fx-stagger='0'] .ma-section-title,.ma-panel[data-ma-fx-stagger='0'] .ma-row,.ma-panel[data-ma-fx-stagger='0'] .ma-anim-demo-row{animation:none;}.ma-panel[data-ma-fx-dip='0'] .ma-view-dip{animation:none;}.ma-panel[data-ma-fx-micro='0'] .ma-row-check,.ma-panel[data-ma-fx-micro='0'] .ma-row-check svg path,.ma-panel[data-ma-fx-micro='0'] .ma-row-star.is-on svg,.ma-panel[data-ma-fx-micro='0'] .ma-probe-dot.is-probing::after{animation:none;}.ma-panel[data-ma-fx-micro='0'] .ma-probe-dot.is-probing::after{display:none;}.ma-layer[data-ma-fx-press='0']:is(.ma-icon-btn,.ma-btn,.ma-tab,.ma-seg-btn,.ma-effort,.ma-chip-btn,.ma-row-act,.ma-pop-item,.ma-menu-item,.ma-link-btn,.ma-search-clear,.ma-stage-back):not(:disabled):active{scale:none;}.ma-layer[data-ma-fx-press='0'] .ma-team-orb:active:not(:disabled){transform:translate3d(var(--ma-mag-x,0px),var(--ma-mag-y,0px),0);}@media (prefers-reduced-motion:reduce){.ma-panel,.ma-panel .ma-row,.ma-panel .ma-section-title,.ma-anim-demo,.ma-anim-demo-row,.ma-toast,.ma-pop,.ma-team-pop,.ma-rowmenu,.ma-row,.ma-row-act,.ma-effort,.ma-tab,.ma-seg-btn,.ma-switch-thumb,.ma-chevron,.ma-chev,.ma-trigger,.ma-view-dip,.ma-indicator,.ma-glint,.ma-row-check,.ma-row-check svg path,.ma-row-star svg,.ma-team-orb,.ma-probe-dot,.ma-probe-dot::after,.ma-btn,.ma-icon-btn,.ma-chip-btn,.ma-pop-item,.ma-menu-item,.ma-link-btn,.ma-search-clear,.ma-stage-back{animation:none !important;transition:none !important;scale:none !important;}.ma-team-orb{transform:none !important;}.ma-probe-dot.is-probing::after{display:none;}}"
 
-.dsmc-refresh{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));cursor:pointer;transition:background .16s ease,color .16s ease,transform .3s cubic-bezier(.2,.8,.2,1);}
-.dsmc-refresh:hover:not(:disabled){background:rgba(255,255,255,.6);color:var(--dsw-alias-state-business-primary,#0A84FF);transform:rotate(40deg);}
-.dsmc-refresh:active:not(:disabled){transform:scale(.9);}
-.dsmc-refresh.is-spinning{opacity:.7;cursor:wait;}
-.dsmc-refresh.is-spinning svg{animation:dsmc-spin .8s linear infinite;}
-.dsmc-dataline{display:flex;align-items:center;gap:6px;margin:0 3px 7px;min-width:0;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-dataline-dot{flex:0 0 6px;width:6px;height:6px;border-radius:50%;background:rgba(120,120,128,.55);}
-.dsmc-dataline-dot.is-live{background:#34c759;box-shadow:0 0 5px rgba(52,199,89,.6);}
-.dsmc-dataline-dot.is-error{background:#ff9f0a;box-shadow:0 0 5px rgba(255,159,10,.55);}
-.dsmc-dataline-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-toolbar{display:flex;align-items:center;gap:6px;margin:0 2px 7px;}
-.dsmc-toolbar .dsmc-advisor-entry{flex:1;width:auto;min-width:0;margin:0;}
-.dsmc-compare-entry{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 12px;border:.5px solid rgba(15,23,42,.1);border-radius:12px;background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.55));color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;font-size:12px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 3px 9px -4px rgba(15,23,42,.18);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease,color .16s ease;}
-.dsmc-compare-entry:hover{color:var(--dsw-alias-state-business-primary,#0A84FF);transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 18px -8px rgba(10,132,255,.4);}
-.dsmc-compare-entry:active{transform:scale(.96);}
-.dsmc-row-sub-line{display:flex;align-items:center;gap:6px;min-width:0;}
-.dsmc-row-sub-line .dsmc-row-sub{flex:1 1 auto;min-width:0;}
-.dsmc-score-pill.is-inline{height:18px;padding:0 6px;gap:3px;border-radius:999px;}
-.dsmc-score-pill.is-inline.is-na{align-items:center;height:18px;padding:0 6px;font-size:10px;}
-.dsmc-score-pill.is-inline .dsmc-score-num{font-size:10.5px;line-height:18px;font-weight:700;}
-.dsmc-score-pill.is-inline .dsmc-score-rank{font-size:9px;font-weight:650;}
-.dsmc-score-pill.is-inline .dsmc-score-est-tag{font-size:8.5px;font-weight:600;}
-.dsmc-row:hover .dsmc-score-pill.is-inline{transform:none;}
-.dsmc-folder-tip{margin:2px 4px 8px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-folders{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;padding:1px 2px 4px 0;}
-.dsmc-folder-card{display:flex;align-items:center;gap:9px;min-width:0;min-height:52px;padding:9px 10px;border:.5px solid rgba(15,23,42,.08);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.72),rgba(255,255,255,.42));color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;text-align:left;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 3px 10px -6px rgba(15,23,42,.2);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease,border-color .18s ease,background .18s ease;}
-.dsmc-folder-card:hover{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 30%,transparent);background:linear-gradient(180deg,#fff,rgba(255,255,255,.7));transform:translateY(-1px);box-shadow:inset 0 1px 0 #fff,0 10px 20px -10px rgba(10,132,255,.38);}
-.dsmc-folder-card:active{transform:scale(.98);}
-.dsmc-folder-icon{display:inline-flex;align-items:center;justify-content:center;flex:0 0 32px;width:32px;height:32px;}
-.dsmc-folder-icon .dsmc-company-mark{transition:transform .26s cubic-bezier(.2,.8,.2,1),box-shadow .24s ease;}
-.dsmc-folder-card:hover .dsmc-company-mark{transform:scale(1.07) rotate(-3deg);}
-.dsmc-folder-copy{display:flex;flex:1 1 auto;flex-direction:column;gap:2px;min-width:0;}
-.dsmc-folder-name{font-size:12.5px;font-weight:700;line-height:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-folder-sub{font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-folder-count{flex:0 0 auto;padding:2px 7px;border-radius:999px;background:rgba(120,120,128,.1);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.65));font-size:10px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap;}
-.dsmc-folder-head{display:flex;align-items:center;gap:8px;margin:0 2px 7px;padding:0 2px 7px;border-bottom:.5px solid rgba(15,23,42,.07);}
-.dsmc-folder-back{display:inline-flex;align-items:center;gap:3px;height:26px;padding:0 8px 0 6px;border:0;border-radius:8px;background:rgba(120,120,128,.1);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:11px;font-weight:650;cursor:pointer;transition:background .16s ease,color .16s ease,transform .18s cubic-bezier(.2,.8,.2,1);}
-.dsmc-folder-back:hover{background:rgba(10,132,255,.12);color:#0a7cf5;}
-.dsmc-folder-back:active{transform:scale(.96);}
-.dsmc-folder-crumb-name{flex:1;min-width:0;font-size:13px;font-weight:700;color:var(--dsw-alias-label-primary,#1d1d1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-folder-crumb-path{display:flex;flex:1;align-items:center;gap:5px;min-width:0;}
-.dsmc-folder-crumb-path .dsmc-folder-crumb-name{flex:0 1 auto;}
-.dsmc-folder-crumb-parent{flex:0 1 auto;min-width:0;max-width:46%;padding:2px 5px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.62));font-family:inherit;font-size:12px;font-weight:600;line-height:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;transition:background .16s ease,color .16s ease;}
-.dsmc-folder-crumb-parent:hover{background:rgba(10,132,255,.1);color:#0a7cf5;}
-.dsmc-folder-crumb-sep{flex:0 0 auto;font-size:12px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.38));}
-.dsmc-folder-crumb-count{flex:0 0 auto;font-size:10.5px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-variant-numeric:tabular-nums;}
-.dsmc-group-title.is-est{color:rgba(120,120,128,.7);font-style:italic;letter-spacing:.03em;}
-.dsmc-score-pill{flex:0 0 auto;display:inline-flex;align-items:baseline;gap:3px;height:24px;padding:0 8px;border-radius:999px;font-variant-numeric:tabular-nums;white-space:nowrap;transition:transform .2s ease;}
-.dsmc-row:hover .dsmc-score-pill{transform:scale(1.04);}
-.dsmc-score-pill.is-measured{background:linear-gradient(180deg,rgba(10,132,255,.16),rgba(10,132,255,.08));color:#0a6fe0;box-shadow:inset 0 0 0 .5px rgba(10,132,255,.22),inset 0 1px 0 rgba(255,255,255,.55);}
-.dsmc-score-num{font-size:12.5px;font-weight:750;line-height:22px;letter-spacing:-.01em;}
-.dsmc-score-rank{font-size:9.5px;font-weight:650;opacity:.7;}
-.dsmc-score-pill.is-est{background:rgba(120,120,128,.1);color:rgba(60,60,67,.6);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.08);font-style:italic;opacity:.88;}
-.dsmc-score-pill.is-est .dsmc-score-num{font-weight:600;}
-.dsmc-score-est-tag{font-size:9px;font-style:normal;font-weight:600;opacity:.75;}
-.dsmc-score-pill.is-na{align-items:center;height:22px;padding:0 7px;background:rgba(120,120,128,.08);color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:10.5px;font-weight:600;}
-.dsmc-cmp-toggle{flex:0 0 24px;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:.5px solid transparent;border-radius:7px;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.32));cursor:pointer;opacity:.55;transition:opacity .16s ease,background .16s ease,color .16s ease,transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease;}
-.dsmc-row:hover .dsmc-cmp-toggle,.dsmc-cmp-toggle.is-on,.dsmc-cmp-toggle:focus-visible{opacity:1;}
-.dsmc-cmp-toggle:hover:not(:disabled){background:rgba(255,255,255,.7);color:var(--dsw-alias-state-business-primary,#0A84FF);transform:scale(1.12);box-shadow:0 2px 8px -2px rgba(15,23,42,.18);}
-.dsmc-cmp-toggle:active:not(:disabled){transform:scale(.9);}
-.dsmc-cmp-toggle.is-on{color:var(--dsw-alias-state-business-primary,#0A84FF);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 14%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 26%,transparent);}
-.dsmc-cmp-toggle:disabled{opacity:.22;cursor:default;}
-.dsmc-row.is-compared{box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 20%,transparent);}
-.dsmc-detail-top-right{display:flex;align-items:center;gap:6px;}
-.dsmc-cmp-btn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border:.5px solid rgba(15,23,42,.1);border-radius:999px;background:rgba(255,255,255,.55);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:11.5px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 2px 6px -2px rgba(15,23,42,.1);transition:background .16s ease,color .16s ease,transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease;}
-.dsmc-cmp-btn:hover:not(:disabled){background:#fff;color:var(--dsw-alias-label-primary,#1d1d1f);transform:translateY(-1px);}
-.dsmc-cmp-btn:active:not(:disabled){transform:scale(.96);}
-.dsmc-cmp-btn.is-on{border-color:transparent;background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 5px 12px -6px rgba(10,132,255,.6);}
-.dsmc-cmp-btn:disabled{opacity:.45;cursor:default;}
-.dsmc-scorecard{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px 14px;margin-bottom:14px;padding:13px 15px 10px;border-radius:16px;background:linear-gradient(180deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 11%,rgba(255,255,255,.6)),rgba(255,255,255,.36));box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 22%,transparent),inset 0 1px 0 rgba(255,255,255,.7);}
-.dsmc-scorecard.is-est{background:linear-gradient(180deg,rgba(142,142,147,.14),rgba(255,255,255,.3));box-shadow:inset 0 0 0 .5px rgba(120,120,128,.2),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-scorecard.is-na{background:rgba(120,120,128,.08);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.07);}
-.dsmc-scorecard-main{display:flex;flex:0 0 auto;align-items:baseline;gap:4px;min-width:118px;}
-.dsmc-scorecard-big{font-size:38px;line-height:42px;font-weight:760;letter-spacing:-.03em;color:#0a6fe0;font-variant-numeric:tabular-nums;}
-.dsmc-scorecard.is-est .dsmc-scorecard-big{color:rgba(60,60,67,.55);font-style:italic;font-weight:650;}
-.dsmc-scorecard-big.is-text{font-size:20px;line-height:30px;font-style:normal;font-weight:700;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-scorecard-max{font-size:12px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-score-tag{display:inline-flex;align-items:center;height:19px;padding:0 7px;border-radius:999px;font-size:10px;font-weight:700;}
-.dsmc-score-tag.is-measured{background:linear-gradient(180deg,#33a2ff,#0a84ff);color:#fff;box-shadow:0 2px 6px -1px rgba(10,132,255,.45);}
-.dsmc-score-tag.is-est{background:rgba(120,120,128,.18);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.65));font-style:italic;}
-.dsmc-scorecard-meta{display:flex;flex:1;flex-direction:column;gap:3px;min-width:200px;}
-.dsmc-scorecard-rankline{display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
-.dsmc-scorecard-rank{font-size:13px;font-weight:700;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-scorecard-rank.is-est{color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-style:italic;font-weight:600;}
-.dsmc-scorecard-total{font-size:11px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-scorecard-line{font-size:11.5px;line-height:16px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));}
-.dsmc-score-delta.is-up{color:#1c8a3e;font-weight:650;}
-.dsmc-score-delta.is-down{color:#c2502a;font-weight:650;}
-.dsmc-score-delta.is-current{color:var(--dsw-alias-state-business-primary,#0A84FF);font-weight:650;}
-.dsmc-scorecard-note{flex:1 0 100%;padding-top:7px;border-top:.5px solid rgba(15,23,42,.07);font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-breakdown{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:14px;background:color-mix(in srgb,#fff 42%,transparent);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-bd-row{display:grid;grid-template-columns:84px 76px minmax(80px,1fr) 60px 32px;align-items:center;gap:8px;min-height:27px;}
-.dsmc-bd-row.is-head{min-height:19px;font-size:9.5px;font-weight:700;letter-spacing:.05em;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));}
-.dsmc-bd-name{font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-primary,#1d1d1f);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-.dsmc-bd-row.is-head .dsmc-bd-name,.dsmc-bd-row.is-head .dsmc-bd-value,.dsmc-bd-row.is-head .dsmc-bd-rank,.dsmc-bd-row.is-head .dsmc-bd-weight{font-size:9.5px;font-weight:700;color:var(--dsw-alias-label-caption,rgba(60,60,67,.42));}
-.dsmc-bd-value{font-size:11.5px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1d1d1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-bd-track{display:block;height:6px;border-radius:999px;background:rgba(15,23,42,.08);overflow:hidden;}
-.dsmc-bd-fill{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#34a1ff,#0a84ff);box-shadow:0 0 8px rgba(10,132,255,.35);transition:width .45s cubic-bezier(.2,.8,.2,1);}
-.dsmc-bd-fill.is-missing{background:repeating-linear-gradient(90deg,rgba(120,120,128,.32) 0 4px,transparent 4px 8px);box-shadow:none;}
-.dsmc-bd-rank,.dsmc-bd-weight{font-size:10.5px;font-variant-numeric:tabular-nums;text-align:right;color:var(--dsw-alias-label-caption,rgba(60,60,67,.55));white-space:nowrap;}
-.dsmc-bd-row.is-missing .dsmc-bd-name,.dsmc-bd-row.is-missing .dsmc-bd-value{color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-weight:500;}
-.dsmc-facts-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
-.dsmc-fact{display:flex;flex-direction:column;gap:2px;padding:9px 11px;border-radius:12px;background:color-mix(in srgb,#fff 42%,transparent);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.06),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-fact-key{font-size:10.5px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-fact-val{font-size:13.5px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-fact-sub{font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-mod-block{margin-bottom:9px;}
-.dsmc-mod-head{display:flex;align-items:baseline;gap:7px;margin-bottom:5px;min-width:0;}
-.dsmc-mod-title{flex:0 0 auto;font-size:12px;font-weight:700;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-mod-desc{min-width:0;font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-mod-chips{display:flex;flex-wrap:wrap;gap:5px;}
-.dsmc-mod-chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 8px;border-radius:8px;font-size:11px;font-weight:600;box-shadow:inset 0 0 0 .5px rgba(15,23,42,.07),inset 0 1px 0 rgba(255,255,255,.5);}
-.dsmc-mod-chip.is-on{background:linear-gradient(180deg,rgba(52,199,89,.16),rgba(52,199,89,.07));color:#1c8a3e;}
-.dsmc-mod-chip.is-off{background:rgba(120,120,128,.08);color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-mod-chip.is-unknown{background:rgba(255,159,10,.12);color:#a16207;}
-.dsmc-mod-chip-state{font-weight:500;opacity:.85;}
-.dsmc-mod-channel{margin-left:2px;padding:0 4px;border-radius:5px;font-size:9.5px;font-weight:650;line-height:15px;}
-.dsmc-mod-channel.is-yes{background:rgba(10,132,255,.14);color:#0a6fe0;}
-.dsmc-mod-channel.is-no{background:rgba(120,120,128,.12);color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-mod-source{margin-top:5px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.62));}
-.dsmc-family-peers{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:9px;}
-.dsmc-family-label{font-size:10.5px;font-weight:600;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));}
-.dsmc-family-peer{padding:2px 8px;border-radius:999px;background:rgba(120,120,128,.09);font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));}
-.dsmc-menu.is-compare{width:min(720px,calc(100vw - 24px))!important;padding:0;}
-.dsmc-compare{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;padding:14px 16px 14px;animation:dsmc-detail-in .26s cubic-bezier(.2,.8,.2,1);}
-.dsmc-compare::-webkit-scrollbar{width:8px;}
-.dsmc-compare::-webkit-scrollbar-thumb{border:3px solid transparent;border-radius:8px;background-clip:padding-box;background:rgba(60,60,67,.18);}
-.dsmc-compare-head{padding:0 2px 9px;}
-.dsmc-compare-title{font-size:17px;line-height:23px;font-weight:700;letter-spacing:-.02em;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-compare-sub{margin-top:3px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-compare-scroll{overflow-x:auto;border-radius:14px;background:color-mix(in srgb,#fff 42%,transparent);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.07),inset 0 1px 0 rgba(255,255,255,.6);}
-.dsmc-cmp-grid{min-width:100%;}
-.dsmc-cmp-row{display:grid;grid-template-columns:92px repeat(var(--dsmc-cols,2),minmax(0,1fr));align-items:stretch;border-top:.5px solid rgba(15,23,42,.06);}
-.dsmc-cmp-row.is-head{border-top:0;background:linear-gradient(180deg,rgba(255,255,255,.5),rgba(255,255,255,.22));}
-.dsmc-cmp-label{display:flex;align-items:center;padding:8px 10px;font-size:10.5px;font-weight:650;letter-spacing:.02em;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-cmp-col-head{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;padding:10px 10px 9px;border-left:.5px solid rgba(15,23,42,.05);}
-.dsmc-cmp-head-top{display:flex;align-items:center;justify-content:space-between;width:100%;}
-.dsmc-cmp-remove{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.4));cursor:pointer;transition:background .14s ease,color .14s ease,transform .18s cubic-bezier(.2,.8,.2,1);}
-.dsmc-cmp-remove:hover{background:rgba(255,59,48,.12);color:#ff3b30;transform:scale(1.1);}
-.dsmc-cmp-name{max-width:100%;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;font-size:12.5px;font-weight:700;line-height:17px;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:color .14s ease;}
-.dsmc-cmp-name:hover{color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-cmp-platform{font-size:10.5px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-cmp-cell{display:flex;flex-direction:column;justify-content:center;gap:1px;min-width:0;padding:8px 10px;border-left:.5px solid rgba(15,23,42,.05);}
-.dsmc-cmp-main{font-size:12px;font-weight:650;line-height:17px;color:var(--dsw-alias-label-primary,#1d1d1f);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
-.dsmc-cmp-main.is-est{color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));font-style:italic;font-weight:600;}
-.dsmc-cmp-sub{font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));overflow-wrap:anywhere;}
-.dsmc-cmp-cell.is-best{background:linear-gradient(180deg,rgba(52,199,89,.16),rgba(52,199,89,.07));box-shadow:inset 0 0 0 .5px rgba(52,199,89,.22);}
-.dsmc-cmp-cell.is-best .dsmc-cmp-main{color:#178a3c;}
-.dsmc-compare-foot{margin-top:9px;padding:0 2px;font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-advisor-est{margin:4px 0 10px;padding:9px 10px;border-radius:14px;background:rgba(120,120,128,.07);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.06);}
-.dsmc-advisor-est-title{margin-bottom:4px;font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));}
-.dsmc-est-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:4px 0;}
-.dsmc-est-name{padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;font-size:12px;font-weight:650;cursor:pointer;transition:color .14s ease;}
-.dsmc-est-name:hover{color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-est-score{font-size:10.5px;font-style:italic;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dsmc-est-reason{flex:1 0 100%;font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.46));}
-.dsmc-pick-score{display:inline-flex;flex:0 0 auto;flex-direction:column;align-items:flex-end;min-width:42px;}
-.dsmc-pick-score b{font-size:14px;font-weight:750;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-pick-score i{font-size:9.5px;font-style:normal;opacity:.65;}
-.dsmc-pick-score.is-est b{font-style:italic;font-weight:600;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.6));}
-.dsmc-pick-warn{flex:0 0 auto;padding:1px 6px;border-radius:999px;background:rgba(255,159,10,.14);color:#a16207;font-size:9.5px;font-weight:700;line-height:15px;}
-body[data-ds-dark-theme] .dsmc-refresh:hover:not(:disabled){background:rgba(255,255,255,.1);}
-body[data-ds-dark-theme] .dsmc-compare-entry,body[data-ds-dark-theme] .dsmc-cmp-btn{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.08);color:rgba(235,235,245,.8);}
-body[data-ds-dark-theme] .dsmc-compare-entry:hover,body[data-ds-dark-theme] .dsmc-cmp-btn:hover:not(:disabled){background:rgba(255,255,255,.13);color:#fff;}
-body[data-ds-dark-theme] .dsmc-folder-tip{color:rgba(235,235,245,.5);}
-body[data-ds-dark-theme] .dsmc-folder-card{background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.05));border-color:rgba(255,255,255,.1);color:var(--dsw-alias-label-primary,#f5f5f7);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 4px 12px -8px rgba(0,0,0,.6);}
-body[data-ds-dark-theme] .dsmc-folder-card:hover{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.08));border-color:rgba(64,156,255,.4);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 10px 22px -12px rgba(64,156,255,.5);}
-body[data-ds-dark-theme] .dsmc-folder-sub{color:rgba(235,235,245,.5);}
-body[data-ds-dark-theme] .dsmc-folder-count{background:rgba(255,255,255,.09);color:rgba(235,235,245,.68);}
-body[data-ds-dark-theme] .dsmc-folder-head{border-bottom-color:rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-folder-back{background:rgba(255,255,255,.09);color:rgba(235,235,245,.78);}
-body[data-ds-dark-theme] .dsmc-folder-back:hover{background:rgba(64,156,255,.22);color:#8cc3ff;}
-body[data-ds-dark-theme] .dsmc-folder-crumb-name{color:var(--dsw-alias-label-primary,#f5f5f7);}
-body[data-ds-dark-theme] .dsmc-folder-crumb-parent{color:rgba(235,235,245,.64);}
-body[data-ds-dark-theme] .dsmc-folder-crumb-parent:hover{background:rgba(64,156,255,.2);color:#8cc3ff;}
-body[data-ds-dark-theme] .dsmc-folder-crumb-sep{color:rgba(235,235,245,.36);}
-body[data-ds-dark-theme] .dsmc-folder-crumb-count{color:rgba(235,235,245,.5);}
-body[data-ds-dark-theme] .dsmc-score-pill.is-measured{background:linear-gradient(180deg,rgba(10,132,255,.32),rgba(10,132,255,.18));color:#8cc3ff;box-shadow:inset 0 0 0 .5px rgba(64,156,255,.35),inset 0 1px 0 rgba(255,255,255,.1);}
-body[data-ds-dark-theme] .dsmc-score-pill.is-est{background:rgba(255,255,255,.08);color:rgba(235,235,245,.55);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-score-pill.is-na{background:rgba(255,255,255,.07);color:rgba(235,235,245,.45);}
-body[data-ds-dark-theme] .dsmc-cmp-toggle:hover:not(:disabled){background:rgba(255,255,255,.12);}
-body[data-ds-dark-theme] .dsmc-cmp-toggle.is-on{background:rgba(64,156,255,.2);border-color:rgba(64,156,255,.35);color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-scorecard{background:linear-gradient(180deg,rgba(10,132,255,.2),rgba(10,132,255,.09));box-shadow:inset 0 0 0 .5px rgba(64,156,255,.28),inset 0 1px 0 rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-scorecard.is-est{background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.04));box-shadow:inset 0 0 0 .5px rgba(255,255,255,.09),inset 0 1px 0 rgba(255,255,255,.05);}
-body[data-ds-dark-theme] .dsmc-scorecard.is-na{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-scorecard-big{color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-scorecard.is-est .dsmc-scorecard-big{color:rgba(235,235,245,.55);}
-body[data-ds-dark-theme] .dsmc-scorecard-big.is-text,body[data-ds-dark-theme] .dsmc-scorecard-rank,body[data-ds-dark-theme] .dsmc-fact-val{color:var(--dsw-alias-label-primary,#f5f5f7);}
-body[data-ds-dark-theme] .dsmc-scorecard-line,body[data-ds-dark-theme] .dsmc-scorecard-total,body[data-ds-dark-theme] .dsmc-scorecard-note,body[data-ds-dark-theme] .dsmc-off-note{color:rgba(235,235,245,.6);}
-body[data-ds-dark-theme] .dsmc-score-delta.is-up{color:#6fe696;}
-body[data-ds-dark-theme] .dsmc-score-delta.is-down{color:#ff9f7a;}
-body[data-ds-dark-theme] .dsmc-breakdown,body[data-ds-dark-theme] .dsmc-fact,body[data-ds-dark-theme] .dsmc-compare-scroll{background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07),inset 0 1px 0 rgba(255,255,255,.05);}
-body[data-ds-dark-theme] .dsmc-bd-name,body[data-ds-dark-theme] .dsmc-bd-value,body[data-ds-dark-theme] .dsmc-cmp-main,body[data-ds-dark-theme] .dsmc-cmp-name,body[data-ds-dark-theme] .dsmc-est-name{color:var(--dsw-alias-label-primary,#f5f5f7);}
-body[data-ds-dark-theme] .dsmc-bd-track{background:rgba(255,255,255,.1);}
-body[data-ds-dark-theme] .dsmc-mod-chip.is-on{background:linear-gradient(180deg,rgba(52,199,89,.24),rgba(52,199,89,.12));color:#6fe696;}
-body[data-ds-dark-theme] .dsmc-mod-chip.is-off{background:rgba(255,255,255,.07);color:rgba(235,235,245,.5);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-mod-chip.is-unknown{background:rgba(255,159,10,.16);color:#ffb84d;}
-body[data-ds-dark-theme] .dsmc-family-peer,body[data-ds-dark-theme] .dsmc-advisor-est{background:rgba(255,255,255,.06);}
-body[data-ds-dark-theme] .dsmc-cmp-row{border-top-color:rgba(255,255,255,.06);}
-body[data-ds-dark-theme] .dsmc-cmp-row.is-head{background:rgba(255,255,255,.04);}
-body[data-ds-dark-theme] .dsmc-cmp-col-head,body[data-ds-dark-theme] .dsmc-cmp-cell{border-left-color:rgba(255,255,255,.05);}
-body[data-ds-dark-theme] .dsmc-cmp-cell.is-best{background:linear-gradient(180deg,rgba(52,199,89,.22),rgba(52,199,89,.1));box-shadow:inset 0 0 0 .5px rgba(94,224,138,.3);}
-body[data-ds-dark-theme] .dsmc-cmp-cell.is-best .dsmc-cmp-main{color:#6fe696;}
-body[data-ds-dark-theme] .dsmc-pick-score b{color:var(--dsw-alias-label-primary,#f5f5f7);}
-body[data-ds-dark-theme] .dsmc-pick-warn{background:rgba(255,159,10,.18);color:#ffb84d;}
-.dsmc-menu>.dsmc-search,.dsmc-menu>.dsmc-filters,.dsmc-menu>.dsmc-dataline,.dsmc-menu>.dsmc-toolbar,.dsmc-menu>.dsmc-footer,.dsmc-menu>.dsmc-compare-tray,.dsmc-menu>.dsmc-shortcuts,.dsmc-menu>.dsmc-error{flex:0 0 auto;}
-.dsmc-filters{display:flex;align-items:center;gap:4px;margin:-2px 2px 8px;overflow-x:auto;scrollbar-width:none;}
-.dsmc-filters::-webkit-scrollbar{display:none;}
-.dsmc-filter-chip{flex:0 0 auto;height:22px;padding:0 9px;border:.5px solid rgba(15,23,42,.07);border-radius:999px;background:rgba(255,255,255,.4);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.65));font-family:inherit;font-size:10.5px;font-weight:600;line-height:21px;cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease,transform .18s cubic-bezier(.2,.8,.2,1),box-shadow .18s ease;}
-.dsmc-filter-chip:hover{background:rgba(255,255,255,.74);color:var(--dsw-alias-label-primary,#1d1d1f);transform:translateY(-.5px);}
-.dsmc-filter-chip:active{transform:scale(.96);}
-.dsmc-filter-chip.is-active{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 30%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 14%,#fff);color:#0a6fe0;font-weight:700;box-shadow:inset 0 1px 0 rgba(255,255,255,.7),0 3px 9px -6px rgba(10,132,255,.45);}
-.dsmc-filter-clear{flex:0 0 auto;height:22px;padding:0 6px;border:0;border-radius:999px;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-family:inherit;font-size:10.5px;font-weight:600;cursor:pointer;}
-.dsmc-filter-clear:hover{color:#ff3b30;background:rgba(255,59,48,.08);}
-.dsmc-scope-toggle{display:inline-flex;flex:0 0 auto;gap:2px;padding:2px;border-radius:8px;background:rgba(120,120,128,.1);}
-.dsmc-scope-btn{height:21px;padding:0 7px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));font-family:inherit;font-size:10px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .16s ease,color .16s ease,box-shadow .16s ease;}
-.dsmc-scope-btn:hover:not(.is-active){color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-scope-btn.is-active{background:linear-gradient(180deg,#fff,rgba(255,255,255,.86));color:var(--dsw-alias-state-business-primary,#0A84FF);font-weight:700;box-shadow:0 1px 3px rgba(15,23,42,.12),inset 0 1px 0 #fff;}
-@keyframes dsmc-pane-in{from{opacity:0;transform:translateY(5px) scale(.992)}to{opacity:1;transform:none}}
-.dsmc-folder-pane{animation:dsmc-pane-in .24s cubic-bezier(.2,.8,.2,1);}
-.dsmc-row.is-kb{background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.5));box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 42%,transparent),inset 0 1px 0 rgba(255,255,255,.85),0 8px 20px -10px rgba(15,23,42,.2);}
-.dsmc-row.is-kb::before{opacity:1;transform:scaleY(1);}
-.dsmc-folder-card.is-kb{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 45%,transparent);background:linear-gradient(180deg,#fff,rgba(255,255,255,.72));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 26%,transparent),inset 0 1px 0 #fff,0 10px 20px -10px rgba(10,132,255,.34);}
-.dsmc-compare-tray{display:flex;align-items:center;gap:8px;margin:8px 2px 0;padding:7px 8px;border:.5px solid rgba(15,23,42,.08);border-radius:14px;background:linear-gradient(180deg,rgba(255,255,255,.7),rgba(255,255,255,.42));box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 8px 20px -14px rgba(15,23,42,.35);}
-.dsmc-tray-chips{display:flex;flex:1;flex-wrap:nowrap;gap:5px;min-width:0;overflow-x:auto;scrollbar-width:none;}
-.dsmc-tray-chips::-webkit-scrollbar{display:none;}
-.dsmc-tray-chip{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;max-width:190px;height:26px;padding:0 4px 0 6px;border-radius:9px;background:rgba(120,120,128,.09);color:var(--dsw-alias-label-primary,#1d1d1f);font-size:11px;font-weight:600;}
-.dsmc-tray-chip-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-tray-chip-x{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:17px;height:17px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.55));cursor:pointer;transition:background .14s ease,color .14s ease,transform .16s ease;}
-.dsmc-tray-chip-x:hover{background:rgba(255,59,48,.14);color:#ff3b30;transform:scale(1.08);}
-.dsmc-tray-actions{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;}
-.dsmc-tray-clear{height:28px;padding:0 8px;border:0;border-radius:9px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.65));font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;transition:background .16s ease,color .16s ease;}
-.dsmc-tray-clear:hover{background:rgba(120,120,128,.1);color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-tray-go{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 10px;border:0;border-radius:9px;background:var(--dsw-alias-state-business-primary,#0A84FF);color:#fff;font-family:inherit;font-size:11px;font-weight:650;cursor:pointer;box-shadow:0 4px 12px -6px rgba(10,132,255,.6);transition:transform .18s ease,opacity .16s ease,box-shadow .18s ease,background .16s ease;}
-.dsmc-tray-go:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 8px 18px -8px rgba(10,132,255,.65);}
-.dsmc-tray-go:active:not(:disabled){transform:scale(.96);}
-.dsmc-tray-go:disabled{opacity:.45;cursor:default;box-shadow:none;}
-.dsmc-shortcuts{display:flex;align-items:center;gap:10px;margin:6px 2px 0;padding:5px 4px 0;border-top:.5px solid rgba(15,23,42,.06);color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:10px;line-height:16px;white-space:nowrap;overflow:hidden;}
-.dsmc-shortcut{display:inline-flex;align-items:center;gap:4px;}
-.dsmc-shortcut kbd{display:inline-flex;align-items:center;height:16px;padding:0 4px;border:.5px solid rgba(15,23,42,.1);border-radius:4px;background:rgba(255,255,255,.48);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.65));font-family:inherit;font-size:9px;font-weight:600;line-height:14px;box-shadow:0 1px 0 rgba(15,23,42,.05);}
-.dsmc-tip{position:fixed;z-index:2147483000;max-width:280px;padding:6px 9px;border:.5px solid rgba(255,255,255,.62);border-radius:9px;background:rgba(36,36,40,.95);color:#fff;font-size:11px;line-height:15px;font-weight:500;letter-spacing:.01em;white-space:normal;text-align:center;pointer-events:none;transform:translateX(-50%);box-shadow:0 10px 26px -8px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.16);animation:dsmc-tip-in .14s ease-out;}
-.dsmc-tip.is-below{transform:translateX(-50%);}
-@keyframes dsmc-tip-in{from{opacity:0}to{opacity:1}}
-body[data-ds-dark-theme] .dsmc-filter-chip{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);color:rgba(235,235,245,.72);}
-body[data-ds-dark-theme] .dsmc-filter-chip:hover{background:rgba(255,255,255,.13);color:#fff;}
-body[data-ds-dark-theme] .dsmc-filter-chip.is-active{background:rgba(64,156,255,.22);border-color:rgba(64,156,255,.42);color:#8cc3ff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 3px 10px -6px rgba(64,156,255,.5);}
-body[data-ds-dark-theme] .dsmc-filter-clear{color:rgba(235,235,245,.55);}
-body[data-ds-dark-theme] .dsmc-scope-toggle{background:rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-scope-btn{color:rgba(235,235,245,.68);}
-body[data-ds-dark-theme] .dsmc-scope-btn.is-active{background:rgba(64,156,255,.24);color:#8cc3ff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12);}
-body[data-ds-dark-theme] .dsmc-row.is-kb{background:linear-gradient(180deg,rgba(255,255,255,.13),rgba(255,255,255,.07));box-shadow:inset 0 0 0 1.5px rgba(64,156,255,.55),inset 0 1px 0 rgba(255,255,255,.12),0 8px 20px -12px rgba(0,0,0,.6);}
-body[data-ds-dark-theme] .dsmc-folder-card.is-kb{background:linear-gradient(180deg,rgba(255,255,255,.17),rgba(255,255,255,.09));border-color:rgba(64,156,255,.5);box-shadow:inset 0 0 0 1px rgba(64,156,255,.35),inset 0 1px 0 rgba(255,255,255,.12),0 10px 22px -12px rgba(64,156,255,.45);}
-body[data-ds-dark-theme] .dsmc-compare-tray{background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.05));border-color:rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 8px 22px -14px rgba(0,0,0,.6);}
-body[data-ds-dark-theme] .dsmc-tray-chip{background:rgba(255,255,255,.09);color:#f5f5f7;}
-body[data-ds-dark-theme] .dsmc-tray-chip-x{color:rgba(235,235,245,.6);}
-body[data-ds-dark-theme] .dsmc-tray-clear{color:rgba(235,235,245,.68);}
-body[data-ds-dark-theme] .dsmc-shortcuts{border-top-color:rgba(255,255,255,.07);color:rgba(235,235,245,.45);}
-body[data-ds-dark-theme] .dsmc-shortcut kbd{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:rgba(235,235,245,.7);box-shadow:none;}
-.dsmc-row-mark{position:relative;display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;}
-.dsmc-probe-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:#b9b9c1;box-shadow:0 0 0 1.5px rgba(255,255,255,.92);transition:background .18s ease,box-shadow .18s ease;}
-.dsmc-row-mark .dsmc-probe-dot{position:absolute;right:-2px;bottom:-1px;width:9px;height:9px;box-shadow:0 0 0 1.5px rgba(255,255,255,.96),0 1px 3px rgba(15,23,42,.25);}
-.dsmc-row-mark.is-available .dsmc-probe-dot,.dsmc-detail-probe.is-ok .dsmc-probe-dot{background:#34c759;box-shadow:0 0 0 1.5px rgba(255,255,255,.95),0 0 7px rgba(52,199,89,.65);}
-.dsmc-row-mark.is-rate_limited .dsmc-probe-dot,.dsmc-row-mark.is-busy .dsmc-probe-dot,.dsmc-detail-probe.is-warn .dsmc-probe-dot{background:#ff9f0a;box-shadow:0 0 0 1.5px rgba(255,255,255,.95),0 0 7px rgba(255,159,10,.55);}
-.dsmc-row-mark.is-timeout .dsmc-probe-dot,.dsmc-row-mark.is-unavailable .dsmc-probe-dot,.dsmc-row-mark.is-auth .dsmc-probe-dot,.dsmc-detail-probe.is-bad .dsmc-probe-dot{background:#ff3b30;box-shadow:0 0 0 1.5px rgba(255,255,255,.95),0 0 7px rgba(255,59,48,.5);}
-.dsmc-row-mark.is-probing .dsmc-probe-dot,.dsmc-detail-probe.is-probing .dsmc-probe-dot{background:#0a84ff;box-shadow:0 0 0 1.5px rgba(255,255,255,.95),0 0 8px rgba(10,132,255,.65);animation:dsmc-probe-pulse 1s ease-in-out infinite;}
-@keyframes dsmc-probe-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.45);opacity:.55}}
-.dsmc-probe-tag{flex:0 0 auto;padding:1px 6px;border-radius:999px;font-size:9.5px;font-weight:700;line-height:15px;letter-spacing:.01em;white-space:nowrap;}
-.dsmc-probe-tag.is-warn{background:rgba(255,159,10,.16);color:#a16207;box-shadow:inset 0 0 0 .5px rgba(255,159,10,.25);}
-.dsmc-probe-tag.is-bad{background:rgba(255,59,48,.12);color:#c7352c;box-shadow:inset 0 0 0 .5px rgba(255,59,48,.2);}
-.dsmc-probe-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:34px;padding:0 11px;border:.5px solid rgba(15,23,42,.1);border-radius:12px;background:linear-gradient(180deg,rgba(255,255,255,.82),rgba(255,255,255,.55));color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;font-size:12px;font-weight:650;white-space:nowrap;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 3px 9px -4px rgba(15,23,42,.18);transition:transform .2s cubic-bezier(.2,.8,.2,1),box-shadow .2s ease,color .16s ease,background .16s ease;}
-.dsmc-probe-btn:hover:not(:disabled){color:#0a7cf5;transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.85),0 8px 18px -8px rgba(10,132,255,.4);}
-.dsmc-probe-btn:active:not(:disabled){transform:scale(.96);}
-.dsmc-probe-btn:disabled{opacity:.45;cursor:default;}
-.dsmc-probe-btn.is-running{color:#0a7cf5;border-color:rgba(10,132,255,.25);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 10%,rgba(255,255,255,.65));min-width:98px;}
-.dsmc-probe-spinner{width:11px;height:11px;border-width:1.5px;}
-.dsmc-detail-probe{display:flex;align-items:center;gap:7px;min-width:0;margin:-2px 0 10px;padding:7px 9px;border-radius:11px;background:rgba(120,120,128,.07);box-shadow:inset 0 0 0 .5px rgba(15,23,42,.06);font-size:11.5px;line-height:16px;}
-.dsmc-detail-probe-copy{display:flex;flex:1;flex-wrap:wrap;align-items:baseline;gap:2px 6px;min-width:0;}
-.dsmc-detail-probe-label{font-weight:700;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-detail-probe.is-ok .dsmc-detail-probe-label{color:#1f9d48;}
-.dsmc-detail-probe.is-warn .dsmc-detail-probe-label{color:#a16207;}
-.dsmc-detail-probe.is-bad .dsmc-detail-probe-label{color:#d92d20;}
-.dsmc-detail-probe-detail{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));}
-.dsmc-detail-probe-sub{flex:0 0 auto;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));font-size:10.5px;}
-.dsmc-probe-test{flex:0 0 auto;height:26px;padding:0 9px;border:.5px solid rgba(10,132,255,.25);border-radius:999px;background:rgba(255,255,255,.65);color:#0a7cf5;font-family:inherit;font-size:10.5px;font-weight:650;white-space:nowrap;cursor:pointer;transition:background .16s ease,transform .18s ease,box-shadow .18s ease;}
-.dsmc-probe-test:hover:not(:disabled){background:#fff;transform:translateY(-1px);box-shadow:0 5px 12px -7px rgba(10,132,255,.5);}
-.dsmc-probe-test:active:not(:disabled){transform:scale(.96);}
-.dsmc-probe-test:disabled{opacity:.55;cursor:wait;}
-.dsmc-folder-count.is-ok{background:rgba(52,199,89,.14);color:#1f8f43;}
-.dsmc-folder-count.is-bad{background:rgba(255,59,48,.11);color:#c7352c;}
-body[data-ds-dark-theme] .dsmc-row-mark .dsmc-probe-dot{box-shadow:0 0 0 1.5px rgba(28,28,32,.95),0 1px 3px rgba(0,0,0,.4);}
-body[data-ds-dark-theme] .dsmc-probe-tag.is-warn{background:rgba(255,159,10,.2);color:#ffb84d;box-shadow:inset 0 0 0 .5px rgba(255,159,10,.32);}
-body[data-ds-dark-theme] .dsmc-probe-tag.is-bad{background:rgba(255,69,58,.2);color:#ff8a80;box-shadow:inset 0 0 0 .5px rgba(255,69,58,.3);}
-body[data-ds-dark-theme] .dsmc-probe-btn{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);color:rgba(235,235,245,.85);box-shadow:inset 0 1px 0 rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-probe-btn:hover:not(:disabled){background:rgba(255,255,255,.13);color:#8cc3ff;}
-body[data-ds-dark-theme] .dsmc-probe-btn.is-running{background:rgba(64,156,255,.2);border-color:rgba(64,156,255,.4);color:#8cc3ff;}
-body[data-ds-dark-theme] .dsmc-detail-probe{background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-detail-probe-label{color:#f5f5f7;}
-body[data-ds-dark-theme] .dsmc-detail-probe.is-ok .dsmc-detail-probe-label{color:#6fe696;}
-body[data-ds-dark-theme] .dsmc-detail-probe.is-warn .dsmc-detail-probe-label{color:#ffb84d;}
-body[data-ds-dark-theme] .dsmc-detail-probe.is-bad .dsmc-detail-probe-label{color:#ff8a80;}
-body[data-ds-dark-theme] .dsmc-detail-probe-detail{color:rgba(235,235,245,.7);}
-body[data-ds-dark-theme] .dsmc-detail-probe-sub{color:rgba(235,235,245,.45);}
-body[data-ds-dark-theme] .dsmc-probe-test{background:rgba(255,255,255,.09);border-color:rgba(64,156,255,.35);color:#8cc3ff;}
-body[data-ds-dark-theme] .dsmc-probe-test:hover:not(:disabled){background:rgba(255,255,255,.15);}
-body[data-ds-dark-theme] .dsmc-folder-count.is-ok{background:rgba(52,199,89,.22);color:#6fe696;}
-body[data-ds-dark-theme] .dsmc-folder-count.is-bad{background:rgba(255,69,58,.2);color:#ff8a80;}
-@media (prefers-reduced-motion:reduce){.dsmc-refresh,.dsmc-compare-entry,.dsmc-folder-card,.dsmc-folder-back,.dsmc-score-pill,.dsmc-cmp-toggle,.dsmc-cmp-btn,.dsmc-cmp-remove,.dsmc-bd-fill,.dsmc-folder-pane,.dsmc-tip,.dsmc-probe-btn,.dsmc-probe-test,.dsmc-probe-dot{animation:none!important;transition:none!important;}}
-/* Usage feel: highlighted purple block in model detail */
-.dsmc-feel-card{position:relative;padding:12px 13px 11px 15px;border-radius:15px;background:linear-gradient(135deg,rgba(139,92,246,.17),rgba(168,85,247,.08) 55%,rgba(139,92,246,.06));box-shadow:inset 0 0 0 .5px rgba(139,92,246,.34),inset 0 1px 0 rgba(255,255,255,.65),0 10px 22px -18px rgba(88,28,135,.55);overflow:hidden;}
-.dsmc-feel-card::before{content:"";position:absolute;left:0;top:11px;bottom:11px;width:3px;border-radius:0 3px 3px 0;background:linear-gradient(180deg,#8b5cf6,#a855f7);}
-.dsmc-feel-head{display:flex;align-items:center;gap:7px;margin-bottom:6px;}
-.dsmc-feel-title{font-size:11px;font-weight:750;letter-spacing:.04em;color:#6d28d9;}
-.dsmc-feel-badge{margin-left:auto;padding:1px 7px;border-radius:999px;background:rgba(139,92,246,.15);color:#6d28d9;font-size:9.5px;font-weight:700;line-height:16px;box-shadow:inset 0 0 0 .5px rgba(139,92,246,.26);white-space:nowrap;}
-.dsmc-feel-text{margin:0;font-size:13px;line-height:20px;font-weight:500;color:#3b1d6b;}
-.dsmc-feel-rows{display:flex;flex-direction:column;gap:5px;margin-top:9px;padding-top:8px;border-top:.5px solid rgba(139,92,246,.2);}
-.dsmc-feel-row{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;line-height:17px;}
-.dsmc-feel-key{flex:0 0 auto;padding:1px 6px;border-radius:6px;font-size:10px;font-weight:700;line-height:16px;white-space:nowrap;}
-.dsmc-feel-key.is-good{background:rgba(52,199,89,.16);color:#1c8a43;}
-.dsmc-feel-key.is-warn{background:rgba(255,159,10,.18);color:#9a5b04;}
-.dsmc-feel-val{min-width:0;color:#4c2a85;}
-.dsmc-feel-source{margin-top:8px;font-size:10px;line-height:14px;color:rgba(88,28,135,.55);}
-body[data-ds-dark-theme] .dsmc-feel-card{background:linear-gradient(135deg,rgba(168,85,247,.24),rgba(139,92,246,.12) 58%,rgba(126,34,206,.1));box-shadow:inset 0 0 0 .5px rgba(192,132,252,.38),inset 0 1px 0 rgba(255,255,255,.08),0 10px 24px -18px rgba(0,0,0,.7);}
-body[data-ds-dark-theme] .dsmc-feel-card::before{background:linear-gradient(180deg,#c084fc,#a855f7);}
-body[data-ds-dark-theme] .dsmc-feel-title,body[data-ds-dark-theme] .dsmc-feel-badge{color:#e9d5ff;}
-body[data-ds-dark-theme] .dsmc-feel-badge{background:rgba(192,132,252,.18);box-shadow:inset 0 0 0 .5px rgba(192,132,252,.32);}
-body[data-ds-dark-theme] .dsmc-feel-text{color:#f3e8ff;}
-body[data-ds-dark-theme] .dsmc-feel-rows{border-top-color:rgba(192,132,252,.22);}
-body[data-ds-dark-theme] .dsmc-feel-key.is-good{background:rgba(52,199,89,.2);color:#7ae59c;}
-body[data-ds-dark-theme] .dsmc-feel-key.is-warn{background:rgba(255,159,10,.2);color:#ffc069;}
-body[data-ds-dark-theme] .dsmc-feel-val{color:#e9d5ff;}
-body[data-ds-dark-theme] .dsmc-feel-source{color:rgba(233,213,255,.5);}
-
-/* Light mode: clearer material layers so the menu stands out from a pale page */
-.dsmc-menu{border-color:rgba(255,255,255,.92);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 84%,#e4eafb 16%);background-image:linear-gradient(155deg,rgba(255,255,255,.78) 0%,rgba(255,255,255,.28) 28%,rgba(255,255,255,0) 54%),radial-gradient(120% 90% at 100% 100%,rgba(79,70,229,.17),rgba(79,70,229,0) 58%),radial-gradient(90% 72% at 0% 0%,rgba(14,165,233,.14),rgba(14,165,233,0) 56%);box-shadow:0 1px 0 rgba(255,255,255,.98) inset,0 -1px 0 rgba(148,163,184,.18) inset,0 0 0 1px rgba(99,102,241,.11),0 2px 5px rgba(15,23,42,.09),0 12px 28px -10px rgba(30,41,59,.26),0 30px 70px -18px rgba(30,41,59,.42),0 46px 110px -42px rgba(79,70,229,.34);-webkit-backdrop-filter:blur(18px) saturate(160%);backdrop-filter:blur(18px) saturate(160%);}
-.dsmc-menu::after{left:8%;right:8%;height:1.5px;background:linear-gradient(90deg,transparent,rgba(255,255,255,.98) 22%,rgba(199,210,254,.9) 50%,rgba(255,255,255,.98) 78%,transparent);}
-.dsmc-search{border-color:rgba(15,23,42,.11);background:linear-gradient(180deg,rgba(255,255,255,.9),rgba(255,255,255,.64));box-shadow:inset 0 1px 2px rgba(15,23,42,.06),0 1px 0 rgba(255,255,255,.9),0 4px 12px -10px rgba(15,23,42,.28);}
-.dsmc-search:focus-within{border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 42%,transparent);background:rgba(255,255,255,.96);box-shadow:inset 0 1px 2px rgba(15,23,42,.04),0 0 0 3px rgba(79,70,229,.14),0 8px 18px -12px rgba(79,70,229,.35);}
-.dsmc-nav-item.is-active{border-color:rgba(255,255,255,.96);background:linear-gradient(180deg,#fff,rgba(238,242,255,.9));box-shadow:0 1px 2px rgba(15,23,42,.1),0 6px 14px -6px rgba(79,70,229,.24),inset 0 1px 0 #fff;}
-.dsmc-row:hover{background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(255,255,255,.58));box-shadow:inset 0 1px 0 rgba(255,255,255,.96),0 8px 20px -10px rgba(30,41,59,.28);}
-.dsmc-folder-card{border-color:rgba(15,23,42,.1);background:linear-gradient(180deg,rgba(255,255,255,.88),rgba(255,255,255,.58));box-shadow:inset 0 1px 0 rgba(255,255,255,.94),0 5px 14px -7px rgba(30,41,59,.26);}
-.dsmc-footer{border-top-color:rgba(15,23,42,.12);}
-.dsmc-shortcuts{border-top-color:rgba(15,23,42,.09);}
-
-/* Footer layout for the reasoning levels and team button */
-.dsmc-footer{display:flex;align-items:center;gap:8px;}
-.dsmc-footer.is-team-only{justify-content:flex-end;}
-.dsmc-footer-label{flex:0 0 auto;white-space:nowrap;}
-.dsmc-dock{gap:8px;}
-
-/* Minimal dock surface: flat fill, no glossy highlights or colored rim */
-.dsmc-menu.is-dock{border-color:rgba(15,23,42,.1);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#f4f5f9) 94%,transparent);background-image:none;box-shadow:0 8px 24px -14px rgba(15,23,42,.22);}
-.dsmc-menu.is-dock::after{display:none;}
-body[data-ds-dark-theme] .dsmc-menu.is-dock{border-color:rgba(255,255,255,.08);background-color:color-mix(in srgb,var(--dsw-alias-bg-module-platform,#1c1c1e) 92%,transparent);background-image:none;box-shadow:0 10px 28px -14px rgba(0,0,0,.55);}
-
-/* Round agent-team button styled to match the classic segmented effort control */
-.dsmc-team-orb{position:relative;display:inline-flex;flex:0 0 30px;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;cursor:pointer;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));background:color-mix(in srgb,rgba(60,60,67,.09) 100%,transparent);box-shadow:inset 0 1px 2px rgba(15,23,42,.08);transition:background .09s ease,color .09s ease,box-shadow .11s ease,transform .08s ease;}
-.dsmc-team-orb:hover:not(:disabled){color:var(--dsw-alias-label-primary,#1d1d1f);background:color-mix(in srgb,rgba(60,60,67,.15) 100%,transparent);}
-.dsmc-team-orb:active:not(:disabled){transform:scale(.92);}
-.dsmc-team-orb:focus-visible{outline:none;box-shadow:0 0 0 2px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);}
-.dsmc-team-orb:disabled{opacity:.55;cursor:default;}
-.dsmc-team-orb.is-on{color:var(--dsw-alias-state-business-primary,#0A84FF);background:linear-gradient(180deg,#fff,rgba(255,255,255,.86));box-shadow:0 1px 2px rgba(15,23,42,.12),0 3px 8px -3px rgba(15,23,42,.14),inset 0 1px 0 #fff;}
-.dsmc-team-orb.is-on:hover:not(:disabled){color:var(--dsw-alias-state-business-primary,#0A84FF);background:linear-gradient(180deg,#fff,rgba(255,255,255,.92));box-shadow:0 1px 2px rgba(15,23,42,.12),0 3px 8px -3px rgba(15,23,42,.16),inset 0 1px 0 #fff;}
-.dsmc-team-orb.is-pending{opacity:.75;cursor:wait;}
-.dsmc-team-orb-spinner{width:14px;height:14px;border-width:1.6px;}
-body[data-ds-dark-theme] .dsmc-team-orb{color:var(--dsw-alias-label-secondary,rgba(235,235,245,.68));background:rgba(0,0,0,.32);box-shadow:inset 0 1px 2px rgba(0,0,0,.5);}
-body[data-ds-dark-theme] .dsmc-team-orb:hover:not(:disabled){color:#fff;background:rgba(255,255,255,.1);}
-body[data-ds-dark-theme] .dsmc-team-orb.is-on{color:#70b4ff;background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.14));box-shadow:0 1px 3px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.16);}
-body[data-ds-dark-theme] .dsmc-team-orb.is-on:hover:not(:disabled){color:#70b4ff;background:linear-gradient(180deg,rgba(255,255,255,.27),rgba(255,255,255,.18));box-shadow:0 1px 3px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.2);}
-
-.dsmc-team-danger{height:30px;padding:0 12px;border:0;border-radius:10px;background:linear-gradient(180deg,#ff6b5f,#e5483c);color:#fff;font-family:inherit;font-size:11.5px;font-weight:650;cursor:pointer;box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 5px 12px -6px rgba(229,72,60,.7);transition:transform .18s ease,filter .16s ease;}
-.dsmc-team-danger:hover:not(:disabled){filter:brightness(1.05);transform:translateY(-1px);}
-.dsmc-team-danger:active:not(:disabled){transform:scale(.97);}
-.dsmc-team-danger:disabled{opacity:.55;cursor:default;}
-
-/* Team toggle confirmation popover */
-.dsmc-team-pop{position:fixed;z-index:1300;width:270px;box-sizing:border-box;padding:12px 13px 11px;border:1px solid rgba(255,255,255,.92);border-radius:16px;background-color:rgba(250,250,253,.97);background-image:linear-gradient(160deg,rgba(255,255,255,.9),rgba(255,255,255,.35) 50%,rgba(238,242,255,.6));box-shadow:0 1px 0 #fff inset,0 0 0 1px rgba(99,102,241,.1),0 12px 30px -10px rgba(30,41,59,.35),0 24px 60px -24px rgba(79,70,229,.35);animation:dsmc-pop .18s cubic-bezier(.2,.8,.2,1) both;}
-.dsmc-team-pop-title{font-size:12.5px;font-weight:750;letter-spacing:-.01em;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-team-pop-text{margin:5px 0 10px;font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));}
-.dsmc-team-pop-actions{display:flex;justify-content:flex-end;gap:7px;}
-.dsmc-team-pop-actions .dsmc-detail-ghost{height:30px;padding:0 12px;font-size:11.5px;}
-body[data-ds-dark-theme] .dsmc-team-pop{background-color:rgba(28,28,34,.95);background-image:linear-gradient(160deg,rgba(255,255,255,.08),rgba(255,255,255,.02) 50%,rgba(99,102,241,.12));border-color:rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1px rgba(0,0,0,.4),0 16px 36px -10px rgba(0,0,0,.65),0 0 30px -12px rgba(99,102,241,.4);}
-body[data-ds-dark-theme] .dsmc-team-pop-title{color:#f5f5f7;}
-body[data-ds-dark-theme] .dsmc-team-pop-text{color:rgba(235,235,245,.72);}
-@media (prefers-reduced-motion:reduce){.dsmc-effort,.dsmc-team-orb,.dsmc-team-pop{animation:none!important;transition:none!important;}}
-
-/* ==========================================================================
-   v0.9.0 — 极简流畅版：零位移交互、无模糊重绘、精简头部、轻量浮层与状态提示
-   ========================================================================== */
-@keyframes dsmc-fade-in{from{opacity:0}to{opacity:1}}
-
-/* 1. 菜单外壳：干净实底 + 清晰描边与分层投影，不用毛玻璃与高光大渐变（滚动不重绘模糊层） */
-.dsmc-menu{
-  border:1px solid rgba(15,23,42,.1);
-  background-color:rgba(246,248,252,.985);
-  background-image:none;
-  box-shadow:0 1px 2px rgba(15,23,42,.05),0 12px 32px -12px rgba(15,23,42,.22),0 28px 64px -24px rgba(30,41,59,.28);
-  -webkit-backdrop-filter:none;
-  backdrop-filter:none;
-  animation:dsmc-fade-in .09s linear both;
-}
-.dsmc-menu::before,.dsmc-menu::after{display:none;}
-body[data-ds-dark-theme] .dsmc-menu{
-  border-color:rgba(255,255,255,.12);
-  background-color:rgba(26,27,32,.98);
-  background-image:none;
-  box-shadow:0 1px 0 rgba(255,255,255,.05) inset,0 12px 32px -10px rgba(0,0,0,.58),0 28px 64px -20px rgba(0,0,0,.6);
-  -webkit-backdrop-filter:none;
-  backdrop-filter:none;
-}
-
-/* 2. 触发器：当前模型限流/繁忙/超时/档位异常小状态点 */
-.dsmc-trigger-mark{position:relative;}
-.dsmc-trigger-health{
-  position:absolute;right:-3px;bottom:-3px;width:7px;height:7px;border-radius:50%;
-  border:2px solid var(--dsw-alias-bg-module-platform,#f4f5f9);box-sizing:content-box;pointer-events:none;
-}
-.dsmc-trigger-health.is-warn{background:#ff9f0a;}
-.dsmc-trigger-health.is-bad{background:#ff453a;}
-body[data-ds-dark-theme] .dsmc-trigger-health{border-color:#1e1f24;}
-
-/* 3. 单行搜索 + 工具条：搜索 / 推荐图标 / 筛选 / 探测 */
-.dsmc-search{
-  flex:0 0 auto;height:38px;margin:0 0 8px;padding:0 6px 0 10px;gap:5px;
-  border-color:rgba(15,23,42,.11);background:rgba(255,255,255,.92);
-  box-shadow:0 1px 2px rgba(15,23,42,.04);
-}
-.dsmc-search:focus-within{
-  border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 42%,transparent);
-  background:#fff;box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 12%,transparent);
-}
-.dsmc-search .dsmc-search-input{min-width:56px;}
-body[data-ds-dark-theme] .dsmc-search{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.11);box-shadow:none;}
-body[data-ds-dark-theme] .dsmc-search:focus-within{background:rgba(255,255,255,.09);border-color:rgba(112,180,255,.45);box-shadow:0 0 0 3px rgba(112,180,255,.14);}
-
-.dsmc-search-tool-btn{
-  flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:3px;
-  height:26px;padding:0 8px;border:.5px solid transparent;border-radius:8px;background:transparent;
-  color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11.5px;font-weight:600;cursor:pointer;
-  transition:background .1s ease,color .1s ease,border-color .1s ease;
-}
-.dsmc-advisor-icon-btn{width:28px;padding:0;}
-.dsmc-search-tool-btn:hover{background:rgba(15,23,42,.06);color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-search-tool-btn.is-active{
-  color:var(--dsw-alias-state-business-primary,#0A84FF);
-  background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 10%,transparent);
-  border-color:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 20%,transparent);
-}
-body[data-ds-dark-theme] .dsmc-search-tool-btn:hover{background:rgba(255,255,255,.08);color:#fff;}
-
-.dsmc-filter-badge{
-  display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;padding:0 4px;
-  border-radius:999px;background:var(--dsw-alias-state-business-primary,#0A84FF);color:#fff;font-size:9.5px;font-weight:700;line-height:15px;
-}
-.dsmc-mini-chevron{transition:transform .1s ease;flex:0 0 auto;}
-.dsmc-mini-chevron.is-open{transform:rotate(180deg);}
-
-.dsmc-search .dsmc-probe-btn{
-  flex:0 0 auto;height:26px;min-width:0;padding:0 9px;border:.5px solid rgba(15,23,42,.11);border-radius:8px;
-  background:rgba(255,255,255,.85);color:var(--dsw-alias-label-primary,#1d1d1f);box-shadow:none;
-  font-size:11.5px;font-weight:650;gap:4px;transform:none;transition:background .1s ease,color .1s ease,border-color .1s ease;
-}
-.dsmc-search .dsmc-probe-btn:hover:not(:disabled){background:rgba(10,132,255,.08);color:var(--dsw-alias-state-business-primary,#0A84FF);border-color:rgba(10,132,255,.26);box-shadow:none;transform:none;}
-.dsmc-search .dsmc-probe-btn:active:not(:disabled){transform:none;}
-.dsmc-search .dsmc-probe-btn.is-running{min-width:0;color:var(--dsw-alias-state-business-primary,#0A84FF);background:rgba(10,132,255,.09);border-color:rgba(10,132,255,.24);}
-body[data-ds-dark-theme] .dsmc-search .dsmc-probe-btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.12);color:#f5f5f7;}
-body[data-ds-dark-theme] .dsmc-search .dsmc-probe-btn:hover:not(:disabled){background:rgba(112,180,255,.14);color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-search .dsmc-probe-btn.is-running{color:#70b4ff;background:rgba(112,180,255,.12);}
-
-/* 筛选浮层与数据行 */
-.dsmc-filter-panel{
-  flex:0 0 auto;margin:0 0 8px;padding:8px 9px 7px;border:.5px solid rgba(15,23,42,.08);border-radius:12px;
-  background:rgba(255,255,255,.62);animation:dsmc-fade-in .08s linear both;
-}
-.dsmc-filter-panel .dsmc-filters{flex-wrap:wrap;margin:0;overflow:visible;gap:5px;}
-.dsmc-filter-chip{transition:background .1s ease,color .1s ease,border-color .1s ease;}
-.dsmc-filter-chip:hover{transform:none;}
-.dsmc-filter-chip:active{transform:none;}
-.dsmc-filter-data-row{
-  display:flex;align-items:center;gap:6px;margin-top:7px;padding-top:6px;
-  border-top:.5px solid rgba(15,23,42,.07);font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));
-}
-.dsmc-filter-data-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-bench-refresh-btn{
-  flex:0 0 auto;height:22px;padding:0 8px;border:.5px solid rgba(15,23,42,.1);border-radius:6px;background:rgba(255,255,255,.8);
-  color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));font-family:inherit;font-size:10.5px;font-weight:600;cursor:pointer;
-}
-.dsmc-bench-refresh-btn:hover:not(:disabled){color:var(--dsw-alias-state-business-primary,#0A84FF);border-color:rgba(10,132,255,.3);}
-.dsmc-bench-refresh-btn.is-spinning{opacity:.65;cursor:wait;}
-body[data-ds-dark-theme] .dsmc-filter-panel{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-filter-data-row{border-top-color:rgba(255,255,255,.07);}
-body[data-ds-dark-theme] .dsmc-bench-refresh-btn{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);color:rgba(235,235,245,.78);}
-
-/* 榜单异常与探测提示条 */
-.dsmc-bench-alert{
-  display:flex;align-items:center;gap:6px;flex:0 0 auto;margin:0 0 6px;padding:5px 9px;width:100%;
-  border:.5px solid rgba(255,159,10,.25);border-radius:8px;background:rgba(255,159,10,.09);
-  color:#a85e00;font-family:inherit;font-size:11px;font-weight:550;text-align:left;cursor:pointer;
-}
-body[data-ds-dark-theme] .dsmc-bench-alert{color:#ffbf47;background:rgba(255,159,10,.12);border-color:rgba(255,159,10,.24);}
-.dsmc-notice{
-  display:flex;align-items:center;gap:8px;flex:0 0 auto;margin:0 0 7px;padding:6px 10px;
-  border:.5px solid rgba(10,132,255,.16);border-radius:9px;background:rgba(10,132,255,.07);
-  font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.78));animation:dsmc-fade-in .1s linear both;
-}
-.dsmc-notice-text{flex:1;min-width:0;}
-.dsmc-notice-btn{
-  flex:0 0 auto;height:23px;padding:0 9px;border:0;border-radius:6px;background:var(--dsw-alias-state-business-primary,#0A84FF);
-  color:#fff;font-family:inherit;font-size:11px;font-weight:650;cursor:pointer;
-}
-body[data-ds-dark-theme] .dsmc-notice{background:rgba(112,180,255,.1);border-color:rgba(112,180,255,.2);color:rgba(235,235,245,.85);}
-
-/* 4. 主体布局：左侧导航收窄，右侧主列承载最近胶囊、视图切换与稳定列表 */
-.dsmc-body{gap:8px;}
-.dsmc-nav{flex:0 0 172px;padding:4px;}
-.dsmc-nav-item{padding:0 9px;gap:7px;transition:background .1s ease,color .1s ease;transform:none;}
-.dsmc-nav-item:active{transform:none;}
-.dsmc-main-col{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;}
-
-.dsmc-recent-bar{display:flex;align-items:center;gap:7px;flex:0 0 auto;margin:0 2px 6px;padding:0;}
-.dsmc-recent-label{flex:0 0 auto;font-size:10.5px;font-weight:650;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-recent-chips{display:flex;align-items:center;gap:5px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:none;padding:1px 0;}
-.dsmc-recent-chips::-webkit-scrollbar{display:none;}
-.dsmc-recent-chip{
-  flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;max-width:146px;height:25px;padding:0 9px 0 6px;
-  border:.5px solid rgba(15,23,42,.09);border-radius:999px;background:rgba(255,255,255,.86);
-  color:var(--dsw-alias-label-primary,#1d1d1f);font-family:inherit;font-size:11px;font-weight:550;cursor:pointer;
-  transition:background .1s ease,border-color .1s ease;
-}
-.dsmc-recent-chip:hover:not(:disabled){border-color:rgba(10,132,255,.32);background:#fff;}
-.dsmc-recent-chip.is-current{border-color:rgba(10,132,255,.32);background:rgba(10,132,255,.1);color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-recent-chip:disabled{opacity:.6;cursor:wait;}
-.dsmc-recent-chip-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-body[data-ds-dark-theme] .dsmc-recent-chip{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.09);color:#f5f5f7;}
-body[data-ds-dark-theme] .dsmc-recent-chip:hover:not(:disabled){background:rgba(255,255,255,.1);border-color:rgba(112,180,255,.35);}
-body[data-ds-dark-theme] .dsmc-recent-chip.is-current{background:rgba(112,180,255,.14);border-color:rgba(112,180,255,.32);color:#70b4ff;}
-
-.dsmc-view-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:0 0 auto;margin:0 2px 4px;padding:0 0 2px;}
-.dsmc-view-bar-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-.dsmc-view-switch{display:inline-flex;flex:0 0 auto;padding:2px;border-radius:8px;background:rgba(60,60,67,.08);}
-.dsmc-view-btn{
-  height:21px;padding:0 10px;border:0;border-radius:6px;background:transparent;
-  color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11px;font-weight:600;cursor:pointer;
-  transition:background .1s ease,color .1s ease;
-}
-.dsmc-view-btn.is-active{background:#fff;color:var(--dsw-alias-label-primary,#1d1d1f);box-shadow:0 1px 2px rgba(15,23,42,.12);}
-body[data-ds-dark-theme] .dsmc-view-switch{background:rgba(0,0,0,.32);}
-body[data-ds-dark-theme] .dsmc-view-btn.is-active{background:rgba(255,255,255,.16);color:#fff;box-shadow:none;}
-
-.dsmc-content{position:relative;}
-.dsmc-folder-pane{animation:none;}
-.dsmc-group-title{
-  background:var(--dsw-alias-bg-module-platform,#f6f8fc);
-  color:var(--dsw-alias-label-caption,rgba(60,60,67,.48));
-  padding:7px 10px 5px;font-size:10.5px;letter-spacing:.04em;
-}
-body[data-ds-dark-theme] .dsmc-group-title{background:rgba(26,27,32,1);}
-.dsmc-group.is-nonchat{margin-top:4px;border-top:.5px dashed rgba(15,23,42,.1);padding-top:2px;}
-body[data-ds-dark-theme] .dsmc-group.is-nonchat{border-top-color:rgba(255,255,255,.1);}
-.dsmc-nonchat-head{
-  display:flex;align-items:center;gap:6px;width:100%;border:0;border-radius:7px;cursor:pointer;font-family:inherit;
-  text-align:left;text-transform:none;letter-spacing:0;font-size:10.5px;font-weight:650;
-}
-.dsmc-nonchat-head:hover{background:rgba(120,120,128,.08);color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));}
-.dsmc-nonchat-hint{margin-left:auto;font-size:10px;font-weight:500;opacity:.72;}
-
-/* 5. 列表行与卡片：去掉所有位移、缩放、旋转、发光、逐行入场；保留干净底色变化与当前选中条 */
-.dsmc-row{
-  animation:none;transform:none;
-  transition:background .1s ease;
-  content-visibility:auto;contain-intrinsic-size:auto 54px;
-}
-.dsmc-row:hover{
-  background:rgba(255,255,255,.9);transform:none;box-shadow:none;
-}
-.dsmc-row:active{transform:none;}
-.dsmc-row.is-selected{
-  background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 11%,rgba(255,255,255,.92));
-  box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 20%,transparent);
-}
-.dsmc-row.is-selected:hover{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 14%,rgba(255,255,255,.95));}
-.dsmc-row.is-kb{background:rgba(10,132,255,.08);box-shadow:inset 0 0 0 1px rgba(10,132,255,.28);}
-.dsmc-row::before{
-  background:var(--dsw-alias-state-business-primary,#0A84FF);box-shadow:none;transform:none;
-  transition:opacity .1s ease;top:16px;bottom:16px;left:2px;width:3px;
-}
-.dsmc-row:hover::before{opacity:0;}
-.dsmc-row.is-selected::before,.dsmc-row.is-kb::before{opacity:1;}
-.dsmc-row.is-kb:not(.is-selected)::before{opacity:.55;}
-.dsmc-brand{transition:none;box-shadow:none;}
-.dsmc-row:hover .dsmc-brand{transform:none;box-shadow:none;}
-.dsmc-brand-icon{box-shadow:inset 0 0 0 .5px rgba(15,23,42,.1);}
-.dsmc-row:hover .dsmc-brand-icon{box-shadow:inset 0 0 0 .5px rgba(15,23,42,.12);}
-.dsmc-check-badge{animation:none;box-shadow:none;}
-.dsmc-check-ring{transition:border-color .1s ease,background .1s ease;}
-.dsmc-row:hover .dsmc-check-ring{box-shadow:none;}
-.dsmc-row:hover .dsmc-check-ring .dsmc-check{transition:none;}
-.dsmc-fav{transition:opacity .1s ease,background .1s ease,color .1s ease;}
-.dsmc-fav:hover{transform:none;box-shadow:none;}
-.dsmc-fav:active{transform:none;}
-.dsmc-fav.is-on{filter:none;}
-.dsmc-score-pill{transition:background .1s ease,color .1s ease;transform:none;}
-.dsmc-row:hover .dsmc-score-pill{transform:none;}
-.dsmc-cmp-toggle{
-  opacity:0;pointer-events:none;transform:none;
-  transition:opacity .1s ease,background .1s ease,color .1s ease;
-}
-.dsmc-row:hover .dsmc-cmp-toggle,.dsmc-cmp-toggle.is-on,.dsmc-cmp-toggle:focus-visible{opacity:1;pointer-events:auto;}
-.dsmc-cmp-toggle:hover:not(:disabled){transform:none;box-shadow:none;}
-.dsmc-cmp-toggle:active:not(:disabled){transform:none;}
-.dsmc-cmp-toggle:disabled{opacity:0;}
-.dsmc-row:hover .dsmc-cmp-toggle:disabled{opacity:.25;}
-@media (hover:none){.dsmc-cmp-toggle,.dsmc-cmp-toggle:disabled{opacity:1;pointer-events:auto;}}
-body[data-ds-dark-theme] .dsmc-row:hover{background:rgba(255,255,255,.065);box-shadow:none;}
-body[data-ds-dark-theme] .dsmc-row.is-selected{background:rgba(112,180,255,.14);box-shadow:inset 0 0 0 .5px rgba(112,180,255,.24);}
-body[data-ds-dark-theme] .dsmc-row.is-selected:hover{background:rgba(112,180,255,.18);}
-body[data-ds-dark-theme] .dsmc-row.is-kb{background:rgba(112,180,255,.12);box-shadow:inset 0 0 0 1px rgba(112,180,255,.32);}
-
-.dsmc-folder-card{transition:background .1s ease,border-color .1s ease;transform:none;}
-.dsmc-folder-card:hover{transform:none;box-shadow:0 2px 8px -6px rgba(15,23,42,.2);}
-.dsmc-folder-card:active{transform:none;}
-.dsmc-folder-card.is-kb{outline:1.5px solid color-mix(in srgb,var(--dsw-alias-state-business-primary,#0A84FF) 55%,transparent);outline-offset:-1px;}
-.dsmc-folder-back,.dsmc-scope-btn,.dsmc-filter-clear{transition:background .1s ease,color .1s ease;}
-.dsmc-shortcuts{justify-content:space-between;gap:6px;margin:5px 2px 0;padding:5px 2px 0;}
-.dsmc-shortcut{white-space:nowrap;}
-.dsmc-shortcuts kbd{font-size:9.5px;padding:0 4px;}
-
-/* 6. 轻量选型助手浮层：覆盖在列表上方，不卸载列表 DOM、不打断滚动位置 */
-.dsmc-pop-backdrop{position:absolute;inset:0;z-index:15;background:rgba(15,23,42,.04);border-radius:inherit;}
-.dsmc-advisor-pop{
-  position:absolute;top:52px;left:10px;right:10px;z-index:21;box-sizing:border-box;
-  max-height:calc(100% - 108px);overflow-y:auto;
-  padding:12px 12px 10px;border:1px solid rgba(15,23,42,.1);border-radius:15px;
-  background:#fbfcfe;color:var(--dsw-alias-label-primary,#1d1d1f);
-  box-shadow:0 8px 28px -8px rgba(15,23,42,.26),0 20px 50px -20px rgba(15,23,42,.28);
-  animation:dsmc-fade-in .1s linear both;
-}
-.dsmc-apop-head{display:flex;align-items:center;gap:7px;margin-bottom:8px;}
-.dsmc-apop-title{font-size:13px;font-weight:750;letter-spacing:-.01em;}
-.dsmc-apop-badge{padding:2px 7px;border-radius:999px;background:rgba(10,132,255,.1);color:var(--dsw-alias-state-business-primary,#0A84FF);font-size:10px;font-weight:650;}
-.dsmc-apop-close{
-  margin-left:auto;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;
-  border:0;border-radius:7px;background:transparent;color:var(--dsw-alias-label-caption,rgba(60,60,67,.55));cursor:pointer;
-}
-.dsmc-apop-close:hover{background:rgba(15,23,42,.06);color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-advisor-pop .dsmc-scenarios{flex-wrap:wrap;gap:5px;margin-bottom:7px;}
-.dsmc-advisor-pop .dsmc-scenario{height:25px;padding:0 9px;font-size:11px;transition:background .1s ease,color .1s ease;}
-.dsmc-apop-note{font-size:11px;line-height:16px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.56));margin-bottom:8px;}
-.dsmc-apop-list{display:flex;flex-direction:column;gap:6px;}
-.dsmc-apick{
-  display:flex;align-items:center;gap:9px;padding:8px 9px;border-radius:11px;
-  border:.5px solid rgba(15,23,42,.08);background:rgba(255,255,255,.88);
-}
-.dsmc-apick.is-best{border-color:rgba(10,132,255,.24);background:rgba(10,132,255,.05);}
-.dsmc-apick-rank{
-  flex:0 0 20px;width:20px;height:20px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
-  background:rgba(60,60,67,.09);font-size:11px;font-weight:700;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));
-}
-.dsmc-apick.is-best .dsmc-apick-rank{background:var(--dsw-alias-state-business-primary,#0A84FF);color:#fff;}
-.dsmc-apick-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;}
-.dsmc-apick-name{
-  display:inline-flex;align-items:center;gap:5px;min-width:0;padding:0;border:0;background:transparent;
-  font-family:inherit;font-size:12.5px;font-weight:650;color:inherit;text-align:left;cursor:pointer;
-}
-.dsmc-apick-name:hover .dsmc-apick-name-text{color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-apick-name-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-apick-reason{
-  font-size:10.5px;line-height:15px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
-}
-.dsmc-apick-score{flex:0 0 auto;font-size:12px;font-weight:750;color:var(--dsw-alias-state-business-primary,#0A84FF);}
-.dsmc-apick-use{
-  flex:0 0 auto;height:26px;padding:0 11px;border:0;border-radius:8px;background:var(--dsw-alias-state-business-primary,#0A84FF);
-  color:#fff;font-family:inherit;font-size:11.5px;font-weight:650;cursor:pointer;
-}
-.dsmc-apick-use:disabled{opacity:.6;cursor:wait;}
-.dsmc-apop-empty{padding:18px 8px;text-align:center;font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));}
-.dsmc-apop-foot{margin-top:7px;font-size:10px;line-height:14px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-
-body[data-ds-dark-theme] .dsmc-pop-backdrop{background:rgba(0,0,0,.28);}
-body[data-ds-dark-theme] .dsmc-advisor-pop{background:#202126;border-color:rgba(255,255,255,.12);color:#f5f5f7;box-shadow:0 14px 36px -8px rgba(0,0,0,.65);}
-body[data-ds-dark-theme] .dsmc-apop-close:hover{background:rgba(255,255,255,.08);color:#fff;}
-body[data-ds-dark-theme] .dsmc-apick{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08);}
-body[data-ds-dark-theme] .dsmc-apick.is-best{background:rgba(112,180,255,.09);border-color:rgba(112,180,255,.24);}
-body[data-ds-dark-theme] .dsmc-apick-rank{background:rgba(255,255,255,.1);color:rgba(235,235,245,.8);}
-body[data-ds-dark-theme] .dsmc-apick.is-best .dsmc-apick-rank{background:#0a84ff;color:#fff;}
-body[data-ds-dark-theme] .dsmc-apick-score{color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-apop-badge{background:rgba(112,180,255,.14);color:#70b4ff;}
-
-@media (prefers-reduced-motion:reduce){
-  .dsmc-menu,.dsmc-filter-panel,.dsmc-notice,.dsmc-advisor-pop{animation:none!important;}
-}
-
-/* v0.9.0 最终打磨：确定性浅/深文字色（不依赖宿主变量兜底）+ 侧栏标签完整显示 */
-.dsmc-menu,.dsmc-team-pop,.dsmc-tip,.dsmc-advisor-pop{
-  --dsw-alias-label-primary:#1c1d22;
-  --dsw-alias-label-secondary:rgba(45,48,60,.76);
-  --dsw-alias-label-caption:rgba(60,62,75,.55);
-}
-body[data-ds-dark-theme] .dsmc-menu,body[data-ds-dark-theme] .dsmc-team-pop,body[data-ds-dark-theme] .dsmc-tip,body[data-ds-dark-theme] .dsmc-advisor-pop{
-  --dsw-alias-label-primary:#f3f4f8;
-  --dsw-alias-label-secondary:rgba(235,238,248,.78);
-  --dsw-alias-label-caption:rgba(235,238,248,.54);
-}
-body[data-ds-dark-theme] .dsmc-search-input{color:#f3f4f8;}
-body[data-ds-dark-theme] .dsmc-search-input::placeholder{color:rgba(235,238,248,.45);}
-body[data-ds-dark-theme] .dsmc-filter-toggle,body[data-ds-dark-theme] .dsmc-search-tool-btn,body[data-ds-dark-theme] .dsmc-probe-btn{color:rgba(235,238,248,.82);}
-body[data-ds-dark-theme] .dsmc-filter-toggle.is-active,body[data-ds-dark-theme] .dsmc-search-tool-btn.is-active{color:#70b4ff;}
-body[data-ds-dark-theme] .dsmc-nav-item{color:rgba(235,238,248,.78);}
-body[data-ds-dark-theme] .dsmc-nav-item.is-active{color:#78b6ff;}
-body[data-ds-dark-theme] .dsmc-nav-count{color:rgba(235,238,248,.65);}
-body[data-ds-dark-theme] .dsmc-row-sub,body[data-ds-dark-theme] .dsmc-dataline,body[data-ds-dark-theme] .dsmc-shortcuts{color:rgba(235,238,248,.55);}
-body[data-ds-dark-theme] .dsmc-footer-label{color:rgba(235,238,248,.66);}
-body[data-ds-dark-theme] .dsmc-filter-chip{color:rgba(235,238,248,.8);}
-body[data-ds-dark-theme] .dsmc-folder-name{color:#f3f4f8;}
-body[data-ds-dark-theme] .dsmc-folder-tip,body[data-ds-dark-theme] .dsmc-view-bar-text{color:rgba(235,238,248,.55);}
-/* Swarm 编排联动（无高光 / 无发光 / 纯实色高对比） */
-.dsmc-trigger.is-swarm-active{color:#6a55e0;font-weight:600;background:rgba(109,90,230,.09);}
-.dsmc-trigger.is-swarm-active:hover:not(:disabled){color:#5944d6;background:rgba(109,90,230,.15);}
-.dsmc-trigger.is-swarm-active .dsmc-trigger-mark{color:#6a55e0;}
-.dsmc-swarm-content{overflow-y:auto;}
-.dsmc-swarm-panel{display:flex;flex-direction:column;gap:10px;padding:2px 4px 6px 2px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-primary,#1d1d1f);}
-.dsmc-swarm-missing{padding:26px 10px;color:rgba(60,60,67,.46);font-size:12.5px;line-height:20px;}
-body[data-ds-dark-theme] .dsmc-swarm-missing{color:rgba(235,238,248,.45);}
-.dsmc-swarm-loading{display:flex;align-items:center;gap:8px;padding:30px 10px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-size:12.5px;}
-.dsmc-swarm-state-error{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:18px 12px;border:.5px solid rgba(220,70,70,.22);border-radius:12px;background:rgba(220,70,70,.05);}
-.dsmc-swarm-error-title{font-size:13px;font-weight:650;color:#d94848;}
-.dsmc-swarm-error-text{font-size:12px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.72));word-break:break-word;}
-.dsmc-swarm-hero{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 13px;border:.5px solid rgba(15,23,42,.1);border-radius:13px;background:#ffffff;}
-body[data-ds-dark-theme] .dsmc-swarm-hero{border-color:rgba(255,255,255,.1);background:#26262d;}
-.dsmc-swarm-hero-info{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:4px;}
-.dsmc-swarm-hero-title{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:650;color:#1f2330;}
-body[data-ds-dark-theme] .dsmc-swarm-hero-title{color:#f2f3f8;}
-.dsmc-swarm-status-dot{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:#2fb56d;}
-.dsmc-swarm-status-dot.is-on{background:#6d5ae6;}
-.dsmc-swarm-version{font-size:10.5px;font-weight:500;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
-.dsmc-swarm-hero-sub{font-size:11.5px;line-height:17px;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));word-break:break-word;}
-body[data-ds-dark-theme] .dsmc-swarm-hero-sub{color:rgba(235,238,248,.66);}
-.dsmc-swarm-hero-actions{flex:0 0 auto;display:flex;align-items:center;gap:9px;}
-.dsmc-swarm-board-link{padding:5px 4px;border:0;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.66));font-family:inherit;font-size:12px;cursor:pointer;border-radius:6px;white-space:nowrap;}
-.dsmc-swarm-board-link:hover{color:#6a55e0;text-decoration:underline;}
-.dsmc-swarm-primary-btn{height:34px;padding:0 15px;border:0;border-radius:9px;background:#6d5ae6;color:#fff;font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:background .1s linear;}
-.dsmc-swarm-primary-btn:hover:not(:disabled){background:#5d49db;}
-.dsmc-swarm-primary-btn:disabled{opacity:.6;cursor:default;}
-.dsmc-swarm-primary-btn.is-exit{background:rgba(109,90,230,.12);color:#5d49db;box-shadow:inset 0 0 0 1px rgba(109,90,230,.42);}
-.dsmc-swarm-primary-btn.is-exit:hover{background:rgba(109,90,230,.19);}
-body[data-ds-dark-theme] .dsmc-swarm-primary-btn.is-exit{background:#3a335f;color:#d9d1ff;box-shadow:inset 0 0 0 1px rgba(155,140,255,.38);}
-body[data-ds-dark-theme] .dsmc-swarm-primary-btn.is-exit:hover{background:#463e72;}
-.dsmc-swarm-toast{padding:7px 11px;border-radius:9px;background:rgba(109,90,230,.1);color:#5a46d8;font-size:11.5px;line-height:16px;}
-body[data-ds-dark-theme] .dsmc-swarm-toast{background:#312b52;color:#cbbfff;}
-.dsmc-swarm-panel-error{margin:0;}
-.dsmc-swarm-section{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border:.5px solid rgba(15,23,42,.1);border-radius:13px;background:#fafbfe;}
-body[data-ds-dark-theme] .dsmc-swarm-section{border-color:rgba(255,255,255,.1);background:#1f1f25;}
-.dsmc-swarm-section-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
-.dsmc-swarm-section-title-wrap{display:inline-flex;align-items:center;gap:7px;}
-.dsmc-swarm-section-title{font-size:12.5px;font-weight:650;color:#232734;}
-body[data-ds-dark-theme] .dsmc-swarm-section-title{color:#eef0f7;}
-.dsmc-swarm-dirty-badge{padding:1px 7px;border-radius:999px;background:rgba(218,142,30,.14);color:#a56812;font-size:10.5px;font-weight:600;line-height:16px;}
-body[data-ds-dark-theme] .dsmc-swarm-dirty-badge{background:rgba(230,164,48,.16);color:#f2bc5c;}
-.dsmc-swarm-section-head.is-preset{flex-wrap:nowrap;}
-.dsmc-swarm-preset-tools{display:inline-flex;align-items:center;gap:5px;flex-wrap:nowrap;min-width:0;}
-.dsmc-swarm-preset-select{flex:0 1 138px;width:138px;min-width:90px;max-width:150px;height:26px;font-size:11.5px;}
-.dsmc-swarm-secondary-btn{height:30px;padding:0 11px;border:.5px solid rgba(15,23,42,.14);border-radius:8px;background:#fff;color:#262a38;font-family:inherit;font-size:12px;font-weight:550;cursor:pointer;white-space:nowrap;}
-.dsmc-swarm-secondary-btn:hover:not(:disabled){background:#f3f2ff;border-color:rgba(109,90,230,.35);color:#5d49db;}
-.dsmc-swarm-secondary-btn:disabled{opacity:.55;cursor:default;}
-.dsmc-swarm-secondary-btn.is-sm{height:26px;padding:0 8px;font-size:11.5px;border-radius:7px;}
-.dsmc-swarm-secondary-btn.is-primary-ghost{border-color:rgba(109,90,230,.4);background:rgba(109,90,230,.07);color:#5d49db;font-weight:600;}
-.dsmc-swarm-secondary-btn.is-primary-ghost:hover:not(:disabled){background:rgba(109,90,230,.14);}
-body[data-ds-dark-theme] .dsmc-swarm-secondary-btn{border-color:rgba(255,255,255,.14);background:#2d2d35;color:#eceef6;}
-body[data-ds-dark-theme] .dsmc-swarm-secondary-btn:hover:not(:disabled){background:#383447;border-color:rgba(155,140,255,.4);color:#d7ceff;}
-body[data-ds-dark-theme] .dsmc-swarm-secondary-btn.is-primary-ghost{background:#332c55;border-color:rgba(155,140,255,.38);color:#d6cdff;}
-body[data-ds-dark-theme] .dsmc-swarm-secondary-btn.is-primary-ghost:hover:not(:disabled){background:#40396a;}
-.dsmc-swarm-input,.dsmc-swarm-select,.dsmc-swarm-textarea{width:100%;min-width:0;height:32px;padding:0 9px;border:.5px solid rgba(15,23,42,.14);border-radius:8px;background:#fff;color:#20242f;font-family:inherit;font-size:12px;line-height:30px;outline:none;box-sizing:border-box;transition:border-color .12s linear;}
-.dsmc-swarm-textarea{height:auto;min-height:68px;padding:7px 9px;line-height:17px;resize:vertical;}
-.dsmc-swarm-input:focus,.dsmc-swarm-select:focus,.dsmc-swarm-textarea:focus{border-color:#6d5ae6;}
-.dsmc-swarm-input:disabled,.dsmc-swarm-select:disabled{opacity:.55;}
-body[data-ds-dark-theme] .dsmc-swarm-input,body[data-ds-dark-theme] .dsmc-swarm-select,body[data-ds-dark-theme] .dsmc-swarm-textarea{background:#2b2b33;border-color:rgba(255,255,255,.15);color:#f2f3f8;}
-body[data-ds-dark-theme] .dsmc-swarm-input:focus,body[data-ds-dark-theme] .dsmc-swarm-select:focus,body[data-ds-dark-theme] .dsmc-swarm-textarea:focus{border-color:#9b8cff;}
-.dsmc-swarm-inline-form{display:flex;align-items:center;gap:6px;}
-.dsmc-swarm-inline-form .dsmc-swarm-input{flex:1 1 auto;}
-.dsmc-swarm-inline-confirm{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border-radius:8px;background:rgba(218,142,30,.1);color:#8d5b10;font-size:11.5px;}
-body[data-ds-dark-theme] .dsmc-swarm-inline-confirm{background:rgba(230,164,48,.12);color:#f0c070;}
-.dsmc-swarm-inline-form-actions{display:inline-flex;gap:5px;flex:0 0 auto;}
-.dsmc-swarm-lock-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11.5px;}
-.dsmc-swarm-check-label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:#252938;user-select:none;}
-body[data-ds-dark-theme] .dsmc-swarm-check-label{color:#e6e8f2;}
-.dsmc-swarm-check-label input{margin:0;accent-color:#6d5ae6;}
-.dsmc-swarm-lock-warn{color:#b07514;font-size:11.5px;}
-body[data-ds-dark-theme] .dsmc-swarm-lock-warn{color:#f0b95b;}
-.dsmc-swarm-field-hint{font-size:10.5px;font-weight:400;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));}
-body[data-ds-dark-theme] .dsmc-swarm-field-hint{color:rgba(235,238,248,.48);}
-.dsmc-swarm-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
-.dsmc-swarm-field{display:flex;flex-direction:column;gap:4px;min-width:0;}
-.dsmc-swarm-field-label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;font-weight:550;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.78));}
-body[data-ds-dark-theme] .dsmc-swarm-field-label{color:rgba(235,238,248,.78);}
-.dsmc-swarm-field-range{font-size:10px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.45));}
-body[data-ds-dark-theme] .dsmc-swarm-field-range{color:rgba(235,238,248,.42);}
-.dsmc-swarm-model-btn{display:flex;align-items:center;gap:8px;width:100%;min-width:0;height:42px;padding:0 9px;border:.5px solid rgba(15,23,42,.14);border-radius:9px;background:#fff;color:#20242f;font-family:inherit;text-align:left;cursor:pointer;}
-.dsmc-swarm-model-btn:hover{border-color:rgba(109,90,230,.5);background:#faf9ff;}
-.dsmc-swarm-model-btn.is-inherit{color:rgba(60,60,67,.58);}
-body[data-ds-dark-theme] .dsmc-swarm-model-btn{background:#2b2b33;border-color:rgba(255,255,255,.15);color:#f2f3f8;}
-body[data-ds-dark-theme] .dsmc-swarm-model-btn:hover{border-color:rgba(155,140,255,.5);background:#31303d;}
-body[data-ds-dark-theme] .dsmc-swarm-model-btn.is-inherit{color:rgba(235,238,248,.55);}
-.dsmc-swarm-model-btn-text{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;}
-.dsmc-swarm-model-btn-name{font-size:12px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-swarm-model-btn-sub{font-size:10px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-body[data-ds-dark-theme] .dsmc-swarm-model-btn-sub{color:rgba(235,238,248,.48);}
-.dsmc-swarm-fallback-mark{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:7px;background:rgba(109,90,230,.1);color:#6a55e0;font-size:12px;font-weight:600;}
-.dsmc-swarm-fallback-mark.is-sm{width:20px;height:20px;font-size:10px;border-radius:5px;}
-.dsmc-swarm-add-btn{height:32px;border:.5px dashed rgba(109,90,230,.4);border-radius:8px;background:rgba(109,90,230,.04);color:#5d49db;font-family:inherit;font-size:11.5px;font-weight:550;cursor:pointer;}
-.dsmc-swarm-add-btn:hover:not(:disabled){background:rgba(109,90,230,.1);}
-.dsmc-swarm-add-btn:disabled{opacity:.5;cursor:default;}
-.dsmc-swarm-add-btn-inline{height:24px;padding:0 9px;border:.5px dashed rgba(109,90,230,.42);border-radius:6px;background:transparent;color:#5d49db;font-family:inherit;font-size:11px;font-weight:550;cursor:pointer;white-space:nowrap;}
-.dsmc-swarm-add-btn-inline:hover:not(:disabled){background:rgba(109,90,230,.08);border-style:solid;}
-.dsmc-swarm-add-btn-inline:disabled{opacity:.45;cursor:default;}
-body[data-ds-dark-theme] .dsmc-swarm-add-btn-inline{border-color:rgba(155,140,255,.38);color:#cbbfff;}
-body[data-ds-dark-theme] .dsmc-swarm-add-btn-inline:hover:not(:disabled){background:rgba(155,140,255,.12);}
-.dsmc-swarm-fb-field{gap:6px;}
-.dsmc-swarm-fb-item{padding:5px 8px;background:rgba(15,23,42,.035);border:.5px solid rgba(15,23,42,.05);}
-body[data-ds-dark-theme] .dsmc-swarm-add-btn{border-color:rgba(155,140,255,.35);background:rgba(155,140,255,.06);color:#cbbfff;}
-.dsmc-swarm-role{display:flex;flex-direction:column;gap:9px;padding:11px 12px;border:.5px solid rgba(15,23,42,.1);border-radius:11px;background:#ffffff;}
-body[data-ds-dark-theme] .dsmc-swarm-role{background:#282830;border-color:rgba(255,255,255,.11);}
-.dsmc-swarm-role-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
-.dsmc-swarm-role-title{display:inline-flex;align-items:center;gap:7px;min-width:0;}
-.dsmc-swarm-role-name{font-size:12.5px;font-weight:650;color:#1e2230;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-body[data-ds-dark-theme] .dsmc-swarm-role-name{color:#f2f3f8;}
-.dsmc-swarm-mono-tag{font-size:10px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));background:rgba(60,60,67,.06);padding:0 5px;border-radius:4px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;}
-body[data-ds-dark-theme] .dsmc-swarm-mono-tag{background:rgba(255,255,255,.08);color:rgba(235,238,248,.58);}
-.dsmc-swarm-link-btn{padding:0;border:0;background:transparent;color:#5d49db;font-family:inherit;font-size:11px;cursor:pointer;}
-.dsmc-swarm-link-btn:hover{text-decoration:underline;}
-.dsmc-swarm-link-btn.is-danger{color:#d94848;}
-.dsmc-swarm-fb-list{display:flex;flex-direction:column;gap:4px;}
-.dsmc-swarm-fb-item{display:flex;align-items:center;gap:7px;padding:4px 7px;border-radius:7px;background:rgba(60,60,67,.045);}
-body[data-ds-dark-theme] .dsmc-swarm-fb-item{background:rgba(255,255,255,.05);}
-.dsmc-swarm-fb-idx{width:14px;font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));font-variant-numeric:tabular-nums;}
-.dsmc-swarm-fb-text{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:6px;overflow:hidden;}
-.dsmc-swarm-fb-name{font-size:11.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#252938;}
-body[data-ds-dark-theme] .dsmc-swarm-fb-name{color:#eef0f7;}
-.dsmc-swarm-fb-prov{font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.5));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-body[data-ds-dark-theme] .dsmc-swarm-fb-prov{color:rgba(235,238,248,.5);}
-.dsmc-swarm-mini-btn{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.7));font-size:12px;line-height:1;cursor:pointer;}
-.dsmc-swarm-mini-btn:hover:not(:disabled){background:rgba(109,90,230,.12);color:#5d49db;}
-.dsmc-swarm-mini-btn:disabled{opacity:.3;cursor:default;}
-.dsmc-swarm-persona{border-top:.5px solid rgba(15,23,42,.06);padding-top:6px;}
-body[data-ds-dark-theme] .dsmc-swarm-persona{border-top-color:rgba(255,255,255,.07);}
-.dsmc-swarm-persona-toggle{display:flex;align-items:center;gap:5px;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary,rgba(60,60,67,.68));font-family:inherit;font-size:11.5px;cursor:pointer;}
-.dsmc-chevron.is-open{transform:rotate(180deg);}
-.dsmc-swarm-persona-body{display:flex;flex-direction:column;gap:8px;padding-top:8px;}
-.dsmc-swarm-add-role{display:flex;align-items:center;gap:7px;margin-top:2px;}
-.dsmc-swarm-add-role .dsmc-swarm-input{flex:1 1 auto;height:30px;font-size:11.5px;}
-.dsmc-swarm-collapse-toggle{display:inline-flex;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:inherit;font-family:inherit;cursor:pointer;}
-.dsmc-swarm-runtime-body{display:flex;flex-direction:column;gap:9px;padding-top:4px;}
-.dsmc-swarm-runtime-note{font-size:11px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));line-height:16px;}
-body[data-ds-dark-theme] .dsmc-swarm-runtime-note{color:rgba(235,238,248,.5);}
-/* Model picker overlay: opaque card, zero blur for performance */
-.dsmc-swarm-picker-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(15,18,28,.3);box-sizing:border-box;}
-.dsmc-swarm-picker{display:flex;flex-direction:column;width:min(540px,94vw);max-height:min(72vh,560px);border:.5px solid rgba(15,23,42,.14);border-radius:14px;background:#ffffff;color:#1e2230;box-shadow:0 12px 36px -10px rgba(15,23,42,.28);overflow:hidden;}
-body[data-ds-dark-theme] .dsmc-swarm-picker{background:#232329;border-color:rgba(255,255,255,.14);color:#f2f3f8;box-shadow:0 12px 40px -10px rgba(0,0,0,.7);}
-.dsmc-swarm-picker-head{display:flex;align-items:center;justify-content:space-between;padding:11px 13px;border-bottom:.5px solid rgba(15,23,42,.08);}
-body[data-ds-dark-theme] .dsmc-swarm-picker-head{border-bottom-color:rgba(255,255,255,.09);}
-.dsmc-swarm-picker-title{font-size:13px;font-weight:650;}
-.dsmc-swarm-icon-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;opacity:.65;}
-.dsmc-swarm-icon-btn:hover{background:rgba(109,90,230,.1);opacity:1;}
-.dsmc-swarm-picker-search{display:flex;align-items:center;gap:7px;margin:10px 12px 6px;padding:0 9px;height:34px;border:.5px solid rgba(15,23,42,.14);border-radius:9px;background:rgba(248,248,251,1);}
-body[data-ds-dark-theme] .dsmc-swarm-picker-search{background:#2b2b33;border-color:rgba(255,255,255,.14);}
-.dsmc-swarm-picker-search .dsmc-swarm-input{border:0;background:transparent;padding:0;height:32px;line-height:32px;}
-.dsmc-swarm-picker-list{flex:1 1 auto;overflow-y:auto;padding:4px 8px 10px;display:flex;flex-direction:column;gap:2px;}
-.dsmc-swarm-picker-row{display:flex;align-items:center;gap:9px;width:100%;padding:7px 8px;border:0;border-radius:9px;background:transparent;color:inherit;font-family:inherit;text-align:left;cursor:pointer;}
-.dsmc-swarm-picker-row:hover{background:rgba(109,90,230,.08);}
-.dsmc-swarm-picker-row.is-selected{background:rgba(109,90,230,.12);}
-.dsmc-swarm-picker-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:1px;}
-.dsmc-swarm-picker-name{font-size:12.5px;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.dsmc-swarm-picker-sub{font-size:10.5px;color:var(--dsw-alias-label-caption,rgba(60,60,67,.52));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-body[data-ds-dark-theme] .dsmc-swarm-picker-sub{color:rgba(235,238,248,.5);}
-.dsmc-swarm-accent-icon{color:#6d5ae6;}
-.dsmc-swarm-picker-keep{display:flex;align-items:center;gap:6px;margin:3px 4px 5px;padding:6px 8px;border-radius:8px;background:rgba(218,142,30,.09);color:#8c5c12;font-size:11px;line-height:16px;}
-body[data-ds-dark-theme] .dsmc-swarm-picker-keep{background:rgba(230,164,48,.12);color:#efc270;}
-body[data-ds-dark-theme] .dsmc-swarm-link-btn{color:#a999ff;}
-body[data-ds-dark-theme] .dsmc-swarm-link-btn:hover{color:#c5b8ff;text-decoration:none;}
-body[data-ds-dark-theme] .dsmc-swarm-fb-item{border-color:rgba(255,255,255,.05);}
-
-.dsmc-swarm-title-text{white-space:nowrap;}
-.dsmc-swarm-version{white-space:nowrap;flex-shrink:0;}
-
-/* ===== Swarm panel skeleton & Scheme D crossfade (View Transitions) ===== */
-.dsmc-sk-bar {
-  background: rgba(100, 116, 145, .11);
-  border-radius: 6px;
-}
-.dsmc-sk-bar.is-pill { border-radius: 999px; }
-body[data-ds-dark-theme] .dsmc-sk-bar { background: rgba(255, 255, 255, .075); }
-
-.dsmc-vt-scope { view-transition-name: none; }
-.dsmc-vt-scope .dsmc-main-col { view-transition-name: dsmc-main; }
-.dsmc-vt-scope::view-transition-group(dsmc-main) { animation-duration: 170ms; }
-.dsmc-vt-scope::view-transition-image-pair(dsmc-main) { isolation: isolate; }
-.dsmc-vt-scope::view-transition-old(dsmc-main) {
-  mix-blend-mode: normal;
-  animation: dsmcSwarmVtOut 115ms ease-out both;
-}
-.dsmc-vt-scope::view-transition-new(dsmc-main) {
-  mix-blend-mode: normal;
-  animation: dsmcSwarmVtIn 165ms cubic-bezier(.2, 0, 0, 1) both;
-}
-@keyframes dsmcSwarmVtOut { from { opacity: 1; } to { opacity: 0; } }
-@keyframes dsmcSwarmVtIn { from { opacity: 0; } to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) {
-  .dsmc-vt-scope::view-transition-old(dsmc-main),
-  .dsmc-vt-scope::view-transition-new(dsmc-main),
-  .dsmc-vt-scope::view-transition-group(dsmc-main) { animation-duration: 1ms; }
-}
-/* Fixed outer height across all categories/states (matches 「我的 API」 460px content height);
-   detail & compare have padding:0 under content-box sizing, compensated via CSS vars so outer rect never jumps. */
-.dsmc-menu.is-detail,
-.dsmc-menu.is-compare {
-  width: var(--dsmc-fixed-detail-w, 740px) !important;
-  height: var(--dsmc-fixed-detail-h, 480px) !important;
-  min-height: var(--dsmc-fixed-detail-h, 480px) !important;
-  max-height: var(--dsmc-fixed-detail-h, 480px) !important;
-}
-
-/* ===== Apple-style lightweight spring & silk motion (pure CSS compositor transforms, zero JS loops) ===== */
-@keyframes dsmcAppleMenuIn {
-  0% { opacity: 0; transform: translateY(16px) scale(.94); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
-  30% { opacity: 1; }
-  64% { opacity: 1; transform: translateY(-1.5px) scale(1.009); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
-  100% { opacity: 1; transform: translateY(0) scale(1); }
-}
-.dsmc-menu:not(.is-dock) {
-  animation: dsmcAppleMenuIn .32s cubic-bezier(.22, 1, .36, 1) backwards !important;
-}
-
-/* Sidebar categories: 60ms quick press to .92, iOS spring release overshooting past 1, plus selection pop */
-.dsmc-nav-item {
-  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background-color .15s ease, color .15s ease, border-color .15s ease !important;
-}
-.dsmc-nav-item:hover:not(.is-active) { transform: translateX(2px); }
-.dsmc-nav-item:active {
-  transform: scale(.92) !important;
-  transition-duration: .06s, .06s, .06s, .06s !important;
-}
-.dsmc-nav-item.is-active { animation: dsmcNavSpringPop .26s cubic-bezier(.22, 1, .36, 1); }
-@keyframes dsmcNavSpringPop {
-  0% { transform: scale(.9); animation-timing-function: cubic-bezier(.2, .9, .3, 1); }
-  58% { transform: scale(1.036); animation-timing-function: cubic-bezier(.22, 1, .36, 1); }
-  100% { transform: scale(1); }
-}
-
-/* Model rows: gentle lift press; brand icon springs (no glow/shadow); zero row entrance stagger */
-.dsmc-row { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1) !important; }
-.dsmc-row:hover { transform: translateY(-1px); }
-.dsmc-row:active {
-  transform: scale(.985) !important;
-  transition-duration: .06s !important;
-}
-.dsmc-row .dsmc-brand { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1) !important; }
-.dsmc-row:hover .dsmc-brand { transform: scale(1.12) !important; box-shadow: none !important; }
-
-/* Trigger pill & TeamOrb */
-.dsmc-trigger { transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background-color .15s ease !important; }
-.dsmc-trigger:active:not(:disabled) {
-  transform: scale(.95) !important;
-  transition-duration: .06s, .06s !important;
-}
-.dsmc-team-orb { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), background-color .1s ease !important; }
-.dsmc-team-orb:active:not(:disabled) {
-  transform: scale(.86) !important;
-  transition-duration: .06s, .06s !important;
-}
-
-/* Folder cards */
-.dsmc-folder-card { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1), border-color .15s ease !important; }
-.dsmc-folder-card:active:not(:disabled) {
-  transform: scale(.97) !important;
-  transition-duration: .06s, .06s !important;
-}
-
-/* Detail & compare pane entrance: silk ease, fill backwards so transform resets to none */
-.dsmc-detail,
-.dsmc-compare { animation: dsmcPaneSilkIn .2s cubic-bezier(.22, 1, .36, 1) backwards !important; }
-@keyframes dsmcPaneSilkIn {
-  from { opacity: 0; transform: translateX(8px); }
-  to { opacity: 1; transform: none; }
-}
-
-/* Swarm panel buttons: unified tactile press & iOS spring release */
-.dsmc-swarm-primary-btn,
-.dsmc-swarm-secondary-btn,
-.dsmc-swarm-mini-btn,
-.dsmc-swarm-add-btn-inline,
-.dsmc-swarm-icon-btn,
-.dsmc-swarm-model-btn {
-  transition: transform .28s cubic-bezier(.34, 1.56, .64, 1), background-color .14s ease, border-color .14s ease, color .14s ease !important;
-}
-.dsmc-swarm-primary-btn:active:not(:disabled),
-.dsmc-swarm-secondary-btn:active:not(:disabled),
-.dsmc-swarm-mini-btn:active:not(:disabled),
-.dsmc-swarm-add-btn-inline:active:not(:disabled) {
-  transform: scale(.93) !important;
-  transition-duration: .06s, .06s, .06s, .06s !important;
-}
-.dsmc-swarm-icon-btn:active:not(:disabled) {
-  transform: scale(.88) !important;
-  transition-duration: .06s, .06s, .06s, .06s !important;
-}
-.dsmc-swarm-model-btn:active:not(:disabled) {
-  transform: scale(.985) !important;
-  transition-duration: .06s, .06s, .06s, .06s !important;
-}
-
-/* Scheme D crossfade: silk easing on incoming panel, duration unchanged */
-.dsmc-vt-scope::view-transition-new(dsmc-main) {
-  animation: dsmcSwarmVtIn 165ms cubic-bezier(.22, 1, .36, 1) both;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .dsmc-menu:not(.is-dock),
-  .dsmc-nav-item.is-active,
-  .dsmc-detail,
-  .dsmc-compare { animation: none !important; }
-  .dsmc-nav-item, .dsmc-row, .dsmc-row .dsmc-brand, .dsmc-trigger, .dsmc-team-orb, .dsmc-folder-card,
-  .dsmc-swarm-primary-btn, .dsmc-swarm-secondary-btn, .dsmc-swarm-mini-btn,
-  .dsmc-swarm-add-btn-inline, .dsmc-swarm-icon-btn, .dsmc-swarm-model-btn { transition: none !important; }
-}
-`
-
-
-    if (typeof window !== 'undefined' && window.__DSMC_DEBUG__) {
-      window.__DSMC_DEBUG_API__ = {
-        decodeBaseline,
-        normalizePayload,
-        buildBenchView,
-        buildEntryMetrics,
-        createMetric,
-        buildModelGuide,
-        resolveProfile,
-        MODEL_PROFILES,
-        ADVISOR_SCENARIOS,
-        recommendModels,
-        familyKeyOf,
-        formatContext,
-        modalityRows,
-        siblingModels,
-        normModelKey,
-        flattenGroups,
-        entryLookupKeys,
-        buildCompareRows,
-        buildEstimate,
-        resolveBrandKey,
-        classifyEntry,
-        companyOf,
-        buildCompanyFolders,
-        buildPlatformFolders,
-        buildBrandFolders,
-        buildFolderSections,
-        buildSections,
-        ScoreBadge,
-        ModelRow,
-        ModelDetail,
-        ModelAdvisor,
-        ModelCompare,
-        Icon,
-        BrandMark,
-        AtlasModelSelect,
-        SWARM_BRIDGE,
-        SwarmPanel,
-        SwarmModelPicker,
-        resetSwarmPanelCache,
-        getSwarmPanelCache,
-        runSwarmNavTransition,
-        buildDutyTablePayload,
-        canonicalDutyTable,
-        parseRuntimeInputs,
-        cleanCustomRoleId,
-      }
-    }
+/* ---------- Plugin wiring ---------- */
 
     return {
       inject: ['slots'],
@@ -9025,22 +2823,21 @@ body[data-ds-dark-theme] .dsmc-sk-bar { background: rgba(255, 255, 255, .075); }
         let styleEl = null
         try {
           styleEl = document.createElement('style')
-          styleEl.setAttribute('data-dsmc', MODULE_ID)
+          styleEl.setAttribute('data-dsh-model-atlas', MODULE_ID)
           styleEl.textContent = CSS
           document.head.appendChild(styleEl)
-        } catch { /* React tree still works without injected CSS. */ }
-
+        } catch { /* ignore style injection failure */ }
         ctx.effect(() => () => {
           if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl)
-        }, 'dsh-model-atlas: styles')
-
-        try { SWARM_BRIDGE.attach(ctx) } catch (err) { console.warn('[dsh-model-atlas] swarm bridge skipped:', err) }
+        }, 'dsh-model-atlas: style')
 
         let setTeamEnabled = null
         ctx.inject(['remote', 'remote.agentTeams'], (scope) => {
-          const agentTeams = scope.remote.agentTeams
-          setTeamEnabled = (sessionId, enabled) => agentTeams.setEnabled(sessionId, enabled)
-          scope.effect(() => () => { setTeamEnabled = null }, 'dsh-model-atlas: team service')
+          const agentTeams = scope.remote && scope.remote.agentTeams
+          if (agentTeams && typeof agentTeams.setEnabled === 'function') {
+            setTeamEnabled = (sessionId, enabled) => agentTeams.setEnabled(sessionId, enabled)
+          }
+          scope.effect(() => () => { setTeamEnabled = null }, 'dsh-model-atlas: agent team service')
         })
 
         ctx.inject(['slots', 'sessions', 'modelDirectories'], (scope) => {
@@ -9058,23 +2855,17 @@ body[data-ds-dark-theme] .dsmc-sk-bar { background: rgba(255, 255, 255, .075); }
                 directory: directory.store,
                 load() {
                   if (!available) return
-                  directory.load().catch(() => { /* error is rendered from the store */ })
+                  directory.load().catch(() => {})
                 },
                 select(selection) {
                   if (!available) {
-                    return Promise.resolve({
-                      ok: false,
-                      error: { code: 'session/subagent-addressed', message: '子代理会话不支持单独切换模型' },
-                    })
+                    return Promise.resolve({ ok: false, error: { code: 'session/subagent-addressed', message: '子代理会话不支持单独切换模型' } })
                   }
                   return directory.select(selection)
                 },
                 setTeamMode(enabled) {
                   if (typeof setTeamEnabled !== 'function') {
-                    return Promise.resolve({
-                      ok: false,
-                      error: { code: 'agent-team/unavailable', message: '智能体团队服务尚未就绪' },
-                    })
+                    return Promise.resolve({ ok: false, error: { code: 'agent-team/unavailable', message: '智能体团队服务尚未就绪' } })
                   }
                   return setTeamEnabled(sessionId, enabled)
                 },

@@ -1,102 +1,80 @@
 # Changelog
 
-## 0.10.0
+## 1.5.2
 
-- **可选联动 Swarm 编排（本机装有 `dsh-swarm-orchestrator` 时启用）**：
-  - 左栏「模型厂商」下方新增常驻「Swarm 编排」入口：检测到本机 Swarm 插件时可读取与修改预设分工表、角色主模型 / 思考强度 / 并发数 / 回退链与 12 项运行时参数（保存走 Swarm 官方校验规则），未安装 Swarm 时该页显示干净空态、不影响模型选择器任何功能。
-  - 「使用 Swarm」像选择模型一样一键生效：自动应用预设编排并关闭选择窗口，左下角触发器变为紫色「Swarm」标记并隐藏思考强度；随后在输入框正常打字回车（或通过快捷发送）即自动隐藏改道启动 `/swarm` 编排任务，不弹思考深度选择界面、不经过普通 LLM 对话消耗。
-  - 与「智能体团队协作」模式互斥（开启 Swarm 自动关闭团队模式并提示）；持续生效、会话间独立记忆、刷新页面保留、退出重开自动清空防忘关；随时可一键退出或改选普通模型恢复原生发送。
-  - 零轮询设计：打开面板按需拉取一次配置，静置与切走后 0 后台请求；宿主端仅新增只读接口 `/dsh-model-atlas/swarm-runtime` 用于读取本机磁盘隐藏覆盖项。
-- **界面外框高度固定，切页不再上下跳动**：
-  - 菜单外框高度与宽度统一固定为「我的 API」视图尺寸（桌面标准窗口下外框高 482px、宽 742px），并随屏幕可用高度自适应收缩；切换所有分类、搜索结果为空、详情页、对比页与 Swarm 面板时外框矩形纹丝不动，详情页与对比页宽高也完全对齐主菜单框。
-- **Swarm 面板过渡丝滑化（原生 View Transition 交叉淡化）**：
-  - 鼠标点击与 `Ctrl+数字` 快捷键进出 Swarm 统一走原生 `document.startViewTransition` 交叉淡化（旧画面 115ms 淡出、新画面 165ms 丝滑缓出淡入，只作用于右侧主区，左栏与外框不参与快照抖动）。
-  - 一次开菜单会话内做内存快照缓存：切回已访问的 Swarm 面板首帧即完整表单、0 网络请求，未保存草稿与「有未保存修改」标记原样保留；关闭整个菜单即清缓存，下次重开重新读取服务端最新配置。
-  - 首次慢加载采用与正式卡片同结构的浅灰骨架屏替代小字 spinner，不再先闪一行小字再突然撑开布局；对不支持 `startViewTransition` 的环境自动直切降级。
-- **苹果风轻量弹簧手感（纯 CSS 合成层动画，零 JS 定时器循环）**：
-  - 菜单弹出改为 320ms 微超调弹性生长（从靠近触发器的一角展开），动画使用 `backwards` 填充，结束后 `transform` 自动归零为 `none`，不留缩放矩阵残影、文字清晰不虚。
-  - 侧栏分类按钮「快压慢弹」（60ms 压至 `0.92`，松手按 iOS 弹簧曲线 `cubic-bezier(.34,1.56,.64,1)` 越过 1.0 回弹），点选分类按钮轻弹落位；模型行小图标悬停弹性放大（无高光、无发光），触发器、团队小圆钮与 Swarm 面板按钮统一回弹手感。
-  - 经典分段推理强度 EffortTube 完全保持原版样式与 0.08s 过渡手感，不做任何延迟或形变改动。
-- **系统开启「减少动态效果」（`prefers-reduced-motion`）时自动关闭上述过渡与动画**。探测省 Token、列表 DOM 复用、滚动位置记忆、>12 自适应文件夹与零后台轮询等既有规则保持不变。
+Pure performance pass — no visual or feel changes.
 
-## 0.9.0
+- External scroll / window-resize repositioning is coalesced into one rAF per frame, and skipped entirely when the panel's computed position hasn't changed (no redundant state updates / re-renders).
+- Model rows are split into a `React.memo` `ModelRow`; typing in search only re-renders rows whose props actually changed.
+- Startup probe-health warmup moved to `requestIdleCallback` so it never competes with first paint, while keeping the trigger's health dot.
 
-- 修复：页面同时存在多个选择器实例时，打开一个会自动关闭另一个，不再出现两个菜单重叠。
-- 打磨：侧栏加宽至 172px，「DeepSeek 账号」不再省略号截断；对比图标仅在悬浮/已加入对比时显示，键盘高亮行保持干净。
-- 打磨：浅/深色菜单显式内置文字色变量，深色模式下搜索提示、筛选、侧栏与推理强度标签在无宿主变量时也保持高对比可读。
+## 1.5.1
 
-- **首屏与常驻开销再压缩**：
-  - 菜单关闭时仅挂载轻量触发器：实测健康点复用本地缓存快照，团队模式订阅、全量目录计算与评测索引均不在后台驻留。
-  - 菜单打开后预读本地健康缓存（延迟 2 秒，仅一次、0 Token、不请求任何模型厂家）；只有点「探测」发起真实任务时才按 0.9s 轮询进度（超过 20 秒放宽到 1.5s），任务结束立即停止，关菜单也立即停止。
-  - 进度查询走本机插件内存接口，**不消耗任何 Token**；无变化的轮询结果直接复用原引用跳过 React 渲染，不再每轮全量重排列表。
-- **交互更顺手**：
-  - 选中模型自动继承上次 / 当前可用推理档位并**直接关闭菜单**，底部经典分段推理强度与团队圆钮样式保持不变、点选即时高亮（80ms 内过渡）。
-  - `Esc` 最多两次关闭（有搜索词先清搜索词，否则直接关整个菜单）；全局 `Alt M` 唤起 / 关闭；`Ctrl+1~9` 直达各分类；`→` / `Enter` 进入详情或文件夹。
-  - 切换分类与文件夹不再卸载整棵列表 DOM（去掉随分类/文件夹变化的 key，行按模型 key 复用），并记忆各视图滚动位置；去除行上浮、图标缩放旋转、发光条、逐行入场动画与非必要毛玻璃重绘，浅色模式改为干净实底 + 清晰描边与分层投影。
-- **分类收纳口径统一**：超过 12 款（≥ 13 款）自动按品牌 / 平台分文件夹（原 ≥ 15 阈值统一为 >12），「我的 API」母文件夹 >12 按品牌细分、单品牌 >12 再分品牌子文件夹的规则保持；提供「文件夹 / 平铺」手动切换并记忆到本地。自动路由类模型排在列表末尾，中文名称使用共享 `Intl.Collator` 排序。
-- **探测省 Token**：默认只探测当前范围内**未检测或已过期**的对话模型，有效期内重复点击不发起探测、弹提示提供「全部重测」入口；按住 `Shift` 点「探测」强制全测；视频生成等非对话模型自动跳过探测并默认折叠在列表底部的「非对话模型」分组里（可手动展开）；单模型详情页「测试」仍为显式立即测该模型。触发器图标右上角显示当前模型的限流 / 繁忙（黄点）或超时 / 不可用 / 未授权（红点）提示。
-- **头部做减法**：搜索栏整合「场景推荐小图标」「筛选（带启用数量角标）」「探测」，筛选 chips 与榜单刷新收进可展开面板，数据源行平时隐藏（异常时仅显示一条可点击重试的紧凑提示）；「按场景推荐」改为覆盖在列表上方的轻量浮层（前 3 名实测模型 + 场景切换），不再整页跳转；「全部模型」顶部提供「最近使用」横向胶囊一键切换。
-- 性能与首帧：简介与上手体感计算加 `WeakMap` 缓存并在浏览器空闲时段分批预热，评分与排序结果与 0.8.0 基线完全一致。
+Pure performance pass — no visual or feel changes.
 
-## 0.8.0
+- Pointer-follow glass reflection and team-orb magnetism now read/write at most once per animation frame inside rAF (no layout reads per `mousemove`).
+- Sliding-indicator resize re-measurement is merged into rAF too.
+- `.ma-panel` gets `contain: layout style` to isolate layout/style recalc.
 
-- 推理强度保持最开始的经典分段按钮样式：浅灰圆角轨道 + 白底蓝字活动胶囊，点选即切换并保存；恢复原始灰色档位徽标，模型菜单底部与选中模型后的推理强度坞同步生效，浅色 / 深色主题分别适配。点选改为即时反馈：高亮在本帧内切到目标档位、切换期间不再整菜单变灰，进度动画压缩到 80ms 内，快速连续点击也不会重复提交。
-- 「智能体团队协作」改为推理强度右侧的圆形小按钮（参考 Codex 持续模式的 ∞ 按钮），外观与经典分段按钮同风格：默认是浅灰圆角底，开启后变为白底蓝字的选中胶囊；点击直接开启 / 关闭，悬停提示当前状态。仅在根会话显示，子会话与子智能体隐藏；关闭已发起过模型请求的会话时会在按钮上方弹出确认浮层；切换失败在菜单顶部提示，已有任务子代理与聊天记录保持不动。
-- 推理强度浮条改为简约平面底板：去掉外圈高光描边、顶部亮线、内阴影和蓝紫渐变光晕，浅色 / 深色主题都只保留一层柔和投影。
-- 增强浅色模式质感：提高菜单底色不透明度并加入冷色渐变与顶部高光，增加淡紫描边、裁切与多层投影，搜索框、选中导航、列表行与文件夹卡片同步加强边框和阴影层次，避免和浅色页面融在一起；深色模式保持原有设定。
-- 深度性能优化（不改变使用体验）：
-  - 团队模式相关投影与会话订阅移入菜单打开时才挂载的 `TeamOrb`，菜单关闭时不再因为会话状态变化整棵重渲染。
-  - 列表行启用 `content-visibility: auto`，每组只对前 11 行播放入场动画；提示浮层改为独立外部 store，悬停时不再带动整个模型菜单重渲染。
-  - 菜单毛玻璃从 30px 降到 18px 并去掉多余的 `brightness` 滤镜，提示框、确认浮层与详情底栏去掉不必要的 `backdrop-filter`，菜单弹入改为纯透明度过渡。
-  - 探测轮询不再每轮重算全部模型状态，进度请求不再重复加载 / 序列化完整健康库，轮询间隔调整为 500ms；清理失效的旧团队面板与滑块样式，打包体积减少约 18 KB。
-  - 保持毛玻璃效果的同时避免常驻动画，并补充 `prefers-reduced-motion` 适配。
-  - 修复打开页面时的明显卡顿：菜单未打开时不再同步构建全量模型目录、榜单索引与逐款评分，首屏只解析当前这一款模型，页面打开不再有长任务阻塞首帧；榜单行别名与同族锚点改为索引查找并缓存归一化结果，首次展开菜单时补算也很快；菜单定位改到展开前计算，展开时不再强制同步布局。
+## 1.5.0
 
-## 0.7.0
+Fix the stutter + make motion actually visible.
 
-- 模型详情页新增「上手体感」紫色重点卡片：简短描述实际使用感受与强项，并给出「更适合 / 注意」各一行；浅色与深色主题均有独立紫色底样式。
-- 首批为 62 款逐型号档案补充显式口碑（DeepSeek、Kimi、GLM、Qwen、MiMo、MiniMax、豆包、混元、Step、Muse、Flint、免费实验模型及视频模型等），并加入特殊规则（如混元 Hy4.1 Flash 的执行型取向与长对话一致性提醒）。
-- 未逐型号收录的模型不再留空：按 21 个模型系列 + 档位（轻量 / 旗舰 / 推理 / 代码）与公开榜单指标自动生成「推断」体感；资料不足时明确标注「资料有限」，保证任意新接入模型也能看到简短参考。
-- 卡片右上角显示证据等级（多源印证 / 有依据推断 / 推断 / 资料有限），底部一行标注依据类型与更新月份（如「依据：官方 / 榜单 / 社区口碑 · 更新 2026-12」）；不运行时联网、不展示外链。
-- 新增离线审计脚本 `audit-reviews.mjs`：检查逐型号口碑与档案是否一一对应，并统计基线模型与当前 DSH 缓存的覆盖层级，列出仅「资料有限」的模型便于后续补齐。
+- Removed the globally registered inherited `@property --ma-gx/--ma-gy` (it added two inherited custom properties to every style recalculation on the page).
+- Pointer-follow reflection is now an independent 340px composited glow (CSS `transform: translate3d` + transition) instead of rewriting panel variables and repainting gradients. No per-frame GPU sampling, no `backdrop-filter`.
+- Moderately strengthened panel open/close, row stagger, view dip, sliding indicator (overshoot), press spring, team-orb magnetism and reflection brightness so every effect is perceptible in real use.
 
-## 0.6.0
+## 1.4.0
 
-- 「我的 API」的母文件夹支持二级品牌文件夹：当一个 API 接入的原始模型总数超过 12 款时，进入该 API 后按模型品牌（豆包、DeepSeek、Qwen、智谱、Kimi 等）再分文件夹；未识别品牌合并到「其他」；总数 ≤ 12 或只有一个品牌分组时保持平铺。
-- 品牌子文件夹支持三级面包屑与逐级返回（点上级面包屑、返回按钮、Esc 或输入框为空时按 Backspace / ←），进入后只显示该品牌的模型。
-- 搜索或筛选激活时直接平铺匹配结果，清空后恢复品牌子文件夹网格；在 API 母文件夹或品牌子文件夹点「探测」时，分别探测该 API 全部模型或该品牌下的模型。
-- 顶层自适应文件夹阈值与其他分类（账号渠道、模型厂商、DeepSeek / EAC 账号）的组织方式保持不变。
+All motion is now switchable.
 
-## 0.5.1
+- New "Motion details" settings group: profile selector **All / Lite / Custom / Off** plus 10 individual toggles (exit animation, origin-aware popups, sliding indicator, FLIP shared element, list stagger, view transition, glass reflection follow, orb magnetism, press spring, micro feedback).
+- "Open/close animation = Off" still acts as the master switch; `prefers-reduced-motion` always disables everything.
 
-- 为模型厂商、账号渠道和 API 提供商补齐品牌标识：讯飞、商汤、Kilo Code、Liquid、Particle AI、Prime Intellect、Reflection、ScaleDown、Upstage、Flint（Recursive）等不再使用字母占位图。
-- 扩充常见 API 提供商的内置图标：SiliconCloud、Cline、Ollama、LM Studio、Azure AI、Vertex AI、Bedrock、Cerebras、SambaNova、Fireworks、Together、DeepInfra、Novita、Chutes、Nebius、Hyperbolic、Lambda、Cohere、Perplexity、百度、ModelScope、Replicate、Hugging Face、Cloudflare、GitHub Copilot、vLLM、New API、Open WebUI、Poe、百川、零一万物、Arcee、Parasail、Featherless、Poolside、Windsurf、火山引擎等。
-- 公司文件夹与 API 文件夹统一从品牌别名表自动匹配图标；Stealth 这类匿名代号使用中性隐身标识，Our Free Model 使用专属 ∞ 标识，不再显示单字母占位块。
+## 1.3.0
 
-## 0.5.0
+Paired, full-coverage motion.
 
-- 来源分类支持自适应文件夹：DeepSeek 账号、EAC 账号、账号渠道、我的 API、模型厂商按原始模型总数切换，≥ 15 款显示文件夹网格，< 15 款平铺成一列。
-- 「我的 API」每个 API 一个文件夹；DeepSeek / EAC 账号按渠道 / 平台分文件夹；账号渠道与模型厂商沿用公司母文件夹。
-- 搜索或筛选激活时直接展示平铺结果，清空后回到文件夹网格；探测、可用数、仅看可用、文件夹内搜索范围等逻辑同步适用于所有自适应文件夹。
+- **Paired enter/exit**: panel, source menu, row menu, team confirm bubble, toast and view switches all get faster exit animations; an opening panel can interrupt the exit losslessly.
+- **Origin-aware popups**: source menu grows from its chip, row menu from "⋯", team confirm from the orb, main panel from the trigger.
+- **Sliding indicators** on tabs, settings segmented controls and the reasoning-effort bar.
+- **FLIP shared element** from model row into the shrunk effort card and back.
+- **Pointer-follow glass reflection**, **magnetic team orb**, **spring press**, **micro feedback** (check-draw, star bounce, probe ripple, toast icon).
+- Only `transform` / `opacity` / `scale` are animated; everything is off under "Off" and `prefers-reduced-motion`.
 
-## 0.4.1
+## 1.2.1
 
-- 可用性探测支持全量模型：不再限制前 50 款；文件夹网格视图下可直接探测当前分类全部模型，文件夹内探测整个文件夹，「全部模型」探测全部模型。
-- 探测并发提高到 4，运行中可取消；重复点击时优先处理未检测/已过期的模型。
+- Stronger pseudo-frosted glass: top ambient reflection band, bottom edge highlight, diagonal sheen on popovers, four-side inner borders (bright top/left, dark right/bottom), deeper gradients and more visible grain; search field, segmented track and active pill inherit the glass inner edges.
 
-## 0.4.0
+## 1.2.0
 
-- 新增模型可用性探测：账号池零成本预检 + 最小请求探活 + 结果 TTL 缓存。
-- 新增状态点、异常标签、文件夹可用数、「仅看可用」筛选、详情页「测试这个模型」。
-- 新增「探测」工具栏按钮与检测进度/取消。
-- 搜索筛选、选型助手、并排对比、逐型号详解、推理强度坞等既有功能保留。
+Pseudo-frosted glass in four levels (Off / Light / Medium / Heavy), separate palettes for light and dark themes, applied consistently to the main panel and every overlay.
 
-## 0.3.x
+- Pure CSS static layers: multi-stop gradients + tiled SVG noise + 1px inner strokes. **No `backdrop-filter`** — zero per-frame GPU sampling cost.
+- Adjustable in Settings → Appearance → Glass quality.
 
-- 键盘导航、搜索与筛选、文件夹内搜索范围切换、对比托盘、自定义毛玻璃提示。
-- 性能优化：`React.memo`、稳定回调、延迟提示去重、降低毛玻璃开销。
+## 1.1.0
 
-## 0.2.x
+- **Group by connection source**: Free models / WorkBuddy / Channel accounts / My API, with vendor sub-groups inside; row menu → "Change source category" lets you override any model (stored locally, restore auto detection anytime).
+- **Model-vendor brand icons** restored: model rows, effort-stage header and the external trigger show the *model vendor's* mark (e.g. Claude inside WorkBuddy shows Anthropic), on a soft white rounded plate for both themes; unknown vendors fall back to a colored initial tile.
+- **Pick model, then pick reasoning effort**: picking a model with ≥2 effort levels no longer submits immediately — the list folds away and the panel shrinks (~180ms height transition) into a compact card with brand icon + model name + "choose reasoning effort", leaving only the segmented effort bar and team-collaboration orb. Submitting happens on effort click; Esc / click-outside / trigger cancels; back arrow returns to the list. 0–1 effort models submit straight away (optional "wait even with one level").
+- Source filter dropdown with two levels (category → channel); external trigger shows the vendor brand icon.
 
-- 公开榜单综合分、逐型号详解、输入/输出模态、选型助手、三款并排对比。
-- 账号渠道与模型厂商按公司归档为文件夹，我的 API 保持平铺。
+## 1.0.0
+
+Complete rewrite — lightweight and configurable.
+
+- Rebuilt from scratch: removed Swarm orchestration, rankings/benchmark scores, strengths & limitations, benchmark breakdowns, speed/price/value scores, model advisor, 3-model compare, detail page, folder/flat toggle and complex keyboard shortcuts.
+- Fixed-size panel (Compact 620×420 / Standard 742×482 / Wide 880×560) that doesn't jump between tabs, filters, search or settings; flips and clamps within the viewport when space is tight.
+- Live model list straight from the host `modelDirectories` store; search (space-separated tokens), All / Favorites / Recent tabs, source filter, "Available only" filter.
+- Row menu: favorite, copy model ID, change source category, probe this model, hide model.
+- Basic keyboard control (↑↓, Enter, ←→ on effort, layered Esc, Alt+M global toggle; IME-safe).
+- Classic segmented reasoning-effort bar; per-model effort memory.
+- Team-collaboration round button with confirm bubble when leaving a conversation with history.
+- One-screen settings panel (Appearance / Display / Behavior / Data) with live preview and config JSON export/import.
+- Light & dark themes; follow host `body[data-ds-dark-theme]` on Auto.
+- Host module exposes only `/dsh-model-atlas/probe`; on-demand availability probing with zero background polling and zero token use for cached state.
+
+## 0.10.0 (legacy, preserved in the v0.10.0 release)
+
+- Last release of the previous heavy version: Swarm orchestration panel and `/swarm` routing, >12 brand folders, purple usage-feel cards, fixed-height frame, View Transition crossfade, token-frugal probing. Full assets remain available in the `v0.10.0` tag / release.

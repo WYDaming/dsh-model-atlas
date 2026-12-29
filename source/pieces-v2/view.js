@@ -70,9 +70,13 @@
           if (result && result.ok === false) {
             const reason = result.error && (result.error.message || result.error.code)
             onError(`团队协作切换失败：${reason || '未知错误'}`)
+            SoundKit.play('error')
+          } else {
+            SoundKit.play(enabled ? 'teamOn' : 'teamOff')
           }
         } catch (error) {
           onError(`团队协作切换失败：${error instanceof Error ? error.message : String(error)}`)
+          SoundKit.play('error')
         } finally {
           setPending(false)
         }
@@ -192,6 +196,7 @@
         'aria-selected': selected,
         'data-kb': kb ? '1' : undefined,
         'data-ma-key': key,
+        onContextMenu: (event) => openRowMenu(event, entry),
       },
         h('button', {
           type: 'button',
@@ -220,7 +225,7 @@
           className: 'ma-row-act ma-row-more',
           'aria-label': '更多操作',
           'aria-haspopup': 'menu',
-          title: '更多',
+          title: '更多（右键模型行也可打开）',
           onClick: (event) => openRowMenu(event, entry),
         }, h(Icon, { name: 'more', size: 16 })),
       )
@@ -273,6 +278,11 @@
       const sessionId = props.sessionId || ''
 
       const [settings, setSettings] = useState(readSettings)
+
+      /* 界面音效：跟随设置里的开关、音量与主题音效包（新春 = 节庆专属，其余 = 淡雅简约） */
+      useEffect(() => {
+        SoundKit.configure(settings.soundOn !== false, settings.soundVolume == null ? 0.6 : settings.soundVolume, settings.theme)
+      }, [settings.soundOn, settings.soundVolume, settings.theme])
       const [open, setOpen] = useState(false)
       const [view, setView] = useState('list')
       const [query, setQuery] = useState('')
@@ -298,14 +308,26 @@
       const [kbIndex, setKbIndex] = useState(0)
       const [rowMenu, setRowMenu] = useState(null)
       const [previewNonce, setPreviewNonce] = useState(0)
+      const [reducedMotion, setReducedMotion] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return undefined
+        const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+        const onChange = () => setReducedMotion(mq.matches)
+        onChange()
+        if (mq.addEventListener) mq.addEventListener('change', onChange)
+        else if (mq.addListener) mq.addListener(onChange)
+        return () => {
+          if (mq.removeEventListener) mq.removeEventListener('change', onChange)
+          else if (mq.removeListener) mq.removeListener(onChange)
+        }
+      }, [])
 
-      const animOn = settings.animation !== 'off'
+      /* 系统开启「减弱动态效果」时，自动关掉烟花 / 粒子等动态层，只保留静态金边与回纹 */
+      const animOn = settings.animation !== 'off' && !reducedMotion
       const fxExit = animOn && settings.fxExit !== false
       const fxOrigin = animOn && settings.fxOrigin !== false
       const fxSlide = animOn && settings.fxSlide !== false
-      const fxFlip = animOn && settings.fxFlip !== false
       const fxStagger = animOn && settings.fxStagger !== false
-      const fxDip = animOn && settings.fxDip !== false
       const fxGlint = animOn && settings.fxGlint !== false
       const fxMagnet = animOn && settings.fxMagnet !== false
       const fxPress = animOn && settings.fxPress !== false
@@ -328,17 +350,24 @@
       const jobRef = useRef(null)
       jobRef.current = job
       const toastTimerRef = useRef(0)
+      const stageSoundTimerRef = useRef(0)
       const effortBusyRef = useRef(false)
       const actionsRef = useRef({})
       const lastPanelRef = useRef(null)
       const lastRowMenuNodeRef = useRef(null)
       const lastToastRef = useRef('')
-      const flipRef = useRef(null)
       const glintRafRef = useRef(0)
       const glintRef = useRef(null)
       const glintPosRef = useRef({ x: 170, y: 90 })
+      const fxNodesRef = useRef(null)
+      if (!fxNodesRef.current) fxNodesRef.current = new Set()
+      const fireworksRef = useRef(null)
+      const soundCloseRef = useRef(0)
+      const favoritesRef = useRef(favorites)
+      favoritesRef.current = favorites
 
       const showToast = useCallback((message) => {
+        SoundKit.play('toast')
         setToast(message)
         window.clearTimeout(toastTimerRef.current)
         toastTimerRef.current = window.setTimeout(() => setToast(''), 2200)
@@ -678,7 +707,12 @@
       }, [])
 
       const closeMenu = useCallback(() => {
+        if (Date.now() - soundCloseRef.current > 280) SoundKit.play('close')
         cancelRunningJob()
+        window.clearTimeout(stageSoundTimerRef.current)
+        stageSoundTimerRef.current = 0
+        window.clearTimeout(toastTimerRef.current)
+        setToast('')
         setJob(null)
         setOpen(false)
         setView('list')
@@ -713,6 +747,7 @@
         setPreviewNonce(prev => prev + 1)
         updatePos()
         setOpen(true)
+        SoundKit.play('open')
         try { load() } catch { /* store exposes load errors */ }
         refreshHealth()
       }, [available, load, updatePos, refreshHealth])
@@ -748,6 +783,8 @@
       }, [])
 
       const toggleFavorite = useCallback((key) => {
+        const had = favoritesRef.current.includes(key)
+        SoundKit.play(had ? 'unfavorite' : 'favorite')
         setFavorites(prev => {
           const next = prev.includes(key) ? prev.filter(x => x !== key) : [key, ...prev]
           writeJsonStorage(FAV_KEY, next)
@@ -797,6 +834,82 @@
         writeJsonStorage(SOURCE_OVERRIDE_KEY, {})
         showToast('已恢复全部自动归类')
       }, [showToast])
+
+      /* --- 新春主题的瞬时装饰：点击小火花 + 选模型盖小印章（直接挂 DOM，零 React 重渲染） --- */
+
+      const spawnFestNode = useCallback((className, text, ms) => {
+        if (settings.theme !== 'festival' || !animOn) return null
+        const el = panelRef.current
+        if (!el || !openRef.current) return null
+        const node = document.createElement('span')
+        node.className = className
+        node.setAttribute('aria-hidden', 'true')
+        if (text) node.textContent = text
+        el.appendChild(node)
+        fxNodesRef.current.add(node)
+        window.setTimeout(() => {
+          fxNodesRef.current.delete(node)
+          if (node.parentNode) node.parentNode.removeChild(node)
+        }, ms)
+        return node
+      }, [settings.theme, animOn])
+
+      const fireSpark = useCallback((event) => {
+        if (settings.theme !== 'festival' || !animOn || !fxMicro) return
+        const el = panelRef.current
+        if (!el || !event || typeof event.clientX !== 'number') return
+        const rect = el.getBoundingClientRect()
+        const x = event.clientX - rect.left
+        const y = event.clientY - rect.top
+        if (x < 0 || y < 0 || x > rect.width || y > rect.height) return
+        const node = spawnFestNode('ma-fest-spark', '', 540)
+        if (node) { node.style.left = x.toFixed(1) + 'px'; node.style.top = y.toFixed(1) + 'px' }
+      }, [settings.theme, animOn, fxMicro, spawnFestNode])
+
+      const fireSeal = useCallback(() => {
+        const node = spawnFestNode('ma-fest-seal', '福', 620)
+        if (node) SoundKit.play('seal')
+      }, [spawnFestNode])
+
+      useEffect(() => () => {
+        for (const node of fxNodesRef.current) {
+          if (node.parentNode) node.parentNode.removeChild(node)
+        }
+        fxNodesRef.current.clear()
+      }, [])
+
+      useEffect(() => {
+        if (settings.theme === 'festival') return
+        for (const node of fxNodesRef.current) {
+          if (node.parentNode) node.parentNode.removeChild(node)
+        }
+        fxNodesRef.current.clear()
+      }, [settings.theme])
+
+      /* 每次打开面板：从底部升空 1~4 发烟花弹，飞到随机位置后由内向外真实爆开（最小比旧烟花小两圈 268px，最大大三圈 568px） */
+      useEffect(() => {
+        if (!open || !panelMounted || settings.theme !== 'festival' || !animOn) return undefined
+        const host = fireworksRef.current
+        const panel = panelRef.current
+        if (!host || !panel) return undefined
+        let canvas = host.querySelector('canvas')
+        if (!canvas) {
+          canvas = document.createElement('canvas')
+          canvas.className = 'ma-fest-fw-canvas'
+          canvas.setAttribute('aria-hidden', 'true')
+          host.appendChild(canvas)
+        }
+        const pw = panel.clientWidth || 640
+        const ph = panel.clientHeight || 520
+        return startFestivalFireworks(canvas, pw, ph)
+      }, [open, panelMounted, settings.theme, animOn])
+
+      /* 新春氛围底噪：面板展开期间持续的极轻夜风 + 远处零星爆竹，关面板/关音效/关底噪/非新春主题即停 */
+      useEffect(() => {
+        const on = !!open && panelMounted && settings.theme === 'festival' && settings.soundOn !== false && settings.festivalAmbient !== false
+        SoundKit.ambient(on)
+        return () => SoundKit.ambient(false)
+      }, [open, panelMounted, settings.theme, settings.soundOn, settings.festivalAmbient])
 
       /* --- select model / apply effort --- */
 
@@ -869,63 +982,55 @@
         setProviderMenuOpen(false)
         setStageIndex(idx)
         setPendingChoice({ key: entry.key, entry, effort: rec })
-      }, [effortChoicesOf, recommendedEffortFor])
-
-      // Measure a row's brand mark (source side of the shared-element transition into the stage card).
-      const findRowBrandRect = useCallback((key) => {
-        const root = panelRef.current
-        if (!root || !key) return null
-        const rows = root.querySelectorAll('.ma-row')
-        for (const row of rows) {
-          if (row.getAttribute('data-ma-key') !== key) continue
-          const brand = row.querySelector('.ma-brand')
-          if (brand && typeof brand.getBoundingClientRect === 'function') {
-            const rect = brand.getBoundingClientRect()
-            if (rect.width) return rect
-          }
+        /* 新春主题里「福」字印章先响，木鱼+铜钱晚 95ms 落定，避免与印章同时被防抖吞掉 */
+        window.clearTimeout(stageSoundTimerRef.current)
+        if (settings.theme === 'festival') {
+          stageSoundTimerRef.current = window.setTimeout(() => {
+            stageSoundTimerRef.current = 0
+            SoundKit.play('stage', { gap: 0 })
+          }, 95)
+        } else {
+          SoundKit.play('stage')
         }
-        return null
-      }, [])
+      }, [effortChoicesOf, recommendedEffortFor, settings.theme])
 
       const cancelStage = useCallback(() => {
-        let flip = null
-        if (pendingChoice && fxFlip && panelRef.current) {
-          const brand = panelRef.current.querySelector('.ma-stage-head .ma-brand')
-          if (brand && typeof brand.getBoundingClientRect === 'function') {
-            const rect = brand.getBoundingClientRect()
-            if (rect.width) flip = { key: pendingChoice.key, rect, mode: 'back' }
-          }
-        }
-        flipRef.current = flip
+        SoundKit.play('back')
         setPendingChoice(null)
         setStageIndex(0)
         window.setTimeout(() => focusSearch(), 0)
-      }, [focusSearch, pendingChoice, fxFlip])
+      }, [focusSearch])
 
       const confirmStage = useCallback(async (effortId) => {
         const pending = pendingChoice
         if (!pending || busyKey || effortBusyRef.current) return
         const ok = await commitSelection(pending.entry, effortId)
         if (!ok) return
+        soundCloseRef.current = Date.now()
+        SoundKit.play('select')
         if (settings.closeOnSelect) closeMenu()
         else cancelStage()
       }, [pendingChoice, busyKey, commitSelection, settings.closeOnSelect, closeMenu, cancelStage])
 
       const choose = useCallback(async (entry) => {
         if (!entry || busyKey || effortBusyRef.current) return
+        setRowMenu(null)
+        setProviderMenuOpen(false)
+        fireSeal()
         const r = entry.model.reasoning
         const count = r && Array.isArray(r.efforts) ? r.efforts.length : 0
         const wait = settings.askEffort && (count >= 2 || (count === 1 && settings.confirmSingleEffort))
         if (wait) {
-          const rect = fxFlip ? findRowBrandRect(entry.key) : null
-          flipRef.current = rect ? { key: entry.key, rect, mode: 'enter' } : null
           enterStage(entry)
           return
         }
-        flipRef.current = null
         const ok = await commitSelection(entry)
-        if (ok && settings.closeOnSelect) closeMenu()
-      }, [busyKey, settings.askEffort, settings.confirmSingleEffort, settings.closeOnSelect, enterStage, commitSelection, closeMenu, findRowBrandRect, fxFlip])
+        if (ok) {
+          soundCloseRef.current = Date.now()
+          SoundKit.play('select')
+          if (settings.closeOnSelect) closeMenu()
+        }
+      }, [busyKey, settings.askEffort, settings.confirmSingleEffort, settings.closeOnSelect, enterStage, commitSelection, closeMenu, fireSeal])
 
       const applyEffort = useCallback(async (effortId) => {
         const provider = state.current && state.current.provider
@@ -942,6 +1047,7 @@
             setError(`${err.code || 'model/select'}: ${err.message || '推理强度切换失败'}`)
             return
           }
+          SoundKit.play('effort')
           const level = effortChoices.find(x => x.id === String(effortId))
           rememberEffort(currentKey, effortId, level && level.name, true)
           pushRecent(currentKey)
@@ -1012,7 +1118,7 @@
 
       const handleExportConfig = useCallback(() => {
         try {
-          const payload = { app: 'dsh-model-atlas', version: 2, exportedAt: new Date().toISOString(), settings, favorites, recent, hidden, overrides }
+          const payload = { app: 'dsh-model-atlas', version: 2, exportedAt: new Date().toISOString(), settings, favorites, recent, hidden, overrides, effortMap, effortPref }
           const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
           const url = URL.createObjectURL(blob)
           const a = document.createElement('a')
@@ -1026,7 +1132,7 @@
         } catch (err) {
           setError('导出失败：' + (err instanceof Error ? err.message : String(err)))
         }
-      }, [settings, favorites, recent, hidden, overrides, showToast])
+      }, [settings, favorites, recent, hidden, overrides, effortMap, effortPref, showToast])
 
       const handleImportFile = useCallback((file) => {
         try {
@@ -1060,6 +1166,24 @@
                 }
                 setOverrides(value)
                 writeJsonStorage(SOURCE_OVERRIDE_KEY, value)
+              }
+              if (parsed.effortMap && typeof parsed.effortMap === 'object' && !Array.isArray(parsed.effortMap)) {
+                const value = {}
+                for (const [k, v] of Object.entries(parsed.effortMap)) {
+                  if (typeof k !== 'string' || !v || typeof v !== 'object' || Array.isArray(v)) continue
+                  if (v.id === undefined || v.id === null || v.id === '') continue
+                  value[k] = { id: v.id, bucket: typeof v.bucket === 'string' ? v.bucket : '' }
+                }
+                setEffortMap(value)
+                writeJsonStorage(EFFORT_MAP_KEY, value)
+              }
+              if (parsed.effortPref && typeof parsed.effortPref === 'object' && !Array.isArray(parsed.effortPref)) {
+                const p = parsed.effortPref
+                const value = p.id === undefined || p.id === null || p.id === ''
+                  ? { id: '', bucket: '', label: '' }
+                  : { id: p.id, bucket: typeof p.bucket === 'string' ? p.bucket : '', label: typeof p.label === 'string' ? p.label : '' }
+                setEffortPref(value)
+                writeJsonStorage(EFFORT_PREF_KEY, value)
               }
               showToast('已导入配置')
             } catch (err) {
@@ -1107,6 +1231,7 @@
         const active = jobRef.current
         if (active && active.state === 'running') postProbe({ action: 'cancel', jobId: active.id }).catch(() => {})
         window.clearTimeout(toastTimerRef.current)
+        window.clearTimeout(stageSoundTimerRef.current)
       }, [])
 
       // Warm up probe health once after mount (feeds the trigger health dot). Run it when the
@@ -1224,59 +1349,16 @@
 
       useEffect(() => { setKbIndex(0) }, [open, query, tab, sourceFilter, onlyAvailable, view])
 
-      // FLIP shared-element transition: row brand mark <-> stage header brand mark.
+      // Focus the stage card when entering the shrink stage.
       const stageKey = pendingChoice ? pendingChoice.key : ''
       useLayoutEffect(() => {
-        const flip = flipRef.current
-        if (flip) {
-          flipRef.current = null
-          if (fxFlip && flip.rect) {
-            const root = panelRef.current
-            let target = null
-            if (root) {
-              if (flip.mode === 'back') {
-                const rows = root.querySelectorAll('.ma-row')
-                for (const row of rows) {
-                  if (row.getAttribute('data-ma-key') !== flip.key) continue
-                  target = row.querySelector('.ma-brand')
-                  break
-                }
-              } else {
-                target = root.querySelector('.ma-stage-head .ma-brand')
-              }
-            }
-            if (target && typeof target.getBoundingClientRect === 'function' && typeof target.animate === 'function') {
-              const to = target.getBoundingClientRect()
-              if (to.width) {
-                const dx = flip.rect.left - to.left
-                const dy = flip.rect.top - to.top
-                const sc = flip.rect.width / to.width
-                try {
-                  target.animate([
-                    { transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(3)})` },
-                    { transform: 'none' },
-                  ], { duration: flip.mode === 'back' ? 210 : 240, easing: 'cubic-bezier(.22, 1, .36, 1)' })
-                  if (flip.mode !== 'back' && root) {
-                    const nameEl = root.querySelector('.ma-stage-head .ma-stage-name')
-                    if (nameEl && typeof nameEl.animate === 'function') {
-                      nameEl.animate([
-                        { opacity: 0, transform: `translateY(${Math.max(-8, Math.min(8, dy * 0.25)).toFixed(1)}px)` },
-                        { opacity: 1, transform: 'none' },
-                      ], { duration: 180, delay: 45, easing: 'cubic-bezier(.22, 1, .36, 1)', fill: 'backwards' })
-                    }
-                  }
-                } catch { /* WAAPI unavailable: skip */ }
-              }
-            }
-          }
-        }
         if (stageKey) {
           const el = panelRef.current
           if (el && typeof el.focus === 'function') {
             try { el.focus({ preventScroll: true }) } catch { el.focus() }
           }
         }
-      }, [stageKey, view, fxFlip])
+      }, [stageKey, view])
 
       useEffect(() => {
         if (!open || view !== 'list' || !settings.keyboard) return
@@ -1298,6 +1380,7 @@
             const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown'
             const step = forward ? 1 : -1
             setStageIndex(prev => (prev + step + choices.length) % choices.length)
+            SoundKit.play('tick', { gap: 40 })
             return
           }
           if (event.key === 'Enter') {
@@ -1311,11 +1394,22 @@
           return
         }
         if (view !== 'list' || !settings.keyboard) return
+        if (event.key === '/' && !rowMenu && !providerMenuOpen) {
+          const t = event.target
+          const tag = t && t.tagName
+          const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)
+          if (!typing) {
+            event.preventDefault()
+            focusSearch()
+            return
+          }
+        }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           if (!flatEntries.length) return
           event.preventDefault()
           const step = event.key === 'ArrowDown' ? 1 : -1
           setKbIndex(prev => (prev + step + flatEntries.length) % flatEntries.length)
+          SoundKit.play('tick', { gap: 40 })
           return
         }
         if (event.key === 'Enter') {
@@ -1329,9 +1423,55 @@
         }
       }
 
+      const handlePanelClickSound = useCallback((event) => {
+        const t = event.target
+        if (!t || typeof t.closest !== 'function') return
+        if (t.closest('.ma-row-star, .ma-team-orb, .ma-effort')) return
+        if (t.closest('.ma-row') && !t.closest('.ma-row-more')) return
+        if (t.closest('.ma-row-more')) { SoundKit.play('menu'); return }
+        const sw = t.closest('.ma-switch')
+        if (sw) { SoundKit.play(sw.getAttribute('aria-checked') === 'true' ? 'toggleOff' : 'toggleOn'); return }
+        const seg = t.closest('.ma-seg-btn, .ma-fest-pick')
+        if (seg) { SoundKit.play(seg.classList.contains('is-active') ? 'tap' : 'switch'); return }
+        const tab = t.closest('.ma-tab')
+        if (tab) { if (!tab.classList.contains('is-active')) SoundKit.play('tab'); return }
+        const btn = t.closest('button, [role="menuitemradio"], [role="menuitem"]')
+        if (!btn || btn.disabled) return
+        const label = btn.getAttribute('aria-label') || ''
+        if (btn.classList.contains('ma-probe-btn')) { SoundKit.play('probe'); return }
+        if (btn.classList.contains('ma-stage-back')) { SoundKit.play('back'); return }
+        if (btn.classList.contains('ma-icon-btn')) {
+          if (label === '设置' || label === '打开设置') { SoundKit.play('settings'); return }
+          if (/返回/.test(label)) { SoundKit.play('back'); return }
+          if (/清空/.test(label)) { SoundKit.play('back'); return }
+          SoundKit.play('tap'); return
+        }
+        if (btn.classList.contains('ma-search-clear')) { SoundKit.play('back'); return }
+        if (btn.classList.contains('ma-chip-btn')) { SoundKit.play('switch'); return }
+        if (btn.closest('.ma-team-pop, .ma-rowmenu, .ma-source-pop')) { SoundKit.play('menu'); return }
+        SoundKit.play('tap')
+      }, [])
+
+      const handlePanelHoverSound = useCallback((event) => {
+        const t = event.target
+        if (!t || typeof t.closest !== 'function') return
+        const hot = t.closest('.ma-row, .ma-tab, .ma-seg-btn, .ma-fest-pick, .ma-effort, .ma-chip-btn, .ma-icon-btn, .ma-btn')
+        if (!hot) return
+        if (event.relatedTarget && hot.contains(event.relatedTarget)) return
+        SoundKit.play('hover', { gap: 70 })
+      }, [])
+
+      useEffect(() => {
+        if (error) SoundKit.play('error')
+      }, [error])
+
       const handlePanelMouseDown = (event) => {
         const target = event.target
         if (providerMenuOpen && !(target && target.closest && target.closest('.ma-provider-wrap'))) setProviderMenuOpen(false)
+        if (rowMenu && target && typeof target.closest === 'function'
+          && !target.closest('.ma-rowmenu') && !target.closest('.ma-row-more')) {
+          setRowMenu(null)
+        }
       }
 
       const handleProbeClick = () => {
@@ -1343,22 +1483,25 @@
       const openRowMenu = useCallback((event, entry) => {
         event.preventDefault()
         event.stopPropagation()
-        if (rowMenu && rowMenu.key === entry.key) {
-          setRowMenu(null)
-          return
-        }
         const r = event.currentTarget.getBoundingClientRect()
         const menuWidth = 184
         const menuHeight = settings.showProbe ? 212 : 172
         const vw = window.innerWidth
         const vh = window.innerHeight
-        const left = Math.max(8, Math.min(r.right - menuWidth, vw - menuWidth - 8))
-        let top = r.bottom + 4
-        if (top + menuHeight > vh - 8) top = Math.max(8, r.top - menuHeight - 4)
-        const ox = Math.max(10, Math.min(menuWidth - 10, r.left + r.width / 2 - left))
-        const oy = top >= r.bottom ? 0 : menuHeight
-        setRowMenu({ key: entry.key, left, top, screen: 'main', origin: `${Math.round(ox)}px ${oy}px` })
-      }, [rowMenu, settings.showProbe])
+        const atPoint = event.type === 'contextmenu' && typeof event.clientX === 'number' && (event.clientX || event.clientY)
+        const left = atPoint
+          ? Math.max(8, Math.min(event.clientX, vw - menuWidth - 8))
+          : Math.max(8, Math.min(r.right - menuWidth, vw - menuWidth - 8))
+        let top = atPoint
+          ? Math.max(8, Math.min(event.clientY, vh - menuHeight - 8))
+          : r.bottom + 4
+        if (!atPoint && top + menuHeight > vh - 8) top = Math.max(8, r.top - menuHeight - 4)
+        const ox = atPoint ? Math.round(event.clientX - left) : Math.max(10, Math.min(menuWidth - 10, r.left + r.width / 2 - left))
+        const oy = atPoint ? Math.round(event.clientY - top) : (top >= r.bottom ? 0 : menuHeight)
+        const next = { key: entry.key, left, top, screen: 'main', origin: `${Math.round(ox)}px ${oy}px` }
+        /* 函数式更新 + 只依赖 showProbe：菜单开合不再让整张模型列表重渲染 */
+        setRowMenu(prev => (prev && prev.key === entry.key ? null : next))
+      }, [settings.showProbe])
 
       /* --- trigger + panel rendering --- */
 
@@ -1412,7 +1555,7 @@
                 ref: searchRef,
                 className: 'ma-search-input',
                 value: query,
-                onChange: e => setQuery(e.target.value),
+                onChange: e => { setQuery(e.target.value); SoundKit.play('type', { gap: 32 }) },
                 onCompositionStart: () => { composingRef.current = true },
                 onCompositionEnd: () => { composingRef.current = false },
                 placeholder: '搜索模型或厂商',
@@ -1527,7 +1670,6 @@
                   h('span', { className: 'ma-indicator', 'aria-hidden': true }),
                   effortChoices.map(level => {
                     const active = String(level.id) === String(effectiveEffort) || String(level.id) === effortPending
-                    const pending = String(level.id) === effortPending
                     return h('button', {
                       key: level.id,
                       type: 'button',
@@ -1536,7 +1678,7 @@
                       'data-ma-slide': String(level.id) === String(effortPending || effectiveEffort) ? '1' : undefined,
                       disabled: locked || !!busyKey || !!effortPending,
                       onClick: () => applyEffort(level.id),
-                    }, pending ? h(Spinner, { size: 11 }) : null, level.name)
+                    }, level.name)
                   }))) : null,
               settings.showTeam ? h(TeamOrb, { teamProps: props, locked: locked || !!busyKey, popRef: teamPopRef, onError: setError, themeAttr, glassAttr: settings.glass, exitMs, magnet: fxMagnet, origin: fxOrigin, press: fxPress }) : null)
             : null,
@@ -1627,7 +1769,7 @@
         : { visibility: 'hidden' }
       if (panelInline.origin !== undefined) delete panelInline.origin
       if (panelIsClosing) panelInline.pointerEvents = 'none'
-
+      const festivalTheme = settings.theme === 'festival'
       const menuNode = panelMounted && panelSnap ? ReactDOM.createPortal(
         h('div', {
           className: 'ma-layer',
@@ -1645,7 +1787,6 @@
             'data-ma-stage': panelSnap.stage ? '1' : undefined,
             'data-ma-closing': panelIsClosing ? '1' : undefined,
             'data-ma-fx-micro': fxMicro ? undefined : '0',
-            'data-ma-fx-dip': fxDip ? undefined : '0',
             'data-ma-fx-stagger': fxStagger ? undefined : '0',
             'aria-hidden': panelIsClosing ? 'true' : undefined,
             style: panelInline,
@@ -1653,9 +1794,23 @@
             role: 'dialog',
             'aria-label': panelSnap.label,
             onMouseDown: handlePanelMouseDown,
+            onClickCapture: handlePanelClickSound,
+            onPointerOver: handlePanelHoverSound,
+            onPointerDown: fireSpark,
             onMouseMove: handlePanelGlint,
           },
             settings.glass !== 'off' && fxGlint ? h('span', { className: 'ma-glint', ref: glintRef, 'aria-hidden': true }) : null,
+            festivalTheme ? h(React.Fragment, null,
+              h('span', { className: 'ma-fest-gold', 'aria-hidden': true }),
+              h('span', { className: 'ma-fest-fireworks', ref: fireworksRef, 'aria-hidden': true },
+                h('canvas', { className: 'ma-fest-fw-canvas', 'aria-hidden': true })),
+              h('span', { className: 'ma-fest-frame', 'aria-hidden': true },
+                h('i', { className: 'ma-fest-corner is-tl' }),
+                h('i', { className: 'ma-fest-corner is-tr' }),
+                h('i', { className: 'ma-fest-corner is-br' }),
+                h('i', { className: 'ma-fest-corner is-bl' })),
+              h('span', { className: 'ma-fest-badge', 'aria-hidden': true }, '新春'),
+            ) : null,
             panelSnap.content,
           ),
         ),
@@ -1771,4 +1926,301 @@
         rowMenuNode,
         toastNode,
       )
+    }
+    /* ---------- 新春开场烟花：底部升空 → 由内向外真实爆开（Canvas 2D 粒子，逐帧清屏重绘，不留印痕） ---------- */
+
+    function startFestivalFireworks(canvas, W, H) {
+      const ctx = canvas.getContext('2d')
+      if (!ctx || W < 10 || H < 10) return () => {}
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.15)
+      canvas.width = Math.round(W * dpr)
+      canvas.height = Math.round(H * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+      const makeGlow = (r, g, b) => {
+        const c = document.createElement('canvas')
+        c.width = c.height = 48
+        const g2 = c.getContext('2d')
+        const grad = g2.createRadialGradient(24, 24, 0, 24, 24, 24)
+        grad.addColorStop(0, 'rgba(255,255,255,.92)')
+        grad.addColorStop(0.2, 'rgba(' + r + ',' + g + ',' + b + ',.78)')
+        grad.addColorStop(0.55, 'rgba(' + r + ',' + g + ',' + b + ',.24)')
+        grad.addColorStop(1, 'rgba(' + r + ',' + g + ',' + b + ',0)')
+        g2.fillStyle = grad
+        g2.fillRect(0, 0, 48, 48)
+        return c
+      }
+      const glowWarm = makeGlow(255, 196, 112)
+      const glowWhite = makeGlow(255, 242, 220)
+
+      const rand = Math.random
+      const rr = (a, b) => a + rand() * (b - a)
+      const TAU = Math.PI * 2
+      const pick = arr => arr[Math.floor(rand() * arr.length)]
+      const C = {
+        gold: '255,208,138', gold2: '255,182,102', gold3: '255,224,168',
+        copper: '255,150,74', copper2: '255,170,96', white: '255,247,236', core: '255,244,226',
+      }
+      const COLOR_PAL = ['255,213,120', '255,150,182', '198,156,252', '128,235,216', '255,166,96']
+
+      const rockets = []
+      const parts = []
+      const flashes = []
+      const budget = 1900
+
+      /* 随机 1~4 发；尺寸 268~568px（直径）；先从面板底部升到随机高点 */
+      const count = 1 + Math.floor(rand() * 4)
+      const bag = ['A', 'B', 'C', 'D']
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(rand() * (i + 1))
+        const t = bag[i]; bag[i] = bag[j]; bag[j] = t
+      }
+      for (let i = 0; i < count; i++) {
+        const size = rr(268, 568)
+        const apexX = W * rr(0.18, 0.82)
+        const apexY = H * rr(0.2, 0.54)
+        const x0 = Math.max(W * 0.08, Math.min(W * 0.92, apexX + rr(-W * 0.16, W * 0.16)))
+        rockets.push({
+          x0, y0: H + 6, x: x0, y: H + 6, tvx: 0, tvy: 0,
+          apexX, apexY, size, variant: bag[i % bag.length],
+          wait: i * 95 + rr(0, 130), dur: rr(520, 700), t: 0, done: false,
+          wob: rr(3, 10), seed: rr(0, 10),
+        })
+      }
+
+      const addPart = (o) => {
+        if (parts.length >= budget) return
+        parts.push(Object.assign({
+          x: 0, y: 0, vx: 0, vy: 0, age: 0, max: 700, drag: 2.2, grav: 180,
+          kind: 'needle', width: 1.0, alpha: 0.55, rgb: C.white, coreRgb: null, fuzz: false,
+          spr: null, size: 1.0, trail: 0.07, twinkle: false, seed: rr(0, 6),
+        }, o))
+      }
+
+      const explode = (r) => {
+        const cx = r.x, cy = r.y
+        const Rr = r.size / 2
+        const k = Math.max(0.72, Math.min(1.28, Rr / 190))
+        flashes.push({ x: cx, y: cy, t: 0, dur: 220, r0: Rr * 0.03, r1: Rr * 0.34, alpha: 0.72 })
+
+        const streak = (ang, dist, drag, grav, maxMs, width, rgb, coreRgb, fuzz, alpha) => {
+          const v = Rr * drag * dist
+          addPart({ kind: 'streak', x: cx, y: cy, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, drag, grav, max: rr(maxMs[0], maxMs[1]), width: width * k, rgb, coreRgb: coreRgb || C.core, fuzz, alpha: alpha == null ? 0.8 : alpha, trail: rr(0.17, 0.23), twinkle: true })
+        }
+        const needle = (ang, dist, drag, grav, maxMs, width, rgb, alpha) => {
+          const v = Rr * drag * dist
+          addPart({ kind: 'needle', x: cx, y: cy, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, drag, grav, max: rr(maxMs[0], maxMs[1]), width: width * k, rgb, alpha, trail: rr(0.065, 0.095) })
+        }
+        const spark = (ang, dist, drag, grav, maxMs, size, warm, rgb, twinkle) => {
+          const v = Rr * drag * dist
+          addPart({ kind: 'spark', x: cx, y: cy, vx: Math.cos(ang) * v, vy: Math.sin(ang) * v, drag, grav, max: rr(maxMs[0], maxMs[1]), size: size * (0.75 + rand() * 0.45) * k, spr: warm ? glowWarm : glowWhite, rgb: rgb || (warm ? C.gold3 : C.white), alpha: 0.86, trail: 0, twinkle })
+        }
+
+        if (r.variant === 'A') {
+          /* A 白芯蒲公英：亮白爆芯 + 密集细针 + 金色毛刺长针 */
+          for (let i = 0; i < 32; i++) streak((i / 32) * TAU + rr(-0.12, 0.12), rr(1.02, 1.28), 2.05, 170, [780, 1060], rr(1.7, 2.3), pick([C.gold, C.gold2, C.gold3]), C.core, true, 0.8)
+          for (let i = 0; i < 52; i++) needle(rand() * TAU, rr(0.55, 1.08), 3.2, 90, [320, 520], rr(0.85, 1.2), C.gold3, 0.48)
+          for (let i = 0; i < 120; i++) needle(rand() * TAU, rr(0.15, 0.46), 7.5, 60, [210, 380], rr(0.85, 1.18), C.white, 0.6)
+          for (let i = 0; i < 48; i++) { const wm = rand() < 0.5; spark(rand() * TAU, rr(0.12, 1.0), 2.4, 110, [440, 800], rr(0.8, 1.75), wm, wm ? C.gold3 : C.white, true) }
+        } else if (r.variant === 'B') {
+          /* B 虎尾金柳：粗亮芯 + 毛刺，在重力下自然下垂成弧 */
+          for (let i = 0; i < 30; i++) streak((i / 30) * TAU + rr(-0.08, 0.08), rr(1.08, 1.4), 1.35, 560, [1150, 1450], rr(2.0, 2.75), pick([C.gold, C.copper, C.gold2, C.gold3]), C.core, true, 0.82)
+          for (let i = 0; i < 16; i++) streak(rand() * TAU, rr(0.6, 0.92), 1.7, 420, [740, 1000], rr(1.6, 2.15), C.gold3, C.core, true, 0.7)
+          for (let i = 0; i < 46; i++) needle(rand() * TAU, rr(0.14, 0.62), 5.5, 120, [230, 420], 1.0, C.white, 0.56)
+          for (let i = 0; i < 40; i++) spark(rand() * TAU, rr(0.15, 1.05), 1.8, 320, [480, 840], rr(0.75, 1.55), true, C.gold3, true)
+        } else if (r.variant === 'C') {
+          /* C 双芯叠爆：白针外圈 + 铜橙厚花瓣 + 白芯细针 */
+          for (let i = 0; i < 22; i++) streak((i / 22) * TAU + rr(-0.08, 0.08), rr(1.05, 1.26), 2.0, 150, [820, 1080], rr(1.6, 2.1), '255,234,200', '255,248,238', true, 0.72)
+          for (let i = 0; i < 30; i++) streak((i / 30) * TAU + rr(-0.08, 0.08), rr(0.72, 0.94), 2.5, 190, [800, 1060], rr(2.4, 3.1), pick([C.copper, C.copper2, '255,142,68']), '255,236,200', true, 0.82)
+          for (let i = 0; i < 112; i++) needle(rand() * TAU, rr(0.15, 0.5), 7.0, 70, [220, 390], 1.0, C.white, 0.6)
+          for (let i = 0; i < 46; i++) { const wm = rand() < 0.55; spark(rand() * TAU, rr(0.12, 1.0), 2.3, 130, [420, 780], rr(0.8, 1.75), wm, wm ? C.gold3 : C.white, true) }
+        } else {
+          /* D 彩焰锦灯：保留白芯与虎尾，花瓣换成金 / 桃 / 紫 / 青 / 橙 */
+          for (let i = 0; i < 30; i++) streak((i / 30) * TAU + rr(-0.08, 0.08), rr(1.08, 1.38), 1.4, 500, [1120, 1420], rr(1.9, 2.6), pick(COLOR_PAL), C.core, true, 0.8)
+          for (let i = 0; i < 16; i++) streak(rand() * TAU, rr(0.58, 0.9), 1.8, 380, [720, 980], rr(1.5, 2.05), pick(COLOR_PAL), C.core, true, 0.7)
+          for (let i = 0; i < 50; i++) needle(rand() * TAU, rr(0.14, 0.58), 5.5, 120, [230, 420], 1.0, C.white, 0.58)
+          for (let i = 0; i < 52; i++) { const wm = rand() < 0.35; spark(rand() * TAU, rr(0.15, 1.02), 1.9, 300, [480, 840], rr(0.75, 1.55), wm, wm ? C.gold3 : pick(COLOR_PAL), true) }
+        }
+      }
+
+      let raf = 0
+      let last = 0
+      let stopped = false
+
+      const frame = (now) => {
+        if (stopped) return
+        if (!last) last = now
+        const dt = Math.min(32, Math.max(1, now - last))
+        last = now
+        const dts = dt / 1000
+
+        /* 每帧彻底清屏后重绘，不存在残影印痕 */
+        ctx.clearRect(0, 0, W, H)
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.lineCap = 'round'
+
+        let busy = false
+
+        /* 升空烟花弹 */
+        for (let i = 0; i < rockets.length; i++) {
+          const r = rockets[i]
+          if (r.done) continue
+          busy = true
+          if (r.wait > 0) {
+            r.wait -= dt
+            if (r.wait > 0) continue
+            SoundKit.play('fwLaunch', { gap: 90 })
+          }
+          r.t += dt
+          const p = Math.min(1, r.t / r.dur)
+          const oldX = r.x, oldY = r.y
+          const e = 1 - Math.pow(1 - p, 2.1)
+          r.x = r.x0 + (r.apexX - r.x0) * e + Math.sin(p * 6.5 + r.seed) * r.wob * (1 - p)
+          r.y = r.y0 - (r.y0 - r.apexY) * e
+          r.tvx = (r.x - oldX) / dts; r.tvy = (r.y - oldY) / dts
+          const tx = r.x - r.tvx * 0.085, ty = r.y - r.tvy * 0.085
+          ctx.strokeStyle = 'rgba(255,214,150,.42)'
+          ctx.lineWidth = 1.9
+          ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(r.x, r.y); ctx.stroke()
+          ctx.strokeStyle = 'rgba(255,248,232,.55)'
+          ctx.lineWidth = 0.75
+          ctx.beginPath(); ctx.moveTo((tx + r.x) / 2, (ty + r.y) / 2); ctx.lineTo(r.x, r.y); ctx.stroke()
+          const gr = 22 + Math.sin(now * 0.05 + r.seed) * 3
+          ctx.globalAlpha = 0.85
+          ctx.drawImage(glowWarm, r.x - gr / 2, r.y - gr / 2, gr, gr)
+          ctx.globalAlpha = 1
+          const drops = dt > 20 ? 2 : 1
+          for (let d = 0; d < drops; d++) {
+            if (rand() < 0.85) addPart({
+              kind: 'spark', x: r.x + rr(-2, 2), y: r.y + rr(-1, 3),
+              vx: rr(-24, 24), vy: rr(30, 85), drag: 1.7, grav: 170, max: rr(220, 400),
+              size: rr(0.7, 1.35), spr: glowWarm, rgb: C.gold3, alpha: 0.66, trail: 0, twinkle: true,
+            })
+          }
+          if (p >= 1) { r.done = true; SoundKit.play('fwBurst', { gap: 110 }); explode(r) }
+        }
+
+        /* 爆开闪光 */
+        for (let i = flashes.length - 1; i >= 0; i--) {
+          const f = flashes[i]
+          f.t += dt
+          const k = f.t / f.dur
+          if (k >= 1) { flashes.splice(i, 1); continue }
+          busy = true
+          const ease = 1 - Math.pow(1 - k, 3)
+          const rad = (f.r0 + (f.r1 - f.r0) * ease) * 2.7
+          ctx.globalAlpha = Math.pow(1 - k, 1.3) * f.alpha
+          ctx.drawImage(glowWhite, f.x - rad / 2, f.y - rad / 2, rad, rad)
+          ctx.globalAlpha = 1
+          const cr = f.r1 * 0.1 * (1 - k * 0.75)
+          if (cr > 0.4) {
+            ctx.fillStyle = 'rgba(255,252,242,' + (0.62 * (1 - k)).toFixed(2) + ')'
+            ctx.beginPath(); ctx.arc(f.x, f.y, cr, 0, TAU); ctx.fill()
+          }
+        }
+
+        /* 爆开后的粒子（拖尾由速度方向即时计算，不靠残影累积） */
+        let w = 0
+        for (let i = 0; i < parts.length; i++) {
+          const q = parts[i]
+          if (q.age + dt >= q.max) { q.dead = true; continue }
+          busy = true
+          q.age += dt
+          const damp = Math.exp(-q.drag * dts)
+          q.vx *= damp
+          q.vy = q.vy * damp + q.grav * dts
+          q.x += q.vx * dts
+          q.y += q.vy * dts
+          const lk = 1 - q.age / q.max
+          let a = q.alpha * Math.pow(lk, q.kind === 'spark' ? 0.8 : 0.62)
+          if (q.twinkle) a *= 0.72 + 0.28 * Math.sin(q.age * 0.036 + q.seed)
+
+          if (q.kind === 'streak') {
+            const T = q.trail
+            const tx = q.x - q.vx * T, ty = q.y - q.vy * T - q.grav * T * T * 0.45
+            const mx = (tx + q.x) / 2, my = (ty + q.y) / 2
+            const wd = q.width * (0.55 + 0.45 * lk)
+            ctx.strokeStyle = 'rgba(' + q.rgb + ',' + (a * 0.36).toFixed(3) + ')'
+            ctx.lineWidth = wd * 0.9
+            ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(mx, my); ctx.stroke()
+            ctx.strokeStyle = 'rgba(' + q.rgb + ',' + (a * 0.9).toFixed(3) + ')'
+            ctx.lineWidth = wd
+            ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(q.x, q.y); ctx.stroke()
+            if (q.coreRgb) {
+              ctx.strokeStyle = 'rgba(' + q.coreRgb + ',' + (a * 0.62).toFixed(3) + ')'
+              ctx.lineWidth = Math.max(0.55, wd * 0.32)
+              ctx.beginPath(); ctx.moveTo(tx + (q.x - tx) * 0.45, ty + (q.y - ty) * 0.45); ctx.lineTo(q.x, q.y); ctx.stroke()
+            }
+            if (q.fuzz) {
+              const vmag = Math.hypot(q.vx, q.vy) || 1
+              const nx = -q.vy / vmag, ny = q.vx / vmag
+              const len = q.width * 1.9
+              ctx.strokeStyle = 'rgba(' + q.rgb + ',' + (a * 0.4).toFixed(3) + ')'
+              ctx.lineWidth = Math.max(0.55, wd * 0.36)
+              for (let side = -1; side <= 1; side += 2) {
+                for (let ti = 0; ti < 2; ti++) {
+                  const ft = 0.28 + ti * 0.4 + rand() * 0.1
+                  const fx = q.x - (q.x - tx) * ft, fy = q.y - (q.y - ty) * ft
+                  const L = len * rr(0.55, 1)
+                  ctx.beginPath()
+                  ctx.moveTo(fx, fy)
+                  ctx.lineTo(fx + nx * side * L - (q.vx / vmag) * 1.2, fy + ny * side * L - (q.vy / vmag) * 1.2)
+                  ctx.stroke()
+                }
+              }
+            }
+            const hg = Math.max(6, q.width * 4.2)
+            ctx.globalAlpha = Math.min(1, a * 0.72)
+            ctx.drawImage(glowWarm, q.x - hg / 2, q.y - hg / 2, hg, hg)
+            ctx.globalAlpha = 1
+            if (lk > 0.3 && rand() < dt * 0.011 && parts.length < budget) {
+              const ang0 = rand() * TAU
+              addPart({
+                kind: 'spark', x: q.x, y: q.y,
+                vx: q.vx * 0.18 + Math.cos(ang0) * rr(8, 46), vy: q.vy * 0.18 + Math.sin(ang0) * rr(8, 46),
+                drag: 2.2, grav: q.grav * 0.6 + 120, max: rr(280, 540), size: rr(0.7, 1.45),
+                spr: glowWarm, rgb: q.coreRgb || q.rgb, alpha: 0.6, trail: 0, twinkle: true,
+              })
+            }
+          } else if (q.kind === 'needle') {
+            const T = q.trail
+            const tx = q.x - q.vx * T, ty = q.y - q.vy * T
+            ctx.strokeStyle = 'rgba(' + q.rgb + ',' + a.toFixed(3) + ')'
+            ctx.lineWidth = q.width * (0.65 + 0.35 * lk)
+            ctx.beginPath()
+            ctx.moveTo(tx, ty)
+            ctx.lineTo(q.x, q.y)
+            ctx.stroke()
+          } else {
+            const sz = q.size * (4.0 + 1.2 * lk)
+            ctx.globalAlpha = Math.min(1, a * 0.85)
+            ctx.drawImage(q.spr, q.x - sz / 2, q.y - sz / 2, sz, sz)
+            ctx.globalAlpha = 1
+            if (q.rgb) {
+              ctx.fillStyle = 'rgba(' + q.rgb + ',' + Math.min(1, a).toFixed(3) + ')'
+              ctx.beginPath(); ctx.arc(q.x, q.y, Math.max(0.45, q.size * 0.5), 0, TAU); ctx.fill()
+            }
+          }
+          parts[w++] = q
+        }
+        parts.length = w
+
+        ctx.globalCompositeOperation = 'source-over'
+
+        if (!busy) {
+          ctx.clearRect(0, 0, W, H)
+          raf = 0
+          return
+        }
+        raf = window.requestAnimationFrame(frame)
+      }
+
+      raf = window.requestAnimationFrame(frame)
+
+      return () => {
+        stopped = true
+        if (raf) window.cancelAnimationFrame(raf)
+        raf = 0
+        ctx.clearRect(0, 0, W, H)
+      }
     }

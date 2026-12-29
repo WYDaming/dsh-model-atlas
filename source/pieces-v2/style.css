@@ -1,5 +1,5 @@
 /* ============================================================
-   DSH Model Atlas v1.5.2 — styles
+   DSH Model Atlas v1.6.0 — styles
    Design: clean surfaces; crisp borders; layered shadow; optional
    pseudo-frosted glass + pointer-follow reflection (static gradients,
    never backdrop-filter); paired enter/exit motion for every layer.
@@ -336,12 +336,10 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
   animation-delay: calc(var(--ma-i, 0) * 12ms);
 }
 
-/* view switch dip: list <-> shrunk stage <-> settings */
+/* view body wrapper: list <-> shrunk stage <-> settings */
 .ma-view-dip {
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column;
-  animation: ma-view-dip 180ms cubic-bezier(.22, 1, .36, 1);
 }
-.ma-panel[data-ma-anim='off'] .ma-view-dip { animation: none; }
 
 @keyframes ma-snappy {
   from { opacity: 0; transform: translateY(5px) scale(.965); }
@@ -370,10 +368,6 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
   0% { opacity: 1; transform: scale(1); }
   28% { opacity: 1; transform: scale(1.015); }
   100% { opacity: 0; transform: translateY(6px) scale(.94); }
-}
-@keyframes ma-view-dip {
-  from { opacity: 0; transform: translateY(7px) scale(.988); }
-  to { opacity: 1; transform: none; }
 }
 @keyframes ma-row-in {
   0% { opacity: 0; transform: translateY(10px) scale(.985); }
@@ -799,6 +793,13 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
 .ma-set-block { display: flex; flex-direction: column; gap: 8px; padding: 9px 2px 12px; border-bottom: 1px solid var(--ma-border-soft); }
 .ma-set-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
 .ma-btn-row { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.ma-vol-ctrl { display: inline-flex; align-items: center; gap: 8px; }
+.ma-vol-range {
+  width: 132px; height: 22px; margin: 0; padding: 0; cursor: pointer;
+  accent-color: var(--ma-accent); background: transparent;
+}
+.ma-vol-range:disabled { opacity: .45; cursor: default; }
+.ma-vol-range:focus-visible { outline: 2px solid var(--ma-accent-soft); outline-offset: 2px; border-radius: 6px; }
 
 .ma-seg { position: relative; display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 9px; background: var(--ma-bg-subtle); --ma-ind-r: 7px; }
 .ma-seg-btn {
@@ -812,6 +813,29 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
 .ma-seg-btn.is-active { background: var(--ma-raise); color: var(--ma-text); font-weight: 650; box-shadow: var(--ma-raise-shadow); }
 .ma-seg[data-ma-ind-ready] .ma-seg-btn.is-active { background: transparent; box-shadow: none; }
 .ma-seg-btn:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--ma-accent-soft); }
+.ma-seg[data-ma-ind-empty] .ma-indicator { opacity: 0; }
+
+/* 主题：新春独立烫金按钮 */
+.ma-theme-ctrl { display: inline-flex; align-items: center; gap: 9px; }
+.ma-fest-pick {
+  position: relative; display: inline-flex; align-items: center; gap: 4px;
+  height: 31px; padding: 0 13px 0 10px; border-radius: 10px; cursor: pointer;
+  font-size: 12px; font-weight: 700; letter-spacing: .08em; color: #4a2506;
+  background: linear-gradient(135deg, #fff3cc 0%, #f4cd72 20%, #d99a34 42%, #fbe6a6 58%, #c8862a 78%, #f7d682 100%);
+  border: 1px solid rgba(255, 236, 180, .9);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), inset 0 -1px 0 rgba(122, 66, 10, .5),
+    0 2px 6px rgba(60, 32, 6, .4), 0 0 0 1px rgba(122, 72, 16, .4);
+  text-shadow: 0 1px 0 rgba(255, 248, 220, .65);
+  transition: transform .16s cubic-bezier(.34, 1.56, .64, 1), box-shadow .18s ease, filter .16s ease;
+}
+.ma-fest-pick-star { font-size: 11px; line-height: 1; color: #8a4509; text-shadow: 0 1px 0 rgba(255, 248, 220, .7); transform: translateY(-.5px); }
+.ma-fest-pick:hover { filter: brightness(1.07); transform: translateY(-1px); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .75), inset 0 -1px 0 rgba(122, 66, 10, .5), 0 3px 9px rgba(60, 32, 6, .45), 0 0 0 1px rgba(122, 72, 16, .45), 0 0 12px rgba(255, 198, 96, .35); }
+.ma-fest-pick:active { transform: translateY(0) scale(.97); }
+.ma-fest-pick.is-active {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8), inset 0 -1px 0 rgba(122, 66, 10, .55),
+    0 0 0 1.5px rgba(255, 222, 140, .95), 0 0 14px rgba(255, 190, 84, .5), 0 2px 7px rgba(50, 26, 4, .5);
+}
+.ma-fest-pick:focus-visible { outline: none; box-shadow: 0 0 0 2px rgba(255, 214, 122, .8); }
 
 .ma-switch {
   position: relative; flex: 0 0 auto; width: 36px; height: 22px; padding: 0;
@@ -873,7 +897,6 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
 .ma-panel[data-ma-fx-stagger='0'] .ma-section-title,
 .ma-panel[data-ma-fx-stagger='0'] .ma-row,
 .ma-panel[data-ma-fx-stagger='0'] .ma-anim-demo-row { animation: none; }
-.ma-panel[data-ma-fx-dip='0'] .ma-view-dip { animation: none; }
 .ma-panel[data-ma-fx-micro='0'] .ma-row-check,
 .ma-panel[data-ma-fx-micro='0'] .ma-row-check svg path,
 .ma-panel[data-ma-fx-micro='0'] .ma-row-star.is-on svg,
@@ -887,13 +910,354 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
   transform: translate3d(var(--ma-mag-x, 0px), var(--ma-mag-y, 0px), 0);
 }
 
+/* ============================================================
+   新春 · 贺岁主题（主题项里的「新春」）
+   细金线边框 + 四角回纹 + 灯火朱红配色；团队圆钮变红灯笼；
+   背后金色光尘缓慢飘落；打开时紫金烟花约 0.7s；
+   点按溅小火花、选模型盖一枚「福」字小印章；
+   推理强度 / tab / 设置分段选中态为金箔。全部仅用
+   transform / opacity 合成层动画，且受开合动画与减弱动效约束。
+   ============================================================ */
+
+.ma-layer[data-ma-theme='festival'],
+body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'] {
+  --ma-bg: #1a0f17;
+  --ma-bg-subtle: rgba(255, 214, 150, .07);
+  --ma-bg-hover: rgba(255, 196, 120, .10);
+  --ma-bg-active: rgba(255, 196, 120, .17);
+  --ma-raise: #36232c;
+  --ma-raise-shadow: 0 0 0 .5px rgba(245, 196, 92, .26), 0 1px 2px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 224, 160, .16);
+  --ma-border: rgba(243, 201, 105, .34);
+  --ma-border-strong: rgba(250, 214, 130, .56);
+  --ma-border-soft: rgba(243, 201, 105, .15);
+  --ma-text: #f8ebdc;
+  --ma-text-2: rgba(248, 235, 220, .72);
+  --ma-text-3: rgba(248, 235, 220, .48);
+  --ma-accent: #f3c35b;
+  --ma-accent-ink: #ffd98c;
+  --ma-accent-soft: rgba(243, 195, 91, .16);
+  --ma-danger: #ff7d6e;
+  --ma-danger-soft: rgba(255, 90, 70, .18);
+  --ma-ok: #5bd08a;
+  --ma-warn: #ffb648;
+  --ma-idle: rgba(248, 235, 220, .28);
+  --ma-toggle-on: #cf3f2d;
+  --ma-star: #ffd06a;
+  --ma-shadow:
+    0 0 0 .5px rgba(0, 0, 0, .70),
+    0 4px 14px rgba(0, 0, 0, .50),
+    0 22px 52px -12px rgba(0, 0, 0, .76),
+    0 0 38px -8px rgba(255, 150, 60, .24);
+  --ma-pop-shadow:
+    0 0 0 .5px rgba(0, 0, 0, .65),
+    0 10px 30px -6px rgba(0, 0, 0, .74),
+    0 0 22px -6px rgba(255, 170, 70, .22);
+  --ma-noise-op: 0;
+  --ma-surface: var(--ma-bg);
+  --ma-surface-pop: var(--ma-bg);
+  --ma-sticky-bg: var(--ma-bg);
+  --ma-field-focus: rgba(255, 220, 160, .07);
+  --ma-inset-edge: inset 0 1px 0 rgba(255, 224, 160, .12), inset 0 -1px 0 rgba(0, 0, 0, .35);
+  --ma-glass-edge: inset 0 1px 0 rgba(255, 224, 160, .18), inset 1px 0 0 rgba(255, 224, 160, .08), inset -1px 0 0 rgba(255, 224, 160, .05), inset 0 -1px 0 rgba(0, 0, 0, .42);
+  --ma-glint: rgba(255, 214, 150, .22);
+}
+.ma-layer[data-ma-theme='festival'][data-ma-glass='light'],
+body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'][data-ma-glass='light'] {
+  --ma-noise-op: .07;
+  --ma-surface:
+    linear-gradient(180deg, rgba(255, 214, 150, .10) 0%, rgba(255, 214, 150, 0) 92px),
+    linear-gradient(0deg, rgba(210, 52, 38, .08) 0%, rgba(210, 52, 38, 0) 62px),
+    linear-gradient(170deg, #2b1822 0%, #20111a 48%, #160c13 100%);
+  --ma-surface-pop:
+    linear-gradient(122deg, rgba(255, 220, 160, .12) 0%, rgba(255, 220, 160, .03) 16%, rgba(255, 220, 160, 0) 38%),
+    linear-gradient(170deg, #2c1923 0%, #1e1019 100%);
+  --ma-sticky-bg: rgba(34, 19, 27, .96);
+  --ma-field-focus: rgba(255, 220, 160, .07);
+  --ma-bg-subtle: rgba(255, 214, 150, .06);
+  --ma-raise: #34212a;
+  --ma-glint: rgba(255, 214, 150, .16);
+}
+.ma-layer[data-ma-theme='festival'][data-ma-glass='medium'],
+body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'][data-ma-glass='medium'] {
+  --ma-noise-op: .12;
+  --ma-surface:
+    linear-gradient(180deg, rgba(255, 214, 150, .14) 0%, rgba(255, 214, 150, 0) 96px),
+    linear-gradient(0deg, rgba(210, 52, 38, .10) 0%, rgba(210, 52, 38, 0) 66px),
+    linear-gradient(170deg, #34212b 0%, #24141e 46%, #150a11 100%);
+  --ma-surface-pop:
+    linear-gradient(122deg, rgba(255, 220, 160, .16) 0%, rgba(255, 220, 160, .04) 16%, rgba(255, 220, 160, 0) 40%),
+    linear-gradient(170deg, #34202a 0%, #23131c 100%);
+  --ma-sticky-bg: rgba(41, 24, 33, .96);
+  --ma-field-focus: rgba(255, 220, 160, .08);
+  --ma-bg-subtle: rgba(255, 214, 150, .075);
+  --ma-raise: #3b2630;
+  --ma-glint: rgba(255, 214, 150, .24);
+}
+.ma-layer[data-ma-theme='festival'][data-ma-glass='strong'],
+body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'][data-ma-glass='strong'] {
+  --ma-noise-op: .18;
+  --ma-surface:
+    linear-gradient(180deg, rgba(255, 214, 150, .19) 0%, rgba(255, 214, 150, 0) 100px),
+    linear-gradient(0deg, rgba(216, 58, 40, .13) 0%, rgba(216, 58, 40, 0) 70px),
+    linear-gradient(170deg, #402a34 0%, #2b1822 45%, #120810 100%);
+  --ma-surface-pop:
+    linear-gradient(122deg, rgba(255, 224, 170, .20) 0%, rgba(255, 224, 170, .05) 16%, rgba(255, 224, 170, 0) 42%),
+    linear-gradient(170deg, #3c2630 0%, #27151f 100%);
+  --ma-sticky-bg: rgba(49, 30, 39, .96);
+  --ma-field-focus: rgba(255, 220, 160, .10);
+  --ma-bg-subtle: rgba(255, 214, 150, .09);
+  --ma-raise: #442d37;
+  --ma-glint: rgba(255, 224, 160, .32);
+}
+
+/* ---- 面板细金线 + 四角回纹 + 新年小徽章 ---- */
+
+.ma-layer[data-ma-theme='festival'] .ma-panel {
+  border-color: rgba(242, 198, 105, .82);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 224, 155, .16),
+    0 0 0 .5px rgba(0, 0, 0, .55),
+    0 4px 14px rgba(0, 0, 0, .45),
+    0 22px 52px -12px rgba(0, 0, 0, .74),
+    0 0 36px -10px rgba(255, 160, 64, .35);
+}
+.ma-layer[data-ma-theme='festival'] .ma-pop,
+.ma-layer[data-ma-theme='festival'].ma-rowmenu,
+.ma-layer[data-ma-theme='festival'].ma-team-pop {
+  border-color: rgba(242, 198, 105, .44);
+  box-shadow: var(--ma-glass-edge), var(--ma-pop-shadow), 0 0 22px -8px rgba(255, 168, 72, .30);
+}
+.ma-fest-frame { position: absolute; inset: 4px; z-index: -1; pointer-events: none; border-radius: 12px; }
+.ma-fest-corner {
+  position: absolute; width: 24px; height: 24px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 12V2h10v3H5v7H2zM8 24V8h16v16H12V12h8v8h-4' fill='none' stroke='%23f3c969' stroke-width='1.8' stroke-linejoin='miter'/%3E%3C/svg%3E") center / contain no-repeat;
+  opacity: .95; filter: drop-shadow(0 0 4px rgba(255, 180, 80, .4));
+}
+.ma-fest-corner.is-tl { left: 0; top: 0; }
+.ma-fest-corner.is-tr { right: 0; top: 0; transform: rotate(90deg); }
+.ma-fest-corner.is-br { right: 0; bottom: 0; transform: rotate(180deg); }
+.ma-fest-corner.is-bl { left: 0; bottom: 0; transform: rotate(270deg); }
+
+.ma-fest-badge {
+  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  z-index: 5; display: inline-flex; align-items: center; justify-content: center;
+  height: 16px; padding: 0 11px 0 12px; border-radius: 0 0 8px 8px;
+  background: linear-gradient(180deg, #c92a21 0%, #961815 100%);
+  border: 1px solid rgba(245, 200, 108, .68); border-top: 0;
+  color: #ffe4a6; font-size: 9.5px; font-weight: 700; letter-spacing: .16em; line-height: 1;
+  text-indent: .16em; white-space: nowrap; pointer-events: none;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, .42), inset 0 -1px 0 rgba(255, 224, 160, .35), 0 0 12px rgba(255, 110, 60, .30);
+}
+.ma-layer[data-ma-theme='festival'] .ma-head { padding-top: 18px; }
+.ma-layer[data-ma-theme='festival'] .ma-settings-head { padding-top: 16px; }
+.ma-layer[data-ma-theme='festival'] .ma-stage-head { padding-top: 14px; }
+.ma-layer[data-ma-theme='festival'] .ma-foot { border-top-color: rgba(243, 201, 105, .22); padding-left: 30px; padding-right: 30px; }
+.ma-layer[data-ma-theme='festival'] .ma-stage-foot { border-top-color: rgba(243, 201, 105, .22); }
+
+/* ---- 背后的金尘 / 开场烟花（z-index -1：在面板底色之上、内容之下） ---- */
+
+.ma-fest-gold, .ma-fest-fireworks {
+  position: absolute; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; border-radius: inherit;
+}
+.ma-fest-gold::before {
+  content: ''; position: absolute; left: 0; right: 0; top: -75%; height: 250%;
+  background-image:
+    radial-gradient(circle at 22% 26%, rgba(255, 208, 122, .85) 0 1.3px, transparent 2px),
+    radial-gradient(circle at 72% 12%, rgba(255, 190, 90, .68) 0 1.1px, transparent 1.8px),
+    radial-gradient(circle at 48% 54%, rgba(255, 224, 156, .80) 0 1.2px, transparent 1.9px),
+    radial-gradient(circle at 86% 76%, rgba(255, 190, 90, .58) 0 1px, transparent 1.7px),
+    radial-gradient(circle at 14% 88%, rgba(255, 214, 132, .70) 0 1.1px, transparent 1.8px);
+  background-repeat: repeat; background-size: 284px calc(100% / 4);
+  opacity: .6; will-change: transform;
+  animation: ma-fest-fall 24s linear infinite;
+}
+.ma-fest-gold::after {
+  content: ''; position: absolute; left: -15%; right: -15%; top: 0; height: 58%;
+  background: linear-gradient(180deg, rgba(255, 214, 130, 0) 0%, rgba(255, 214, 130, .16) 46%, rgba(255, 236, 190, .26) 54%, rgba(255, 214, 130, 0) 100%);
+  opacity: 0;
+  animation: ma-fest-sweep 720ms cubic-bezier(.2, .7, .3, 1) 50ms 1 both;
+}
+@keyframes ma-fest-fall {
+  from { transform: translate3d(0, -25%, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+@keyframes ma-fest-sweep {
+  0% { opacity: 0; transform: translate3d(0, 220%, 0); }
+  16% { opacity: 1; }
+  68% { opacity: .62; }
+  100% { opacity: 0; transform: translate3d(0, -230%, 0); }
+}
+/* 开场烟花：Canvas 粒子从底部升空 → 由内向外真实爆开（白芯蒲公英 / 虎尾金柳 / 双芯叠爆 / 彩焰锦灯） */
+.ma-fest-fw-canvas { display: block; width: 100%; height: 100%; }
+
+.ma-layer[data-ma-theme='festival'] .ma-team-orb {
+  position: relative;
+  width: 28px; height: 25px; margin-top: 3px; margin-bottom: 3px;
+  border-radius: 46% 46% 44% 44% / 38% 38% 60% 60%;
+  border: 1px solid rgba(198, 156, 92, .52);
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 205, 140, .12) 0 1px, transparent 1px 6px),
+    radial-gradient(120% 100% at 32% 24%, #7d3a3f 0%, #541f26 44%, #2e1016 100%);
+  color: rgba(255, 230, 190, .58);
+  box-shadow: inset 0 0 0 1px rgba(255, 224, 170, .09), inset 0 -5px 8px rgba(18, 4, 7, .58), 0 1px 3px rgba(0, 0, 0, .45);
+  transition: background .16s ease, color .16s ease, border-color .16s ease, box-shadow .2s ease, transform .28s cubic-bezier(.22, 1, .36, 1);
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb:hover:not(:disabled) {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 210, 148, .17) 0 1px, transparent 1px 6px),
+    radial-gradient(120% 100% at 32% 24%, #974845 0%, #6d292d 44%, #3f151a 100%);
+  color: rgba(255, 238, 206, .80); border-color: rgba(232, 192, 122, .72);
+  box-shadow: inset 0 0 0 1px rgba(255, 230, 180, .14), inset 0 -5px 8px rgba(30, 6, 8, .5), 0 1px 4px rgba(0, 0, 0, .45), 0 0 9px rgba(255, 138, 70, .24);
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb.is-on {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 247, 206, .48) 0 1px, transparent 1px 6px),
+    radial-gradient(circle at 42% 36%, #fff9dc 0%, #ffe08c 20%, #ff9a48 44%, #ee3e28 72%, #a51513 100%);
+  border-color: #fff2c6; color: #fffdf0;
+  box-shadow:
+    0 0 0 1px rgba(255, 224, 150, .55),
+    0 0 9px 2px rgba(255, 190, 96, .88),
+    0 0 22px 5px rgba(255, 120, 55, .52),
+    0 0 32px 8px rgba(255, 84, 40, .22),
+    inset 0 0 10px rgba(255, 248, 208, .70),
+    inset 0 -4px 7px rgba(150, 24, 12, .32);
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb.is-on:hover:not(:disabled) {
+  background:
+    repeating-linear-gradient(90deg, rgba(255, 248, 212, .52) 0 1px, transparent 1px 6px),
+    radial-gradient(circle at 42% 36%, #fffbe8 0%, #ffe8a0 20%, #ffa652 44%, #f3452c 72%, #b01816 100%);
+  color: #ffffff;
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb::before {
+  content: ''; position: absolute; left: 50%; top: -4px; width: 12px; height: 3px;
+  transform: translateX(-50%); border-radius: 2px; pointer-events: none;
+  background: linear-gradient(90deg, #6f5228, #b99a62 50%, #6f5228);
+  transition: background .16s ease, box-shadow .2s ease;
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb.is-on::before {
+  background: linear-gradient(90deg, #ffd27a, #fff6d0 50%, #ffd27a);
+  box-shadow: 0 0 6px rgba(255, 220, 140, .95), 0 0 14px rgba(255, 160, 70, .65);
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb::after {
+  content: ''; position: absolute; left: 50%; top: 100%; width: 10px; height: 9px;
+  transform: translateX(-50%); transform-origin: 50% 0; pointer-events: none;
+  opacity: .58; transition: opacity .16s ease, filter .2s ease;
+  background:
+    linear-gradient(90deg, transparent 4px, #e8b552 4px 6px, transparent 6px) 0 3px / 10px 6px no-repeat,
+    linear-gradient(90deg, #a8752c, #ffe4a3 50%, #a8752c) 0 0 / 10px 3px no-repeat;
+  animation: ma-lantern-sway 2.9s ease-in-out infinite;
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb.is-on::after {
+  opacity: 1; filter: drop-shadow(0 0 3px rgba(255, 200, 110, .9));
+}
+.ma-layer[data-ma-theme='festival'] .ma-team-orb:hover:not(:disabled)::after { opacity: .85; }
+@keyframes ma-lantern-sway {
+  0%, 100% { transform: translateX(-50%) rotate(-5deg); }
+  50% { transform: translateX(-50%) rotate(5deg); }
+}
+
+/* ---- 金箔选中态：推理强度 / tab / 设置分段 / 勾选 ---- */
+
+.ma-layer[data-ma-theme='festival'] .ma-indicator {
+  background: linear-gradient(135deg, #ffe9a6 0%, #f6c95e 36%, #dfa335 64%, #ffefb9 100%);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .60), inset 0 -1px 0 rgba(150, 90, 20, .35), 0 0 10px rgba(245, 185, 70, .22);
+}
+.ma-layer[data-ma-theme='festival'] .ma-effort.is-active,
+.ma-layer[data-ma-theme='festival'] .ma-tab.is-active,
+.ma-layer[data-ma-theme='festival'] .ma-seg-btn.is-active {
+  background: linear-gradient(135deg, #ffe9a6 0%, #f6c95e 40%, #e2a83a 68%, #fff0bd 100%);
+  color: #6b1c10; font-weight: 650;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .55), inset 0 -1px 0 rgba(150, 90, 20, .30);
+}
+.ma-layer[data-ma-theme='festival'] .ma-efforts[data-ma-ind-ready] .ma-effort.is-active,
+.ma-layer[data-ma-theme='festival'] .ma-tabs[data-ma-ind-ready] .ma-tab.is-active,
+.ma-layer[data-ma-theme='festival'] .ma-seg[data-ma-ind-ready] .ma-seg-btn.is-active {
+  background: transparent; box-shadow: none;
+}
+.ma-layer[data-ma-theme='festival'] .ma-row.is-selected {
+  background: linear-gradient(90deg, rgba(243, 195, 91, .21) 0%, rgba(243, 195, 91, .08) 78%, rgba(243, 195, 91, .03) 100%);
+}
+.ma-layer[data-ma-theme='festival'] .ma-row-check {
+  background: linear-gradient(135deg, #ffe6a2, #e8ac3c); color: #5b190f;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .40), inset 0 1px 0 rgba(255, 255, 255, .45);
+}
+
+/* ---- 点按小火花 + 选模型「福」字印章（React 直接挂到面板上的瞬时节点） ---- */
+
+.ma-fest-spark { position: absolute; z-index: 6; width: 2px; height: 2px; pointer-events: none; }
+.ma-fest-spark::before, .ma-fest-spark::after {
+  content: ''; position: absolute; left: 50%; top: 50%; border-radius: 50%; opacity: 0; pointer-events: none;
+}
+.ma-fest-spark::before {
+  width: 30px; height: 30px; margin: -15px 0 0 -15px;
+  background:
+    radial-gradient(circle, #ffe9b0 0 1.7px, transparent 2.4px) 50% 0 / 5px 5px no-repeat,
+    radial-gradient(circle, #ffb35c 0 1.7px, transparent 2.4px) 100% 50% / 5px 5px no-repeat,
+    radial-gradient(circle, #ffe9b0 0 1.7px, transparent 2.4px) 50% 100% / 5px 5px no-repeat,
+    radial-gradient(circle, #ffb35c 0 1.7px, transparent 2.4px) 0 50% / 5px 5px no-repeat,
+    radial-gradient(circle, #fff3cf 0 1.4px, transparent 2px) 15% 15% / 5px 5px no-repeat,
+    radial-gradient(circle, #ff9b6e 0 1.4px, transparent 2px) 85% 15% / 5px 5px no-repeat,
+    radial-gradient(circle, #fff3cf 0 1.4px, transparent 2px) 85% 85% / 5px 5px no-repeat,
+    radial-gradient(circle, #ff9b6e 0 1.4px, transparent 2px) 15% 85% / 5px 5px no-repeat;
+  animation: ma-spark-fly 500ms cubic-bezier(.16, .8, .3, 1) both;
+}
+.ma-fest-spark::after {
+  width: 18px; height: 18px; margin: -9px 0 0 -9px;
+  border: 1.5px solid rgba(255, 214, 130, .85);
+  animation: ma-spark-ring 440ms ease-out both;
+}
+@keyframes ma-spark-fly {
+  0% { opacity: 0; transform: scale(.22) rotate(0deg); }
+  22% { opacity: 1; }
+  100% { opacity: 0; transform: scale(1.72) rotate(26deg); }
+}
+@keyframes ma-spark-ring {
+  0% { opacity: .85; transform: scale(.18); }
+  100% { opacity: 0; transform: scale(1.65); }
+}
+.ma-fest-seal {
+  position: absolute; z-index: 7; left: 50%; top: 44%; width: 40px; height: 40px; margin: -20px 0 0 -20px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 7px; border: 2px solid rgba(255, 224, 160, .92);
+  background: radial-gradient(circle at 32% 28%, #e34432 0%, #c01f1c 55%, #931414 100%);
+  box-shadow: inset 0 0 0 1px rgba(255, 196, 120, .35), 0 4px 14px rgba(0, 0, 0, .45), 0 0 16px rgba(255, 110, 70, .35);
+  color: #ffe8b8; font-family: "Kaiti SC", "STKaiti", "KaiTi", serif; font-size: 22px; font-weight: 800; line-height: 1;
+  pointer-events: none; opacity: 0;
+  animation: ma-seal-stamp 600ms cubic-bezier(.2, .9, .3, 1) both;
+}
+@keyframes ma-seal-stamp {
+  0% { opacity: 0; transform: scale(1.7) rotate(-16deg); }
+  28% { opacity: 1; transform: scale(.94) rotate(-8deg); }
+  44% { transform: scale(1.02) rotate(-8deg); }
+  72% { opacity: 1; transform: scale(1) rotate(-8deg); }
+  100% { opacity: 0; transform: scale(1.02) translateY(-6px) rotate(-8deg); }
+}
+
+/* ---- 关闭开合动画 / 关闭微反馈时退化 ---- */
+
+.ma-panel[data-ma-anim='off'] .ma-fest-gold,
+.ma-panel[data-ma-anim='off'] .ma-fest-fireworks { display: none; }
+.ma-layer[data-ma-theme='festival'] .ma-panel[data-ma-anim='off'] .ma-team-orb::after { animation: none; }
+.ma-panel[data-ma-anim='off'] .ma-fest-spark,
+.ma-panel[data-ma-anim='off'] .ma-fest-seal { display: none; }
+
+/* ---- 关闭收尾：金尘上浮散开 ---- */
+@keyframes ma-fest-gold-exit {
+  0% { opacity: 1; transform: translate3d(0,0,0); }
+  100% { opacity: 0; transform: translate3d(0,-18px,0); }
+}
+.ma-panel[data-ma-closing='1'] .ma-fest-gold { animation: ma-fest-gold-exit 150ms cubic-bezier(.25,.4,.5,1) forwards; }
+.ma-panel[data-ma-closing='1'][data-ma-anim='snappy'] .ma-fest-gold { animation-duration: 100ms; }
+.ma-panel[data-ma-closing='1'][data-ma-anim='bouncy'] .ma-fest-gold { animation-duration: 180ms; }
+.ma-panel[data-ma-anim='off'][data-ma-closing='1'] .ma-fest-gold { animation: none; }
+
 /* ---------------- reduced motion ---------------- */
 
 @media (prefers-reduced-motion: reduce) {
   .ma-panel, .ma-panel .ma-row, .ma-panel .ma-section-title,
   .ma-anim-demo, .ma-anim-demo-row, .ma-toast, .ma-pop, .ma-team-pop, .ma-rowmenu,
   .ma-row, .ma-row-act, .ma-effort, .ma-tab, .ma-seg-btn, .ma-switch-thumb,
-  .ma-chevron, .ma-chev, .ma-trigger, .ma-view-dip, .ma-indicator, .ma-glint,
+  .ma-chevron, .ma-chev, .ma-trigger, .ma-indicator, .ma-glint,
   .ma-row-check, .ma-row-check svg path, .ma-row-star svg, .ma-team-orb, .ma-probe-dot,
   .ma-probe-dot::after, .ma-btn, .ma-icon-btn, .ma-chip-btn, .ma-pop-item, .ma-menu-item,
   .ma-link-btn, .ma-search-clear, .ma-stage-back {
@@ -903,4 +1267,7 @@ body[data-ds-dark-theme] .ma-layer:not([data-ma-theme='light'])[data-ma-glass='s
   }
   .ma-team-orb { transform: none !important; }
   .ma-probe-dot.is-probing::after { display: none; }
+  .ma-fest-gold, .ma-fest-fireworks,
+  .ma-fest-spark, .ma-fest-seal { display: none !important; }
+  .ma-layer[data-ma-theme='festival'] .ma-team-orb::after { animation: none !important; }
 }

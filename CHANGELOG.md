@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.0
+
+New Year festival theme, Web Audio interface sound system, and a minified production build.
+
+- **Festival ("新春") theme**: a fourth, dedicated gilded theme button in Settings → Appearance (does not replace Auto / Light / Dark). Deep wine-plum surface with fine gold border, corner fretwork, and a small “新春” badge; the team orb becomes a red lantern with a warm glow when enabled; gold dust drifts behind the panel; opening the panel launches 1–4 cannon shells from the bottom that burst outward into fireworks on a clear-redraw Canvas 2D particle layer; clicks emit tiny sparks; selecting a model stamps a “福” seal; active tabs / effort segments / settings segments use a gold-foil selection. Disabling open/close animation degrades it to a static gold frame with no particles, and `prefers-reduced-motion` does the same.
+- **Interface sound system (Web Audio)**: all sounds are synthesised at runtime with no external audio files, plus an embedded, trimmed and normalised real firework sample. Separate sound packs for the plain and festival themes; covers open/close, model selection, effort changes, favorite/unfavorite, tab switches, team toggle, buttons and popovers, with per-event debouncing and sample preloading.
+- **Sound settings**: new “声音” group with a master interface-sound switch, a 0–100% volume slider that previews while dragging, and (in the festival theme) an independent “新春氛围底噪” switch for very light night wind and distant muffled firecrackers while the panel is open.
+- **Minified release build**: `source/assemble.mjs` now minifies the generated bundle with esbuild (`--no-minify` for an unminified debug build) and embeds compacted CSS; readable source stays in `source/pieces-v2/`. `client.js` is a single-line ~321 KB bundle.
+- Updated package metadata, locale descriptions and README (including CC BY 4.0 attribution for the “Loud Firework Explosion Sound Effect” sample from Free Sounds Library).
+
 ## 1.5.2
 
 Pure performance pass — no visual or feel changes.

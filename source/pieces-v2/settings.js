@@ -14,13 +14,11 @@
       ['fxExit', '退场动画', '面板、来源下拉、行菜单、团队确认气泡、Toast 关闭时播放更快的加速退场'],
       ['fxOrigin', '原点感知弹出', '弹层从触发按钮 / 「来源」芯片 / 「⋯」按钮 / 圆钮的位置展开'],
       ['fxSlide', '滑动指示胶囊', 'tab、设置分段控件、推理强度条的白底选中块滑动跟随（键盘切换时瞬移）'],
-      ['fxFlip', 'FLIP 共享元素', '选模型进入收缩卡片时品牌图标从列表行飞到卡片头部，返回列表时再飞回'],
       ['fxStagger', '列表错峰浮现', '丝滑 / Q弹档位下，分组标题与模型行逐行错峰落位'],
-      ['fxDip', '视图切换过渡', '列表 ↔ 收缩卡片 ↔ 设置 切换时内容轻微下沉淡入'],
       ['fxGlint', '玻璃反光跟随', '指针在主面板上移动时毛玻璃高光柔和跟随（毛玻璃选「关闭」时不生效）'],
       ['fxMagnet', '圆钮磁性吸附', '鼠标靠近团队协作圆钮时按钮轻微吸附偏移'],
       ['fxPress', '按压回弹', '按钮按下微缩、松开弹性回弹'],
-      ['fxMicro', '微反馈', '选中勾号描线、收藏星标弹跳、探测涟漪、Toast 对勾图标'],
+      ['fxMicro', '微反馈', '选中勾号描线、收藏星标弹跳、探测涟漪、Toast 对勾图标、新春主题点按小火花'],
     ]
 
     function SettingsView({ settings, onSetting, onBack, stats, actions, previewNonce, onPreview }) {
@@ -53,8 +51,17 @@
         h('div', { className: 'ma-settings-body' },
 
           h('div', { className: 'ma-set-group-title' }, '外观'),
-          h(SettingRow, { label: '主题', hint: '「自动」跟随宿主深浅色' },
-            h(Segmented, { value: settings.theme, options: THEME_OPTIONS, ariaLabel: '主题', slide: slideOn, onChange: v => onSetting('theme', v) })),
+          h(SettingRow, { label: '主题', hint: '「自动」跟随宿主深浅色；「新春」金边回纹、灯笼圆钮与烟花雪景' },
+            h('div', { className: 'ma-theme-ctrl' },
+              h(Segmented, { value: settings.theme === 'festival' ? '' : settings.theme, options: THEME_OPTIONS.filter(o => o.id !== 'festival'), ariaLabel: '主题', slide: slideOn, onChange: v => onSetting('theme', v) }),
+              h('button', {
+                type: 'button',
+                className: 'ma-fest-pick' + (settings.theme === 'festival' ? ' is-active' : ''),
+                'aria-label': '主题：新春',
+                'aria-pressed': settings.theme === 'festival',
+                title: '新春主题',
+                onClick: () => { if (settings.theme !== 'festival') onSetting('theme', 'festival') },
+              }, h('span', { className: 'ma-fest-pick-star', 'aria-hidden': true }, '✦'), '新春'))),
           h(SettingRow, { label: '面板尺寸', hint: '紧凑 620×420 · 标准 742×482 · 宽 880×560' },
             h(Segmented, { value: settings.size, options: SIZE_OPTIONS, ariaLabel: '面板尺寸', slide: slideOn, onChange: v => onSetting('size', v) })),
           h(SettingRow, { label: '列表密度', hint: '控制每一行模型的高度' },
@@ -97,8 +104,32 @@
           switchRow('showTags', '模型标签', '显示模型自带的角标（如免费、NEW）'),
           switchRow('showProbe', '探测状态点', '在每行显示可用性状态点，并提供探测按钮与「仅可用」筛选'),
 
+          h('div', { className: 'ma-set-group-title' }, '声音'),
+          switchRow('soundOn', '界面音效', '打开、选择、切换、收藏、切档、团队协作等每个操作都有柔和的合成音效，无需外部音频文件'),
+          settings.theme === 'festival' ? switchRow('festivalAmbient', '新春氛围底噪', '「新春」主题专属：面板展开时持续的极轻夜风与远处零星爆竹闷响；可单独关闭，仍受上方「界面音效」总开关和音量控制') : null,
+          h('div', { className: 'ma-set-row' },
+            h('div', { className: 'ma-set-copy' },
+              h('div', { className: 'ma-set-label' }, '音效音量'),
+              h('div', { className: 'ma-set-hint' }, `当前 ${Math.round((settings.soundVolume == null ? 0.6 : settings.soundVolume) * 100)}%，拖动即时试听`)),
+            h('div', { className: 'ma-set-control' },
+              h('div', { className: 'ma-vol-ctrl' },
+                h('input', {
+                  type: 'range', className: 'ma-vol-range', min: 0, max: 100, step: 5,
+                  value: Math.round((settings.soundVolume == null ? 0.6 : settings.soundVolume) * 100),
+                  'aria-label': '音效音量', disabled: !settings.soundOn,
+                  onChange: e => {
+                    const v = Number(e.target.value) / 100
+                    onSetting('soundVolume', v)
+                    SoundKit.play('slider', { gap: 0 })
+                  },
+                }),
+                h('button', {
+                  type: 'button', className: 'ma-btn', disabled: !settings.soundOn,
+                  onClick: () => SoundKit.play('select'),
+                }, '试听')))),
+
           h('div', { className: 'ma-set-group-title' }, '操作'),
-          switchRow('keyboard', '键盘导航', '↑ ↓ 移动高亮，Enter 确认；选档阶段 ← → 换档、Enter 确认'),
+          switchRow('keyboard', '键盘导航', '↑ ↓ 移动高亮，Enter 确认，/ 聚焦搜索；选档阶段 ← → 换档、Enter 确认'),
           switchRow('hotkey', '快捷键 Alt+M', '在任意位置按 Alt+M 开合模型选择器'),
           switchRow('autofocus', '打开后聚焦搜索框', '关闭后打开面板不会抢输入焦点'),
           switchRow('closeOnSelect', '选择后关闭面板', '关闭后选中模型面板保持打开，可继续调推理强度'),
@@ -116,7 +147,7 @@
             label: '手动来源归类',
             hint: stats.overrideCount ? `已手动指定 ${stats.overrideCount} 款模型的来源分类` : '没有手动改过（行尾「⋯」→ 修改来源分类）',
           }, h('button', { type: 'button', className: 'ma-btn', disabled: !stats.overrideCount, onClick: actions.onClearOverrides }, '全部恢复自动')),
-          h(SettingRow, { label: '配置备份', hint: '把主题、动画、收藏、隐藏项等导出为 JSON，换机可导入' },
+          h(SettingRow, { label: '配置备份', hint: '把主题、动画、收藏、隐藏项、推理强度记忆等导出为 JSON，换机可导入' },
             h('div', { className: 'ma-btn-row' },
               h('button', { type: 'button', className: 'ma-btn', onClick: actions.onExport }, '导出配置'),
               h('button', { type: 'button', className: 'ma-btn', onClick: () => { if (fileRef.current) fileRef.current.click() } }, '导入配置'),

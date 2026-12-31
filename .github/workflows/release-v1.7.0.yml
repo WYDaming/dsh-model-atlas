@@ -1,0 +1,104 @@
+name: Release v1.7.0
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-v1.7.0.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Download staged release bundle
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rel/unpack
+          ok=0
+          for i in 1 2 3 4 5; do
+            echo "attempt $i"
+            if curl -fL --retry 3 --retry-delay 5 --connect-timeout 20 --max-time 300 -o /tmp/rel/dsh-model-atlas-v1.7.0.zip 'https://aka.doubaocdn.com/s/M6b2zfiRBb'; then ok=1; break; fi
+            sleep 8
+          done
+          test "$ok" = "1"
+          ls -l /tmp/rel/dsh-model-atlas-v1.7.0.zip
+          unzip -q -o /tmp/rel/dsh-model-atlas-v1.7.0.zip -d /tmp/rel/unpack
+          cp -a /tmp/rel/unpack/. ./
+          ls -la
+
+      - name: Verify rebuilt client.js and package metadata
+        run: |
+          set -euo pipefail
+          npm install --no-save --no-package-lock esbuild@0.28.2
+          node source/assemble.mjs
+          echo "f6829304dc6b3b735e5c73e63dd425620c6d4be58ebaa529793bb8c45ae63bde  client.js" | sha256sum -c -
+          node --check client.js
+          node --check index.js
+          node --input-type=commonjs -e "const p=require('./package.json'); if(p.version!=='1.7.0'||p.name!=='dsh-model-atlas') process.exit(1); console.log('package ok', p.name, p.version)"
+          test -f source/pieces-v2/core.js
+          test -f .github/workflows/release-v1.7.0.yml
+
+      - name: Commit release files to main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "chore(release): v1.7.0 — New Year badge Easter egg, preloaded audio & plugin-owned motion" || echo "nothing to commit"
+          git push origin HEAD:main
+
+      - name: Tag and create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/v1.7.0" >/dev/null; then
+            git tag -a v1.7.0 -m "v1.7.0 — New Year badge Easter egg & preloaded audio"
+            git push origin v1.7.0
+          fi
+          cat > /tmp/rel/notes.md <<'EOF'
+          ## DSH Model Atlas v1.7.0 · 新春徽章彩蛋 · 音频预加载
+
+          ### 这版有什么
+
+          - **「新春」徽章彩蛋**：新春主题下点面板顶部「新春」徽章，播放 22.5 秒《恭喜发财》副歌，并触发整屏联动 —— 徽章弹跳 + 连环三发烟花、金尘闪亮、面板内密集红包雨与金元宝（约 60% 红包 / 40% 元宝、三层视差、峰值约 72 个）。再点一次停止；关闭面板、切走主题或关闭界面音效会自动停。
+          - **音频预加载**：进入新春主题且音效开启后，后台静默预加载内嵌音频（`preload='auto'` + `load()`，不调用 `play()`），第一次点击徽章直接复用已加载音频，避免解码顿一下。
+          - **动效播控独立**：移除 CSS 与 JS 中针对 `prefers-reduced-motion` 的退化逻辑，是否播放只由插件内「动画」设置控制；Windows 关闭「动画效果」也不会再让新春烟花、金尘和过渡动画整体消失。
+          - 原有全部能力保留：按连接来源分组、厂商品牌图标、先选模型再选推理强度、伪毛玻璃四档、全链路成对动效与开关、Web Audio 界面音效系统、按需可用性探测、4 档开合动画、一屏设置面板。
+
+          ### 安装
+
+          下载下方 `dsh-model-atlas-v1.7.0.zip`，解压到 DSH NEXT 本地插件目录（覆盖旧版即可，收藏 / 最近 / 推理档位记忆会保留），重载插件。
+
+          ### 校验
+
+          - `client.js`：573,315 字节，SHA-256 `f6829304dc6b3b735e5c73e63dd425620c6d4be58ebaa529793bb8c45ae63bde`
+          - 仓库 `source/pieces-v2` 可由 `npm install && node source/assemble.mjs` 重建出同一份 `client.js`
+          - 音效素材：Loud Firework Explosion Sound Effect — Free Sounds Library, CC BY 4.0；彩蛋音频引用《恭喜发财》副歌片段，版权归原权利人所有
+          EOF
+          if gh release view v1.7.0 >/dev/null 2>&1; then
+            gh release upload v1.7.0 /tmp/rel/dsh-model-atlas-v1.7.0.zip --clobber
+          else
+            gh release create v1.7.0 /tmp/rel/dsh-model-atlas-v1.7.0.zip --title "v1.7.0 · 新春徽章彩蛋 · 音频预加载" --notes-file /tmp/rel/notes.md
+          fi
+
+      - name: Remove one-off workflow
+        run: |
+          set -euo pipefail
+          if [ -f .github/workflows/release-v1.7.0.yml ]; then
+            git rm .github/workflows/release-v1.7.0.yml
+            git commit -m "chore: remove one-off v1.7.0 release workflow"
+            git push origin HEAD:main
+          fi

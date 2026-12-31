@@ -308,22 +308,10 @@
       const [kbIndex, setKbIndex] = useState(0)
       const [rowMenu, setRowMenu] = useState(null)
       const [previewNonce, setPreviewNonce] = useState(0)
-      const [reducedMotion, setReducedMotion] = useState(() => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-      useEffect(() => {
-        if (typeof window.matchMedia !== 'function') return undefined
-        const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
-        const onChange = () => setReducedMotion(mq.matches)
-        onChange()
-        if (mq.addEventListener) mq.addEventListener('change', onChange)
-        else if (mq.addListener) mq.addListener(onChange)
-        return () => {
-          if (mq.removeEventListener) mq.removeEventListener('change', onChange)
-          else if (mq.removeListener) mq.removeListener(onChange)
-        }
-      }, [])
+      const [festEggOn, setFestEggOn] = useState(false)
 
-      /* 系统开启「减弱动态效果」时，自动关掉烟花 / 粒子等动态层，只保留静态金边与回纹 */
-      const animOn = settings.animation !== 'off' && !reducedMotion
+      /* 动效统一由插件内「动画」设置控制，不跟随系统 prefers-reduced-motion（避免 Windows 关闭动画效果后新春动效整体消失） */
+      const animOn = settings.animation !== 'off'
       const fxExit = animOn && settings.fxExit !== false
       const fxOrigin = animOn && settings.fxOrigin !== false
       const fxSlide = animOn && settings.fxSlide !== false
@@ -362,6 +350,10 @@
       const fxNodesRef = useRef(null)
       if (!fxNodesRef.current) fxNodesRef.current = new Set()
       const fireworksRef = useRef(null)
+      const rainRef = useRef(null)
+      const festEggRef = useRef(false)
+      const festEggTimerRef = useRef(0)
+      const festEggSeqRef = useRef(0)
       const soundCloseRef = useRef(0)
       const favoritesRef = useRef(favorites)
       favoritesRef.current = favorites
@@ -904,12 +896,87 @@
         return startFestivalFireworks(canvas, pw, ph)
       }, [open, panelMounted, settings.theme, animOn])
 
-      /* 新春氛围底噪：面板展开期间持续的极轻夜风 + 远处零星爆竹，关面板/关音效/关底噪/非新春主题即停 */
+      /* 新春徽章彩蛋：点顶部「新春」徽章 → 徽章弹跳 + 徽章烟花 + 面板内红包雨 / 金元宝 + 《恭喜发财》副歌 22.5s
+         再点停止；关面板 / 切走主题 / 关音效 / 结束自动收尾；界面音效关闭时只播视觉彩蛋 */
+      const stopFestEgg = useCallback(() => {
+        festEggSeqRef.current += 1
+        window.clearTimeout(festEggTimerRef.current)
+        festEggTimerRef.current = 0
+        SoundKit.musicStop()
+        if (festEggRef.current) {
+          festEggRef.current = false
+          setFestEggOn(false)
+        }
+      }, [])
+
+      const toggleFestEgg = useCallback(() => {
+        if (festEggRef.current) {
+          stopFestEgg()
+          return
+        }
+        const seq = ++festEggSeqRef.current
+        const startedAt = Date.now()
+        festEggRef.current = true
+        setFestEggOn(true)
+        const finish = () => {
+          if (festEggSeqRef.current !== seq) return
+          /* 播放失败 / 被自动播放策略拦截时，视觉红包雨仍走满全程，交给下方兜底定时器收尾 */
+          if (Date.now() - startedAt < 18000) return
+          window.clearTimeout(festEggTimerRef.current)
+          festEggTimerRef.current = 0
+          festEggRef.current = false
+          setFestEggOn(false)
+        }
+        SoundKit.musicStart(finish)
+        window.clearTimeout(festEggTimerRef.current)
+        festEggTimerRef.current = window.setTimeout(() => {
+          if (festEggSeqRef.current !== seq) return
+          window.clearTimeout(festEggTimerRef.current)
+          festEggTimerRef.current = 0
+          festEggRef.current = false
+          setFestEggOn(false)
+          SoundKit.musicStop()
+        }, 22500)
+      }, [stopFestEgg])
+
+      useEffect(() => () => {
+        festEggSeqRef.current += 1
+        window.clearTimeout(festEggTimerRef.current)
+        SoundKit.musicStop()
+      }, [])
+
       useEffect(() => {
-        const on = !!open && panelMounted && settings.theme === 'festival' && settings.soundOn !== false && settings.festivalAmbient !== false
+        if (festEggRef.current && (!open || settings.theme !== 'festival' || !animOn)) stopFestEgg()
+      }, [open, settings.theme, animOn, stopFestEgg])
+
+      useEffect(() => {
+        if (settings.soundOn === false && festEggRef.current) stopFestEgg()
+      }, [settings.soundOn, stopFestEgg])
+
+      /* 彩蛋红包雨 / 金元宝：只在面板内部下，Canvas 2D 逐帧清屏重绘，指针穿透不挡任何操作 */
+      useEffect(() => {
+        if (!festEggOn || !open || !panelMounted || settings.theme !== 'festival' || !animOn) return undefined
+        const host = rainRef.current
+        const panel = panelRef.current
+        if (!host || !panel) return undefined
+        let canvas = host.querySelector('canvas')
+        if (!canvas) {
+          canvas = document.createElement('canvas')
+          canvas.className = 'ma-fest-rain-canvas'
+          canvas.setAttribute('aria-hidden', 'true')
+          host.appendChild(canvas)
+        }
+        const pw = panel.clientWidth || 640
+        const ph = panel.clientHeight || 520
+        return startFestivalEgg(canvas, pw, ph, { durationMs: 22500 })
+      }, [festEggOn, open, panelMounted, settings.theme, animOn])
+
+      /* 新春氛围底噪：面板展开期间持续的极轻夜风 + 远处零星爆竹，关面板/关音效/关底噪/非新春主题/彩蛋播放中即停 */
+      useEffect(() => {
+        const on = !!open && panelMounted && settings.theme === 'festival' && settings.soundOn !== false && settings.festivalAmbient !== false && !festEggOn
         SoundKit.ambient(on)
         return () => SoundKit.ambient(false)
-      }, [open, panelMounted, settings.theme, settings.soundOn, settings.festivalAmbient])
+      }, [open, panelMounted, settings.theme, settings.soundOn, settings.festivalAmbient, festEggOn])
 
       /* --- select model / apply effort --- */
 
@@ -1786,6 +1853,7 @@
             'data-ma-density': settings.density,
             'data-ma-stage': panelSnap.stage ? '1' : undefined,
             'data-ma-closing': panelIsClosing ? '1' : undefined,
+            'data-ma-egg': festEggOn ? '1' : undefined,
             'data-ma-fx-micro': fxMicro ? undefined : '0',
             'data-ma-fx-stagger': fxStagger ? undefined : '0',
             'aria-hidden': panelIsClosing ? 'true' : undefined,
@@ -1804,12 +1872,21 @@
               h('span', { className: 'ma-fest-gold', 'aria-hidden': true }),
               h('span', { className: 'ma-fest-fireworks', ref: fireworksRef, 'aria-hidden': true },
                 h('canvas', { className: 'ma-fest-fw-canvas', 'aria-hidden': true })),
+              h('span', { className: 'ma-fest-rain', ref: rainRef, 'aria-hidden': true },
+                h('canvas', { className: 'ma-fest-rain-canvas', 'aria-hidden': true })),
               h('span', { className: 'ma-fest-frame', 'aria-hidden': true },
                 h('i', { className: 'ma-fest-corner is-tl' }),
                 h('i', { className: 'ma-fest-corner is-tr' }),
                 h('i', { className: 'ma-fest-corner is-br' }),
                 h('i', { className: 'ma-fest-corner is-bl' })),
-              h('span', { className: 'ma-fest-badge', 'aria-hidden': true }, '新春'),
+              h('button', {
+                type: 'button',
+                className: 'ma-fest-badge',
+                'aria-label': festEggOn ? '停止恭喜发财彩蛋' : '播放恭喜发财彩蛋',
+                'aria-pressed': festEggOn ? 'true' : 'false',
+                title: festEggOn ? '再点一下停止' : '点一下，恭喜发财',
+                onClick: toggleFestEgg,
+              }, '新春'),
             ) : null,
             panelSnap.content,
           ),
@@ -2222,5 +2299,359 @@
         if (raf) window.cancelAnimationFrame(raf)
         raf = 0
         ctx.clearRect(0, 0, W, H)
+      }
+    }
+
+    /* ---------- 新春徽章彩蛋：徽章爆花 + 红包雨 / 金元宝（Canvas 2D，仅面板内部、指针穿透） ---------- */
+    function startFestivalEgg(canvas, W, H, opts) {
+      const ctx = canvas.getContext('2d')
+      if (!ctx || W < 10 || H < 10) return () => {}
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.25)
+      canvas.width = Math.round(W * dpr)
+      canvas.height = Math.round(H * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      if (canvas.__maEggClear) { window.clearTimeout(canvas.__maEggClear); canvas.__maEggClear = 0 }
+      const token = (canvas.__maEggToken || 0) + 1
+      canvas.__maEggToken = token
+      canvas.classList.remove('is-fading')
+      canvas.style.opacity = ''
+
+      const rand = Math.random
+      const rr = (a, b) => a + rand() * (b - a)
+      const TAU = Math.PI * 2
+      const pick = arr => arr[Math.floor(rand() * arr.length)]
+      const duration = Math.max(4000, (opts && opts.durationMs) || 22500)
+      const burstUntil = 2050
+      const stopSpawnAt = Math.max(burstUntil, duration - 2000)
+
+      const roundPath = (g, x, y, w, h, r) => {
+        g.beginPath()
+        g.moveTo(x + r, y)
+        g.lineTo(x + w - r, y); g.quadraticCurveTo(x + w, y, x + w, y + r)
+        g.lineTo(x + w, y + h - r); g.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+        g.lineTo(x + r, y + h); g.quadraticCurveTo(x, y + h, x, y + h - r)
+        g.lineTo(x, y + r); g.quadraticCurveTo(x, y, x + r, y)
+        g.closePath()
+      }
+
+      /* 红包 sprite：红底、细金边、金色福印、轻微反光 */
+      const makePacketSprite = () => {
+        const c = document.createElement('canvas')
+        c.width = 132; c.height = 180
+        const g = c.getContext('2d')
+        const w = 132, h = 180
+        g.save()
+        g.shadowColor = 'rgba(255,88,42,.42)'; g.shadowBlur = 12
+        roundPath(g, 8, 8, w - 16, h - 16, 18)
+        g.fillStyle = '#b31618'; g.fill()
+        g.restore()
+
+        g.save()
+        roundPath(g, 8, 8, w - 16, h - 16, 18)
+        g.clip()
+        const body = g.createLinearGradient(0, 8, 0, h - 8)
+        body.addColorStop(0, '#e03427'); body.addColorStop(.45, '#c91d1d'); body.addColorStop(1, '#8b0c12')
+        g.fillStyle = body; g.fillRect(0, 0, w, h)
+
+        /* 顶部翻盖 */
+        g.beginPath(); g.moveTo(0, 0); g.lineTo(w, 0); g.lineTo(w, 51); g.quadraticCurveTo(w / 2, 86, 0, 51); g.closePath()
+        const flap = g.createLinearGradient(0, 0, 0, 82)
+        flap.addColorStop(0, 'rgba(255,168,120,.36)'); flap.addColorStop(1, 'rgba(255,82,52,.03)')
+        g.fillStyle = flap; g.fill()
+        g.strokeStyle = 'rgba(255,223,152,.94)'; g.lineWidth = 5
+        g.beginPath(); g.moveTo(3, 51); g.quadraticCurveTo(w / 2, 86, w - 3, 51); g.stroke()
+        g.strokeStyle = 'rgba(118,10,12,.36)'; g.lineWidth = 2
+        g.beginPath(); g.moveTo(3, 56); g.quadraticCurveTo(w / 2, 91, w - 3, 56); g.stroke()
+
+        /* 斜向柔和反光 */
+        const shine = g.createLinearGradient(8, 48, 112, 176)
+        shine.addColorStop(0, 'rgba(255,255,255,0)')
+        shine.addColorStop(.44, 'rgba(255,226,190,.14)')
+        shine.addColorStop(.55, 'rgba(255,226,190,.03)')
+        shine.addColorStop(1, 'rgba(255,255,255,0)')
+        g.fillStyle = shine; g.fillRect(0, 0, w, h)
+        g.restore()
+
+        /* 双层描金边 */
+        roundPath(g, 10, 10, w - 20, h - 20, 16)
+        g.strokeStyle = '#f4cd73'; g.lineWidth = 5; g.stroke()
+        roundPath(g, 17, 17, w - 34, h - 34, 11)
+        g.strokeStyle = 'rgba(255,236,182,.5)'; g.lineWidth = 2; g.stroke()
+
+        /* 金色圆印 + 福 */
+        const cx = w / 2, cy = h * .555, R = 28
+        const seal = g.createRadialGradient(cx - 8, cy - 10, 2, cx, cy, R)
+        seal.addColorStop(0, '#fff5ca'); seal.addColorStop(.55, '#f7cf6d'); seal.addColorStop(1, '#d8982d')
+        g.beginPath(); g.arc(cx, cy, R, 0, TAU); g.fillStyle = seal; g.fill()
+        g.strokeStyle = '#b37417'; g.lineWidth = 2.5; g.stroke()
+        g.beginPath(); g.arc(cx, cy, R - 5.5, 0, TAU); g.strokeStyle = 'rgba(255,250,220,.8)'; g.lineWidth = 1.7; g.stroke()
+        g.fillStyle = '#a11012'
+        g.font = '700 35px "KaiTi","STKaiti","Songti SC","SimSun",serif'
+        g.textAlign = 'center'; g.textBaseline = 'middle'
+        g.fillText('福', cx, cy + 2)
+        return c
+      }
+
+      /* 金元宝 sprite：船形元宝 + 中间鼓包 + 双耳 + 高光 */
+      const makeIngotSprite = () => {
+        const c = document.createElement('canvas')
+        c.width = 168; c.height = 112
+        const g = c.getContext('2d')
+
+        const ear = (flip) => {
+          g.save()
+          if (flip) { g.translate(168, 0); g.scale(-1, 1) }
+          g.beginPath()
+          g.moveTo(18, 58)
+          g.bezierCurveTo(4, 42, 12, 17, 36, 27)
+          g.bezierCurveTo(52, 34, 52, 50, 42, 60)
+          g.closePath()
+          const eg = g.createLinearGradient(8, 22, 48, 62)
+          eg.addColorStop(0, '#fff3af'); eg.addColorStop(.55, '#ffd15a'); eg.addColorStop(1, '#cc8a1d')
+          g.fillStyle = eg; g.fill()
+          g.strokeStyle = '#b37416'; g.lineWidth = 3; g.stroke()
+          g.restore()
+        }
+        g.save(); g.shadowColor = 'rgba(255,188,58,.52)'; g.shadowBlur = 14
+        ear(false); ear(true)
+        /* 船形底座 */
+        g.beginPath()
+        g.moveTo(16, 57)
+        g.bezierCurveTo(20, 79, 43, 91, 84, 91)
+        g.bezierCurveTo(125, 91, 148, 79, 152, 57)
+        g.bezierCurveTo(136, 63, 112, 65, 84, 65)
+        g.bezierCurveTo(56, 65, 32, 63, 16, 57)
+        g.closePath()
+        const bg = g.createLinearGradient(0, 54, 0, 94)
+        bg.addColorStop(0, '#fff0a6'); bg.addColorStop(.5, '#ffd45e'); bg.addColorStop(1, '#d58d1b')
+        g.fillStyle = bg; g.fill(); g.strokeStyle = '#b17412'; g.lineWidth = 3; g.stroke()
+        g.restore()
+        /* 中间鼓包 */
+        const dome = g.createLinearGradient(0, 28, 0, 74)
+        dome.addColorStop(0, '#fff8ce'); dome.addColorStop(.55, '#ffd460'); dome.addColorStop(1, '#d99420')
+        g.beginPath(); g.ellipse(84, 49, 35, 22, 0, 0, TAU)
+        g.fillStyle = dome; g.fill(); g.strokeStyle = '#b97816'; g.lineWidth = 3; g.stroke()
+        g.beginPath(); g.ellipse(79, 42, 21, 9, -.25, Math.PI * 1.02, Math.PI * 1.92)
+        g.strokeStyle = 'rgba(255,255,236,.8)'; g.lineWidth = 3; g.stroke()
+        /* 星芒高光 */
+        g.save(); g.translate(137, 24); g.fillStyle = 'rgba(255,252,222,.92)'
+        g.beginPath()
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * TAU
+          const r = i % 2 ? 2.1 : 6.2
+          const x = Math.cos(a) * r, y = Math.sin(a) * r
+          if (i === 0) g.moveTo(x, y); else g.lineTo(x, y)
+        }
+        g.closePath(); g.fill(); g.restore()
+        return c
+      }
+
+      const packetSprite = makePacketSprite()
+      const ingotSprite = makeIngotSprite()
+      const makeGlow = (r, g, b) => {
+        const c = document.createElement('canvas')
+        c.width = c.height = 48
+        const g2 = c.getContext('2d')
+        const grad = g2.createRadialGradient(24, 24, 0, 24, 24, 24)
+        grad.addColorStop(0, 'rgba(255,255,255,.94)')
+        grad.addColorStop(.22, 'rgba(' + r + ',' + g + ',' + b + ',.78)')
+        grad.addColorStop(.55, 'rgba(' + r + ',' + g + ',' + b + ',.22)')
+        grad.addColorStop(1, 'rgba(' + r + ',' + g + ',' + b + ',0)')
+        g2.fillStyle = grad; g2.fillRect(0, 0, 48, 48)
+        return c
+      }
+      const glowWarm = makeGlow(255, 200, 112)
+      const glowRed = makeGlow(255, 116, 96)
+      const glowRose = makeGlow(255, 150, 190)
+      const glowWhite = makeGlow(255, 244, 224)
+
+      /* ---- 红包雨 / 金元宝对象池：峰值约 60+，近中远三层 ---- */
+      const MAX_ITEMS = 72
+      const items = []
+      const layers = [
+        { minS: .58, maxS: .74, vyMin: 80, vyMax: 116, alpha: .68 },
+        { minS: .84, maxS: 1.04, vyMin: 132, vyMax: 182, alpha: .88 },
+        { minS: 1.15, maxS: 1.42, vyMin: 194, vyMax: 262, alpha: .98 },
+      ]
+      const spawnItem = (initial) => {
+        if (items.length >= MAX_ITEMS) return
+        const r = rand()
+        const layer = r < .26 ? 0 : r < .69 ? 1 : 2
+        const cfg = layers[layer]
+        const kind = rand() < .60 ? 'packet' : 'ingot'
+        const scale = rr(cfg.minS, cfg.maxS)
+        const sw = kind === 'packet' ? 24 : 29
+        const sh = kind === 'packet' ? 32.7 : 19.3
+        const y = initial ? rr(-H * .92, -sh * scale * .35) : (-sh * scale - rr(4, 22))
+        items.push({
+          kind, layer,
+          sprite: kind === 'packet' ? packetSprite : ingotSprite,
+          sw, sh, scale,
+          x: rr(-sw * scale * .5, W + sw * scale * .5),
+          y,
+          vy: rr(cfg.vyMin, cfg.vyMax),
+          alpha: cfg.alpha,
+          amp: rr(5, 17) * (layer === 2 ? 1.15 : 1),
+          freq: rr(.65, 1.35),
+          phase: rr(0, TAU),
+          rot: rr(-.38, .38),
+          rotSpd: rr(-.7, .7),
+          flutter: kind === 'packet' && rand() < .68 ? rr(1.3, 2.5) : 0,
+        })
+      }
+      for (let i = 0; i < 30; i++) spawnItem(true)
+
+      /* ---- 徽章位置爆花：3 发金红玫烟花向下喷开 ---- */
+      const sparks = []
+      const flashes = []
+      const PAL = [
+        ['255,214,122', '255,178,96', '255,240,200'],
+        ['255,122,104', '255,184,112', '255,242,224'],
+        ['255,156,192', '255,214,122', '255,242,224'],
+      ]
+      const burstPlan = [
+        { t: 0, dx: 0, dy: 14, scale: 1.05 },
+        { t: 190, dx: -26, dy: 18, scale: .9 },
+        { t: 410, dx: 26, dy: 18, scale: .86 },
+      ]
+      let burstIdx = 0
+      const fireBurst = (cfg) => {
+        const x = W * .5 + cfg.dx
+        const y = cfg.dy
+        const pal = PAL[burstIdx % PAL.length]
+        flashes.push({ x, y, t: 0, dur: 210, r: 150 * cfg.scale })
+        const count = 60
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * TAU + rr(-.12, .12)
+          const sp = rr(170, 560) * cfg.scale
+          sparks.push({
+            x, y, px: x, py: y,
+            vx: Math.cos(ang) * sp,
+            vy: Math.sin(ang) * sp + rr(-10, 60),
+            age: 0, max: rr(650, 1150),
+            drag: rr(1.45, 2.1), grav: rr(130, 210),
+            width: rr(1.3, 2.5),
+            rgb: pick(pal),
+            glow: rand() < .5 ? glowWarm : (pal[0].startsWith('255,156') ? glowRose : (pal[0].startsWith('255,122') ? glowRed : glowWarm)),
+            tw: rr(0, 6),
+          })
+        }
+      }
+
+      let raf = 0
+      let last = 0
+      let startedAt = 0
+      let spawnAcc = 0
+      let stopped = false
+
+      const frame = (now) => {
+        if (stopped) return
+        if (!startedAt) { startedAt = now; last = now }
+        const t = now - startedAt
+        const dt = Math.min(32, Math.max(1, now - last))
+        last = now
+        const dts = dt / 1000
+
+        ctx.clearRect(0, 0, W, H)
+
+        /* 徽章爆花 */
+        while (burstIdx < burstPlan.length && t >= burstPlan[burstIdx].t) {
+          fireBurst(burstPlan[burstIdx])
+          burstIdx++
+        }
+        if (flashes.length || sparks.length) {
+          ctx.globalCompositeOperation = 'lighter'
+          ctx.lineCap = 'round'
+          for (let i = flashes.length - 1; i >= 0; i--) {
+            const f = flashes[i]
+            f.t += dt
+            const k = f.t / f.dur
+            if (k >= 1) { flashes.splice(i, 1); continue }
+            const rad = f.r * (0.45 + k * 2.1)
+            ctx.globalAlpha = Math.pow(1 - k, 1.5) * .62
+            ctx.drawImage(glowWhite, f.x - rad / 2, f.y - rad / 2, rad, rad)
+            ctx.globalAlpha = 1
+          }
+          let w = 0
+          for (let i = 0; i < sparks.length; i++) {
+            const q = sparks[i]
+            if (q.age + dt >= q.max) continue
+            q.age += dt
+            q.px = q.x; q.py = q.y
+            const damp = Math.exp(-q.drag * dts)
+            q.vx *= damp
+            q.vy = q.vy * damp + q.grav * dts
+            q.x += q.vx * dts
+            q.y += q.vy * dts
+            const lk = 1 - q.age / q.max
+            const a = Math.pow(lk, .72) * (.78 + .22 * Math.sin(q.age * .04 + q.tw))
+            const tailX = q.x - q.vx * .05
+            const tailY = q.y - q.vy * .05
+            ctx.strokeStyle = 'rgba(' + q.rgb + ',' + (a * .88).toFixed(3) + ')'
+            ctx.lineWidth = q.width * (.55 + .45 * lk)
+            ctx.beginPath(); ctx.moveTo(tailX, tailY); ctx.lineTo(q.x, q.y); ctx.stroke()
+            const gs = 8 + 10 * lk
+            ctx.globalAlpha = a * .74
+            ctx.drawImage(q.glow, q.x - gs / 2, q.y - gs / 2, gs, gs)
+            ctx.globalAlpha = 1
+            sparks[w++] = q
+          }
+          sparks.length = w
+          ctx.globalCompositeOperation = 'source-over'
+        }
+
+        /* 生成：前 2 秒密集喷薄，之后持续落满全场；最后 2 秒停止补新 */
+        if (t < stopSpawnAt) {
+          spawnAcc += dt
+          const interval = t < burstUntil ? 36 : 48
+          while (spawnAcc >= interval) {
+            spawnAcc -= interval
+            if (items.length < MAX_ITEMS) spawnItem(false)
+          }
+        } else {
+          spawnAcc = 0
+        }
+
+        /* 下落 + 三层景深绘制 */
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i]
+          it.y += it.vy * dts
+          it.phase += it.freq * dts * 1.8
+          it.rot += it.rotSpd * dts
+          if (it.y - it.sh * it.scale > H + 14) items.splice(i, 1)
+        }
+        for (let layer = 0; layer < 3; layer++) {
+          for (let i = 0; i < items.length; i++) {
+            const it = items[i]
+            if (it.layer !== layer) continue
+            const x = it.x + Math.sin(it.phase) * it.amp
+            ctx.save()
+            ctx.translate(x, it.y)
+            ctx.rotate(it.rot + Math.sin(it.phase * .7) * .09)
+            let sx = it.scale
+            if (it.flutter) sx *= .8 + .2 * Math.cos(it.phase * it.flutter)
+            ctx.scale(sx, it.scale)
+            ctx.globalAlpha = it.alpha
+            ctx.drawImage(it.sprite, -it.sw / 2, -it.sh / 2, it.sw, it.sh)
+            ctx.restore()
+          }
+        }
+        ctx.globalAlpha = 1
+        raf = window.requestAnimationFrame(frame)
+      }
+
+      raf = window.requestAnimationFrame(frame)
+
+      return () => {
+        stopped = true
+        if (raf) window.cancelAnimationFrame(raf)
+        raf = 0
+        canvas.classList.add('is-fading')
+        const mine = token
+        canvas.__maEggClear = window.setTimeout(() => {
+          if (canvas.__maEggToken !== mine) return
+          ctx.clearRect(0, 0, W, H)
+          canvas.classList.remove('is-fading')
+        }, 320)
       }
     }

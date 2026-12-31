@@ -1045,8 +1045,33 @@ body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'][data-ma-glass='stro
   background: linear-gradient(180deg, #c92a21 0%, #961815 100%);
   border: 1px solid rgba(245, 200, 108, .68); border-top: 0;
   color: #ffe4a6; font-size: 9.5px; font-weight: 700; letter-spacing: .16em; line-height: 1;
-  text-indent: .16em; white-space: nowrap; pointer-events: none;
+  text-indent: .16em; white-space: nowrap; pointer-events: auto; cursor: pointer;
+  appearance: none; -webkit-appearance: none; font-family: inherit; margin: 0;
+  -webkit-tap-highlight-color: transparent; user-select: none;
   box-shadow: 0 2px 7px rgba(0, 0, 0, .42), inset 0 -1px 0 rgba(255, 224, 160, .35), 0 0 12px rgba(255, 110, 60, .30);
+  transition: filter .18s ease, box-shadow .22s ease, border-color .18s ease;
+}
+.ma-fest-badge::after { content: ''; position: absolute; inset: -4px -8px; }
+.ma-fest-badge:hover { filter: brightness(1.16) saturate(1.08); }
+.ma-fest-badge:focus-visible { outline: none; border-color: rgba(255, 236, 180, .95); box-shadow: 0 0 0 2px rgba(255, 226, 156, .78), 0 2px 8px rgba(0, 0, 0, .4), 0 0 14px rgba(255, 130, 70, .5); }
+.ma-panel[data-ma-closing='1'] .ma-fest-badge { pointer-events: none; }
+.ma-panel[data-ma-egg='1'] .ma-fest-badge {
+  animation: ma-egg-badge 520ms cubic-bezier(.2, 1.25, .36, 1);
+  border-color: rgba(255, 232, 170, .95);
+  box-shadow: 0 0 0 1px rgba(255, 224, 150, .35), 0 2px 8px rgba(0, 0, 0, .4), 0 0 20px rgba(255, 160, 70, .75), inset 0 0 8px rgba(255, 224, 160, .35);
+}
+.ma-panel[data-ma-egg='1'] .ma-fest-gold { animation: ma-egg-gold 900ms ease-out; }
+@keyframes ma-egg-badge {
+  0% { transform: translateX(-50%) scale(1); }
+  26% { transform: translateX(-50%) translateY(2px) scale(1.3, .86); }
+  50% { transform: translateX(-50%) translateY(-5px) scale(.92, 1.16); }
+  72% { transform: translateX(-50%) translateY(1px) scale(1.08, .95); }
+  100% { transform: translateX(-50%) scale(1); }
+}
+@keyframes ma-egg-gold {
+  0% { filter: brightness(1); }
+  22% { filter: brightness(1.6) saturate(1.25); }
+  100% { filter: brightness(1); }
 }
 .ma-layer[data-ma-theme='festival'] .ma-head { padding-top: 18px; }
 .ma-layer[data-ma-theme='festival'] .ma-settings-head { padding-top: 16px; }
@@ -1089,6 +1114,17 @@ body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'][data-ma-glass='stro
 }
 /* 开场烟花：Canvas 粒子从底部升空 → 由内向外真实爆开（白芯蒲公英 / 虎尾金柳 / 双芯叠爆 / 彩焰锦灯） */
 .ma-fest-fw-canvas { display: block; width: 100%; height: 100%; }
+
+/* 新春彩蛋红包雨 / 金元宝：只在面板内部下，盖在内容之上但不拦截指针（徽章 z5 在上） */
+.ma-fest-rain {
+  position: absolute; inset: 0; z-index: 3; pointer-events: none; overflow: hidden;
+  border-radius: inherit; contain: strict;
+}
+.ma-fest-rain-canvas {
+  display: block; width: 100%; height: 100%; opacity: 1; pointer-events: none;
+}
+.ma-fest-rain-canvas.is-fading { opacity: 0; transition: opacity 280ms ease; }
+.ma-panel[data-ma-anim='off'] .ma-fest-rain { display: none; }
 
 .ma-layer[data-ma-theme='festival'] .ma-team-orb {
   position: relative;
@@ -1251,23 +1287,6 @@ body[data-ds-dark-theme] .ma-layer[data-ma-theme='festival'][data-ma-glass='stro
 .ma-panel[data-ma-closing='1'][data-ma-anim='bouncy'] .ma-fest-gold { animation-duration: 180ms; }
 .ma-panel[data-ma-anim='off'][data-ma-closing='1'] .ma-fest-gold { animation: none; }
 
-/* ---------------- reduced motion ---------------- */
-
-@media (prefers-reduced-motion: reduce) {
-  .ma-panel, .ma-panel .ma-row, .ma-panel .ma-section-title,
-  .ma-anim-demo, .ma-anim-demo-row, .ma-toast, .ma-pop, .ma-team-pop, .ma-rowmenu,
-  .ma-row, .ma-row-act, .ma-effort, .ma-tab, .ma-seg-btn, .ma-switch-thumb,
-  .ma-chevron, .ma-chev, .ma-trigger, .ma-indicator, .ma-glint,
-  .ma-row-check, .ma-row-check svg path, .ma-row-star svg, .ma-team-orb, .ma-probe-dot,
-  .ma-probe-dot::after, .ma-btn, .ma-icon-btn, .ma-chip-btn, .ma-pop-item, .ma-menu-item,
-  .ma-link-btn, .ma-search-clear, .ma-stage-back {
-    animation: none !important;
-    transition: none !important;
-    scale: none !important;
-  }
-  .ma-team-orb { transform: none !important; }
-  .ma-probe-dot.is-probing::after { display: none; }
-  .ma-fest-gold, .ma-fest-fireworks,
-  .ma-fest-spark, .ma-fest-seal { display: none !important; }
-  .ma-layer[data-ma-theme='festival'] .ma-team-orb::after { animation: none !important; }
-}
+/* ---------------- reduced motion ----------------
+   说明：Windows 关闭「动画效果」时 Chromium 会持续上报 prefers-reduced-motion: reduce，
+   而本机用户希望插件主题动效照常播放；是否关闭动效改由插件内「动画」设置统一控制。 */

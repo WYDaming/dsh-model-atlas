@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+
+New Year badge Easter egg, preloaded audio, and plugin-owned animation control.
+
+- **Clickable “新春” badge Easter egg**: in the festival theme, click the top “新春” badge to toggle a 22.5-second 《恭喜发财》 chorus excerpt. Visual accompaniment: the badge bounces and launches three consecutive firework bursts above it, golden dust shimmers, and dense red packets + gold ingots rain down inside the panel (about 60% packets / 40% ingots, three parallax depths, ~72 on screen at peak). Click the badge again to stop; closing the panel, switching theme or disabling interface sound stops the music and rain automatically.
+- **Audio preloaded before first click**: when the festival theme is active and interface sound is on, the embedded 180 KB audio data URI is silently loaded in the background (`Audio.preload = 'auto'` + `load()`, scheduled ~80 ms after entering the theme, without calling `play()`), and playback reuses the same element to avoid a decode hitch on the first click.
+- **Animation control follows the plugin setting only**: removed the `prefers-reduced-motion` fallback from both CSS and JS. Motion is now solely controlled by the plugin’s own “动画” setting, so turning off Windows “Animation effects” no longer hides the festival theme’s fireworks, gold dust and transitions.
+- Updated package metadata, locale descriptions, README and release bundle. `client.js` is now ~573 KB (includes the embedded 180 KB Easter-egg audio); source remains in `source/pieces-v2/` and rebuilds the exact same bundle.
+- Note: the Easter-egg audio is an excerpt of 《恭喜发财》 and all rights remain with its original rights holders; it is included as a personal festive Easter egg.
+
 ## 1.6.0
 
 New Year festival theme, Web Audio interface sound system, and a minified production build.
